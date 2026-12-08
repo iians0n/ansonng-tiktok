@@ -419,4 +419,226 @@ describe("Baton Full-Stack API, Governance & Security Suite", () => {
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
   });
+
+  test("Tier 1 CLI: native agent rule sync preserves user content, baton pull shows diff, baton dead-end propagates, and baton check blocks paused/dead-end regressions", async () => {
+    await apiPost("/api/reset", { seedProfile: "real_repos" });
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-tier1-repo-"));
+    try {
+      fs.writeFileSync(
+        path.join(repoDir, "package.json"),
+        JSON.stringify({ name: "tier1-svc", version: "1.0.0" })
+      );
+      // Pre-existing user CLAUDE.md content MUST be preserved outside managed markers
+      fs.writeFileSync(
+        path.join(repoDir, "CLAUDE.md"),
+        "# Custom Team Conventions\nAlways run prettier before push.\n"
+      );
+      fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(repoDir, "src", "auth.ts"),
+        [
+          "// @intent: Store buyer PII audit events in us-east-1 Postgres.",
+          "// @ruled-out: Storing session tokens in client localStorage — XSS risk.",
+          "export const region = 'eu-central-1';",
+        ].join("\n")
+      );
+      execSync(
+        'git init -b main -q && git config user.name "Maya Lin" && git config user.email "maya@example.com" && git add -A && git commit -q -m "init"',
+        { cwd: repoDir }
+      );
+
+      // 1. Join with --hook -> syncs CLAUDE.md, AGENTS.md, .cursor/rules/baton.mdc, and installs git pre-commit hook
+      execFileSync(
+        process.execPath,
+        [CLI_PATH, "join", repoDir, "--url", BASE_URL, "--mode", "replay", "--hook"],
+        { encoding: "utf8" }
+      );
+      const claudeMd = fs.readFileSync(path.join(repoDir, "CLAUDE.md"), "utf8");
+      assert.ok(claudeMd.includes("Always run prettier before push."), "Must preserve existing user CLAUDE.md content");
+      assert.ok(claudeMd.includes("BATON:START"), "Must inject managed Baton block into CLAUDE.md");
+      assert.ok(fs.existsSync(path.join(repoDir, "AGENTS.md")));
+      assert.ok(fs.existsSync(path.join(repoDir, ".cursor", "rules", "baton.mdc")));
+      assert.ok(fs.existsSync(path.join(repoDir, ".git", "hooks", "pre-commit")));
+
+      const slug = path.basename(repoDir).toLowerCase();
+      await apiPost("/api/node/approve", { nodeId: slug });
+
+      // 2. baton check passes when synced and clean
+      const checkOk = execFileSync(process.execPath, [CLI_PATH, "check", repoDir, "--url", BASE_URL], {
+        encoding: "utf8",
+      });
+      assert.ok(checkOk.includes("ALIGNED"));
+
+      // 3. Inject GDPR hard constraint -> service becomes PAUSED -> baton pull updates PAUSE.lock & shows v4 -> v5 diff
+      await apiPost("/api/conflict/inject", {
+        rule: "All PII must remain strictly within EU regions (eu-central-1).",
+        severity: "hard",
+        mode: "replay",
+      });
+
+      const pullOut = execFileSync(process.execPath, [CLI_PATH, "pull", repoDir, "--url", BASE_URL], {
+        encoding: "utf8",
+      });
+      assert.ok(pullOut.includes("v4 ->") && pullOut.includes("v5"));
+      assert.ok(fs.existsSync(path.join(repoDir, ".baton", "PAUSE.lock")));
+      const updatedClaudeMd = fs.readFileSync(path.join(repoDir, "CLAUDE.md"), "utf8");
+      assert.ok(updatedClaudeMd.includes("AGENT AUTO-PAUSED"), "CLAUDE.md must reflect STOP pause state");
+
+      // 4. baton check MUST fail (exit code 1) while paused!
+      let pausedExitCode = 0;
+      try {
+        execFileSync(process.execPath, [CLI_PATH, "check", repoDir, "--url", BASE_URL], {
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+      } catch (err) {
+        pausedExitCode = err.status;
+      }
+      assert.equal(pausedExitCode, 1, "baton check must exit 1 while service is PAUSED");
+
+      // 5. Reconcile -> baton pull removes PAUSE.lock -> baton dead-end logs new dead end -> baton handoff --agent includes it
+      const ctxBefore = (await apiGet(`/api/context/${slug}`)).json;
+      await apiPost("/api/conflict/reconcile", {
+        nodeId: slug,
+        adrId: ctxBefore.conflictedAdrs[0].id,
+        approve: true,
+      });
+
+      execFileSync(process.execPath, [CLI_PATH, "pull", repoDir, "--url", BASE_URL], {
+        encoding: "utf8",
+      });
+      assert.ok(!fs.existsSync(path.join(repoDir, ".baton", "PAUSE.lock")), "PAUSE.lock must be removed after resume");
+
+      execFileSync(
+        process.execPath,
+        [
+          CLI_PATH,
+          "dead-end",
+          "Polling DynamoDB streams every 50ms",
+          "--reason",
+          "Exhausted read capacity units",
+          "--url",
+          BASE_URL,
+        ],
+        { cwd: repoDir, encoding: "utf8" }
+      );
+
+      const handoffMd = execFileSync(
+        process.execPath,
+        [CLI_PATH, "handoff", slug, "--agent", "--url", BASE_URL],
+        { cwd: repoDir, encoding: "utf8" }
+      );
+      assert.ok(handoffMd.includes("Polling DynamoDB streams every 50ms"));
+
+      // 6. Stage code that re-introduces ruled-out `localStorage` -> baton check --staged MUST exit 1!
+      fs.appendFileSync(
+        path.join(repoDir, "src", "auth.ts"),
+        "\nexport function saveTok(t: string) { localStorage.setItem('tok', t); }\n"
+      );
+      execSync("git add src/auth.ts", { cwd: repoDir });
+      let deadEndExitCode = 0;
+      let deadEndOutput = "";
+      try {
+        execFileSync(process.execPath, [CLI_PATH, "check", repoDir, "--staged", "--url", BASE_URL], {
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+      } catch (err) {
+        deadEndExitCode = err.status;
+        deadEndOutput = String(err.stdout || "") + String(err.stderr || "");
+      }
+      assert.equal(deadEndExitCode, 1, "baton check --staged must block re-introducing ruled-out localStorage");
+      assert.ok(deadEndOutput.includes("localStorage"));
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  test("Tier 2 MCP: baton mcp stdio server executes JSON-RPC 2.0 initialize, tools/list, and all core tools", async () => {
+    await apiPost("/api/reset", { seedProfile: "real_repos" });
+    const mcpProc = spawn(process.execPath, [CLI_PATH, "mcp", "--url", BASE_URL], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    const responses = [];
+    let outBuf = "";
+    mcpProc.stdout.setEncoding("utf8");
+    mcpProc.stdout.on("data", (chunk) => {
+      outBuf += chunk;
+      let idx;
+      while ((idx = outBuf.indexOf("\n")) !== -1) {
+        const line = outBuf.slice(0, idx).trim();
+        outBuf = outBuf.slice(idx + 1);
+        if (line) responses.push(JSON.parse(line));
+      }
+    });
+
+    const sendRpc = (obj) => {
+      mcpProc.stdin.write(`${JSON.stringify(obj)}\n`);
+    };
+
+    const waitForId = async (id, timeoutMs = 6000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const found = responses.find((r) => r.id === id);
+        if (found) return found;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      throw new Error(`Timed out waiting for MCP response id=${id}`);
+    };
+
+    try {
+      sendRpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } });
+      const initRes = await waitForId(1);
+      assert.equal(initRes.result.serverInfo.name, "baton-orchestrator");
+
+      sendRpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+      const listRes = await waitForId(2);
+      const toolNames = listRes.result.tools.map((t) => t.name);
+      assert.ok(toolNames.includes("baton_list_services"));
+      assert.ok(toolNames.includes("baton_get_context"));
+      assert.ok(toolNames.includes("baton_check_status"));
+      assert.ok(toolNames.includes("baton_get_handoff"));
+      assert.ok(toolNames.includes("baton_log_dead_end"));
+
+      sendRpc({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "baton_check_status", arguments: { nodeId: "auth-service" } },
+      });
+      const statusRes = await waitForId(3);
+      const statusJson = JSON.parse(statusRes.result.content[0].text);
+      assert.equal(statusJson.nodeId, "auth-service");
+      assert.equal(statusJson.safeToEdit, true);
+
+      sendRpc({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "baton_log_dead_end",
+          arguments: {
+            nodeId: "auth-service",
+            approach: "Storing refresh tokens in unencrypted cookies",
+            reasonRejected: "Failed OWASP CSRF + XSS audit",
+            author: "MCP Agent",
+          },
+        },
+      });
+      const logRes = await waitForId(4);
+      assert.ok(logRes.result.content[0].text.includes("Recorded dead end"));
+
+      sendRpc({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "baton_get_handoff", arguments: { nodeId: "auth-service", mode: "replay" } },
+      });
+      const handoffRes = await waitForId(5);
+      assert.ok(handoffRes.result.content[0].text.includes("unencrypted cookies"));
+    } finally {
+      mcpProc.kill("SIGTERM");
+    }
+  });
 });

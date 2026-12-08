@@ -49,7 +49,7 @@ Open **http://localhost:3000**. SQLite (`./data/baton.db`) initializes and seeds
 npm run typecheck && npm run build && npm test
 ```
 
-`npm test` runs a 9-test automated regression suite (`tests/baton.test.mjs`) against an isolated temporary SQLite database covering CLI extraction, Mermaid XSS sanitization, stable node ordering, hard vs. soft constraints, Hold + custom resolution approval, post-reconcile handoff freshness (including non-first ADRs), and non-destructive CLI re-onboarding.
+`npm test` runs an 11-test automated regression suite (`tests/baton.test.mjs`) against an isolated temporary SQLite database covering CLI extraction, native agent rule syncing (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/baton.mdc`), `baton pull` diffs, `baton check` physical pause/dead-end blocking, `baton mcp` stdio JSON-RPC tools, Mermaid XSS sanitization, stable node ordering, hard vs. soft constraints, Hold + custom resolution approval, post-reconcile handoff freshness, and non-destructive CLI re-onboarding.
 
 ### Dual Execution Mode (`Live API` | `Recorded Real Run`)
 Use the top-bar mode toggle at any time:
@@ -61,21 +61,32 @@ Use the top-bar mode toggle at any time:
 
 ---
 
-## CLI Onboarding (`npm run join`)
+## CLI & MCP Agent Workflow (Baton CLI v2)
 
-While the dashboard is running on `http://localhost:3000`, onboard any local repository:
+Link `baton` globally once (optional) so you can run `baton` cleanly from any repository directory:
 
 ```bash
-npm run join -- ./path/to/your-repo
+npm link
 ```
 
-Optional flags:
-- `--url <url>` — Orchestrator Brain endpoint (default: `http://localhost:3000`)
-- `--mode <auto|replay|live>` — Force offline synthesis or live LLM synthesis
-- `--agent "<name>"` — Label your active coding agent (default: `Claude Code (Local)`)
-- `--dry-run` — Output the extracted `IntentSnapshot` JSON without syncing
+While the dashboard is running on `http://localhost:3000`:
 
-The CLI writes bi-directional context back to `<repo>/.baton/CURRENT_CONTEXT.md` so Cursor, Claude Code, or Codex inherit org-wide constraints, active conflict pauses, and dead ends immediately.
+| Command | Purpose |
+| :--- | :--- |
+| `baton join [path] --agent "Claude Code" --hook` | Onboards repo, writes `.baton/CURRENT_CONTEXT.md`, auto-syncs managed blocks in **`CLAUDE.md`**, **`AGENTS.md`**, and **`.cursor/rules/baton.mdc`**, and installs a non-destructive Git pre-commit guard |
+| `baton watch [path]` | Live terminal daemon — flashes red **`⛔ AGENT AUTO-PAUSED`** + writes `.baton/PAUSE.lock` on blast radius and cyan **`✓ AGENT RESUMED`** on human approval |
+| `baton pull [path]` | Pulls latest global constraints & contracts and prints a colored **`v4 -> v5`** context diff while updating native agent rule files |
+| `baton status [path]` | Instant terminal HUD showing service status, context drift (`UP TO DATE` vs `STALE`), and upstream dependency health |
+| `baton check [path] [--staged]` | Physical alignment guard (`exit 1` if `PAUSED`, if diff violates hard EU residency, or if diff re-introduces a recorded `@ruled-out` dead end) |
+| `baton handoff [nodeId] [--human \| --agent] [--copy] [--write]` | Compiles `<30s` Human Brief or strict copyable Agent Context Payload directly in the terminal |
+| `baton dead-end "<approach>" --reason "<why>"` | Logs a Ruled-Out Dead End straight from the terminal and syncs local agent files |
+| `baton mcp` / `baton mcp-config` | Zero-dependency stdio MCP server exposing `baton_list_services`, `baton_get_context`, `baton_check_status`, `baton_get_handoff`, and `baton_log_dead_end` |
+
+### Live Two-Terminal Interview Demo
+```bash
+npm run demo:setup   # Creates clean Agent 1 & Agent 2 repos in /tmp/baton-demo/ and resets workspace
+```
+Follow the step-by-step 3-minute spoken walkthrough in [`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md).
 
 ### Supported Structured Intent Comments
 ```ts
@@ -136,6 +147,7 @@ Extracted: 17 paths • 1 manifests • 1 docs • 0 @intent annotations (11 sou
 | Method & Endpoint | Purpose |
 | :--- | :--- |
 | `GET /api/state` | Returns `{ globalContext, nodes, edges, mermaidDiagram, recentEvents, llmStatus }` |
+| `GET /api/context/[nodeId]` | Returns live node context, neighbor health, pause status, and freshly rendered `localContextMarkdown` |
 | `POST /api/onboard` | Accepts `IntentSnapshot`, non-destructively merges/checks node, returns `localContextMarkdown` |
 | `POST /api/handoff` | Compiles Dual-Mode `HandoffPackage` (`{ nodeId, mode, force? }`) with SQLite caching |
 | `POST /api/conflict/inject` | Injects global constraint (`{ rule, severity, mode }`), computes surgical blast radius, auto-pauses on `hard` |

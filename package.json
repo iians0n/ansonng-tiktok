@@ -15,7 +15,10 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "join": "node ./cli/baton.mjs join"
+    "join": "node ./cli/baton.mjs join",
+    "baton": "node ./cli/baton.mjs",
+    "mcp": "node ./cli/baton-mcp.mjs",
+    "demo:setup": "node ./scripts/setup-demo-repos.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.6.0",

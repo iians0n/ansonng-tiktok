@@ -9,6 +9,7 @@ data/*.db
 data/*.db-shm
 data/*.db-wal
 .baton/
+docs/*.mp4
 .DS_Store
 *.tsbuildinfo
 next-env.d.ts
