@@ -9,7 +9,11 @@ import type {
 } from "@/lib/types";
 import { TopCommandBar, type ActiveView } from "./TopCommandBar";
 import { DynamicGraphView } from "./graph/DynamicGraphView";
-import { NodeContextDrawer, type DrawerTab } from "./NodeContextDrawer";
+import {
+  NodeContextDrawer,
+  type DrawerTab,
+  type HandoffSlot,
+} from "./NodeContextDrawer";
 import { MermaidView } from "./MermaidView";
 import { ActivityLedgerView } from "./ActivityLedgerView";
 import { InjectRequirementModal } from "./InjectRequirementModal";
@@ -32,20 +36,46 @@ export function BatonApp() {
   const [injectModalOpen, setInjectModalOpen] = useState(false);
   const [cliModalOpen, setCliModalOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [handoffByNode, setHandoffByNode] = useState<
-    Record<string, HandoffPackage>
-  >({});
-  const [isCompilingHandoff, setIsCompilingHandoff] = useState(false);
+  const [handoffSlots, setHandoffSlots] = useState<Record<string, HandoffSlot>>(
+    {}
+  );
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const knownNodeIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
+  const pollInFlightRef = useRef(false);
+  const lastStateFingerprintRef = useRef<string>("");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handoffReqIdRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Global Escape key handler for modals and slide-over drawer
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (injectModalOpen) {
+        setInjectModalOpen(false);
+      } else if (cliModalOpen) {
+        setCliModalOpen(false);
+      } else if (selectedNodeId) {
+        setSelectedNodeId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [injectModalOpen, cliModalOpen, selectedNodeId]);
 
   const showToast = useCallback(
     (tone: ToastMessage["tone"], title: string, detail?: string) => {
       const id = Date.now();
       setToast({ id, tone, title, detail });
-      setTimeout(() => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => {
         setToast((prev) => (prev && prev.id === id ? null : prev));
       }, 5500);
     },
@@ -54,21 +84,26 @@ export function BatonApp() {
 
   const fetchState = useCallback(
     async (detectNewCliNodes = false) => {
+      if (detectNewCliNodes && pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
       try {
         const res = await fetch("/api/state", { cache: "no-store" });
         if (!res.ok) return;
-        const data = (await res.json()) as WorkspaceStateResponse;
+        const rawText = await res.text();
+        if (
+          initializedRef.current &&
+          rawText === lastStateFingerprintRef.current
+        ) {
+          return;
+        }
+        lastStateFingerprintRef.current = rawText;
+        const data = JSON.parse(rawText) as WorkspaceStateResponse;
 
         if (!initializedRef.current) {
           initializedRef.current = true;
           knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
-          if (data.llmStatus.configured) {
-            setExecutionMode("live");
-          } else {
-            setExecutionMode("replay");
-          }
+          setExecutionMode(data.llmStatus.configured ? "live" : "replay");
 
-          // Check URL ?node=<id> deep-link from CLI terminal output
           if (typeof window !== "undefined") {
             const params = new URLSearchParams(window.location.search);
             const deepNode = params.get("node");
@@ -78,14 +113,13 @@ export function BatonApp() {
             }
           }
         } else if (detectNewCliNodes) {
-          const newlyAdded = data.nodes.filter(
-            (n) => !knownNodeIdsRef.current.has(n.id)
+          const newlyAddedCli = data.nodes.filter(
+            (n) =>
+              n.dataSource === "real_cli" && !knownNodeIdsRef.current.has(n.id)
           );
-          if (newlyAdded.length > 0) {
-            for (const n of newlyAdded) {
-              knownNodeIdsRef.current.add(n.id);
-            }
-            const first = newlyAdded[0];
+          knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
+          if (newlyAddedCli.length > 0) {
+            const first = newlyAddedCli[0];
             showToast(
               first.status === "paused" ? "red" : "cyan",
               `CLI Onboarded: ${first.name}`,
@@ -93,8 +127,6 @@ export function BatonApp() {
                 ? "Conflict detected against global constraints — agent auto-paused."
                 : "Materialized on canvas & wrote .baton/CURRENT_CONTEXT.md."
             );
-          } else {
-            knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
           }
         } else {
           knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
@@ -104,6 +136,7 @@ export function BatonApp() {
       } catch {
         // silent retry on next poll
       } finally {
+        pollInFlightRef.current = false;
         setLoading(false);
       }
     },
@@ -112,10 +145,23 @@ export function BatonApp() {
 
   useEffect(() => {
     void fetchState(false);
+
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void fetchState(true);
     }, 2000);
-    return () => clearInterval(interval);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void fetchState(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [fetchState]);
 
   const handleSelectNode = useCallback(
@@ -135,8 +181,11 @@ export function BatonApp() {
   const handleChangeMode = useCallback(
     (mode: ExecutionMode) => {
       setExecutionMode(mode);
-      // Clear local compiled cache so next compile reflects newly chosen mode
-      setHandoffByNode({});
+      // Invalidate handoff slots & bump request IDs so in-flight calls from prior mode are ignored
+      for (const k of Object.keys(handoffReqIdRef.current)) {
+        handoffReqIdRef.current[k] = (handoffReqIdRef.current[k] || 0) + 1;
+      }
+      setHandoffSlots({});
       if (mode === "live" && state && !state.llmStatus.configured) {
         showToast(
           "amber",
@@ -150,7 +199,7 @@ export function BatonApp() {
             ? `Switched to LIVE API (${state?.llmStatus.provider}/${state?.llmStatus.model})`
             : "Switched to RECORDED REAL RUN Mode",
           mode === "replay"
-            ? "Replays pre-captured real traces from /data/recorded-run.json with explicit [REPLAYED REAL RUN] badges."
+            ? "Replays pre-captured real traces from /data/recorded-run.json with explicit provenance badges."
             : "Calls configured LLM provider in real time with strict JSON schemas."
         );
       }
@@ -170,18 +219,32 @@ export function BatonApp() {
         throw new Error(data.error || "Blast-radius analysis failed.");
       }
 
-      setHandoffByNode({});
+      setHandoffSlots({});
       await fetchState(false);
       setActiveView("graph");
 
       const affectedCount = (data.affectedNodeIds || []).length;
-      showToast(
-        affectedCount > 0 ? "red" : "cyan",
-        affectedCount > 0
-          ? `Blast Radius: ${affectedCount} service(s) impacted & auto-paused`
-          : "Constraint added — zero active ADR conflicts",
-        `${data.traceLabel || ""} — Click any red node to review conflict & approve re-alignment.`.trim()
-      );
+      const pausedCount = Number(data.pausedCount || 0);
+
+      if (affectedCount === 0) {
+        showToast(
+          "cyan",
+          `Constraint added (v${data.contextVersion}) — 0 ADR conflicts`,
+          "All active services already comply; no agents were paused."
+        );
+      } else if (pausedCount > 0) {
+        showToast(
+          "red",
+          `Blast Radius: ${pausedCount} service(s) auto-paused`,
+          `${data.traceLabel || ""} — Click any red node to review conflict & approve re-alignment.`.trim()
+        );
+      } else {
+        showToast(
+          "amber",
+          `Soft Constraint: ${affectedCount} service(s) flagged`,
+          `${data.traceLabel || ""} — Agents remain running; click any amber node to review advisory conflict.`.trim()
+        );
+      }
     },
     [executionMode, fetchState, showToast]
   );
@@ -204,7 +267,7 @@ export function BatonApp() {
         return;
       }
 
-      setHandoffByNode((prev) => {
+      setHandoffSlots((prev) => {
         const next = { ...prev };
         delete next[nodeId];
         return next;
@@ -215,10 +278,10 @@ export function BatonApp() {
         approve ? "cyan" : "amber",
         approve
           ? `Re-alignment Approved — ${data.updatedNode.name} Resumed`
-          : `Proposal Held — ${data.updatedNode.name} Remains Paused`,
+          : `Proposal Held — ${data.updatedNode.name} Awaiting Edit`,
         approve
           ? "Old ADR superseded, new version promoted, Mermaid architecture updated."
-          : "Agent remains paused pending manual revision."
+          : "Edit the proposed resolution directly inside the ADR card before approving."
       );
     },
     [fetchState, showToast]
@@ -258,7 +321,7 @@ export function BatonApp() {
         showToast("red", "Failed to save dead end", data.error);
         return;
       }
-      setHandoffByNode((prev) => {
+      setHandoffSlots((prev) => {
         const next = { ...prev };
         delete next[nodeId];
         return next;
@@ -274,29 +337,53 @@ export function BatonApp() {
   );
 
   const handleCompileHandoff = useCallback(
-    async (nodeId: string): Promise<HandoffPackage | null> => {
-      setIsCompilingHandoff(true);
+    async (nodeId: string, force = false): Promise<HandoffPackage | null> => {
+      const reqId = (handoffReqIdRef.current[nodeId] || 0) + 1;
+      handoffReqIdRef.current[nodeId] = reqId;
+
+      setHandoffSlots((prev) => ({
+        ...prev,
+        [nodeId]: { status: "loading", pkg: prev[nodeId]?.pkg },
+      }));
+
       try {
         const res = await fetch("/api/handoff", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nodeId, mode: executionMode }),
+          body: JSON.stringify({ nodeId, mode: executionMode, force }),
         });
         const data = await res.json();
+
+        // Discard stale responses if a newer request or mode switch occurred
+        if (handoffReqIdRef.current[nodeId] !== reqId) return null;
+
         if (!res.ok) {
-          showToast(
-            "red",
-            "Handoff Compilation Failed",
-            data.error || "Check execution mode."
-          );
+          const errMsg = data.error || "Check execution mode.";
+          setHandoffSlots((prev) => ({
+            ...prev,
+            [nodeId]: { status: "error", error: errMsg },
+          }));
+          showToast("red", "Handoff Compilation Failed", errMsg);
           return null;
         }
+
         const pkg = data as HandoffPackage;
-        setHandoffByNode((prev) => ({ ...prev, [nodeId]: pkg }));
+        setHandoffSlots((prev) => ({
+          ...prev,
+          [nodeId]: { status: "ready", pkg },
+        }));
         await fetchState(false);
         return pkg;
-      } finally {
-        setIsCompilingHandoff(false);
+      } catch (err) {
+        if (handoffReqIdRef.current[nodeId] !== reqId) return null;
+        const errMsg =
+          err instanceof Error ? err.message : "Network error compiling handoff.";
+        setHandoffSlots((prev) => ({
+          ...prev,
+          [nodeId]: { status: "error", error: errMsg },
+        }));
+        showToast("red", "Handoff Compilation Failed", errMsg);
+        return null;
       }
     },
     [executionMode, fetchState, showToast]
@@ -313,7 +400,8 @@ export function BatonApp() {
         });
         if (!res.ok) return;
         setSelectedNodeId(null);
-        setHandoffByNode({});
+        setHandoffSlots({});
+        lastStateFingerprintRef.current = "";
         await fetchState(false);
         showToast(
           "cyan",
@@ -363,7 +451,6 @@ export function BatonApp() {
         isResetting={isResetting}
       />
 
-      {/* Explicit Replay / Missing-Key Transparency Banner */}
       {executionMode === "live" && !state.llmStatus.configured && (
         <div className="bg-[#241b09] border-b border-[#F59E0B]/40 px-4 py-1.5 flex items-center justify-between gap-3 text-[11.5px] z-20 shrink-0">
           <div className="flex items-center gap-2 text-[#fde68a]">
@@ -386,7 +473,6 @@ export function BatonApp() {
         </div>
       )}
 
-      {/* Main Content Area */}
       <main className="flex-1 relative min-h-0 overflow-hidden">
         {activeView === "graph" && (
           <DynamicGraphView
@@ -414,7 +500,6 @@ export function BatonApp() {
           />
         )}
 
-        {/* Right Context Drawer (480px slide-over) */}
         <NodeContextDrawer
           selectedId={selectedNodeId}
           activeTab={drawerTab}
@@ -423,24 +508,23 @@ export function BatonApp() {
           globalContext={state.globalContext}
           allNodes={state.nodes}
           executionMode={executionMode}
+          onSwitchToReplay={() => handleChangeMode("replay")}
           onSelectNode={handleSelectNode}
           onOpenInjectModal={() => setInjectModalOpen(true)}
           onReconcileAdr={handleReconcileAdr}
           onApprovePendingNode={handleApprovePendingNode}
           onAddRuledOut={handleAddRuledOut}
           onCompileHandoff={handleCompileHandoff}
-          handoffByNode={handoffByNode}
-          isCompilingHandoff={isCompilingHandoff}
+          handoffSlots={handoffSlots}
         />
       </main>
 
-      {/* Modals */}
       <InjectRequirementModal
         open={injectModalOpen}
         onClose={() => setInjectModalOpen(false)}
         executionMode={executionMode}
         llmStatus={state.llmStatus}
-        onSwitchToReplay={() => setExecutionMode("replay")}
+        onSwitchToReplay={() => handleChangeMode("replay")}
         onInject={handleInjectRequirement}
       />
 
@@ -449,7 +533,6 @@ export function BatonApp() {
         onClose={() => setCliModalOpen(false)}
       />
 
-      {/* Toast Notification */}
       {toast && (
         <div
           className={`fixed bottom-16 left-4 z-50 max-w-sm rounded-xl border px-4 py-3 shadow-2xl backdrop-blur-md flex items-start gap-2.5 ${
@@ -478,6 +561,7 @@ export function BatonApp() {
           <button
             type="button"
             onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
             className="text-[#A3A3A3] hover:text-white cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />

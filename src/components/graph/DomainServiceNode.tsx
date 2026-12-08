@@ -3,6 +3,9 @@
 import React, { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
+  AlertTriangle,
+  ArrowRight,
+  Ban,
   Bot,
   CheckCircle2,
   Clock,
@@ -10,8 +13,6 @@ import {
   PauseOctagon,
   Terminal,
   User,
-  ArrowRight,
-  Ban,
 } from "lucide-react";
 import type { DomainNode } from "@/lib/types";
 
@@ -26,90 +27,50 @@ export type DomainServiceFlowNode = Node<DomainServiceNodeData, "domainService">
 function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) {
   const { domainNode, selected, onQuickHandoff } = data;
 
-  const isConflicted =
-    domainNode.status === "paused" || domainNode.status === "conflict";
+  const isPaused = domainNode.status === "paused";
+  const isSoftConflict = domainNode.status === "conflict";
+  const isImpacted = isPaused || isSoftConflict;
   const isPending = domainNode.status === "pending_review";
   const activeAdrs = domainNode.adrs.filter((a) => a.status === "active").length;
   const conflictedAdrs = domainNode.adrs.filter(
     (a) => a.status === "conflicted"
   ).length;
 
-  const borderClasses = isConflicted
+  const borderClasses = isPaused
     ? "border-[#FE2C55] baton-node-conflict bg-[#191012]"
-    : isPending
-      ? "border-[#F59E0B] bg-[#191610] shadow-[0_0_24px_rgba(245,158,11,0.14)]"
-      : selected
-        ? "border-[#25F4EE] bg-[#161a1a] shadow-[0_0_26px_rgba(37,244,238,0.2)]"
-        : "border-[#2F2F2F] hover:border-[#25F4EE]/60 bg-[#151515]";
+    : isSoftConflict
+      ? "border-[#F59E0B] bg-[#1b150c] shadow-[0_0_24px_rgba(245,158,11,0.18)]"
+      : isPending
+        ? "border-[#F59E0B] bg-[#191610] shadow-[0_0_24px_rgba(245,158,11,0.14)]"
+        : selected
+          ? "border-[#25F4EE] bg-[#161a1a] shadow-[0_0_26px_rgba(37,244,238,0.2)]"
+          : "border-[#2F2F2F] hover:border-[#25F4EE]/60 bg-[#151515]";
 
   return (
     <div
-      className={`w-[272px] rounded-xl border transition-all duration-200 cursor-pointer relative ${borderClasses}`}
+      className={`w-[272px] rounded-xl border transition-all duration-200 cursor-grab active:cursor-grabbing relative ${borderClasses}`}
     >
-      {/* Connection handles on all 4 sides */}
-      <Handle
-        type="source"
-        position={Position.Top}
-        id="s-top"
-        className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        id="s-bottom"
-        className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="source"
-        position={Position.Left}
-        id="s-left"
-        className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="s-right"
-        className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Top}
-        id="t-top"
-        className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Bottom}
-        id="t-bottom"
-        className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="t-left"
-        className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Right}
-        id="t-right"
-        className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0"
-      />
+      <Handle type="source" position={Position.Top} id="s-top" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
+      <Handle type="source" position={Position.Bottom} id="s-bottom" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
+      <Handle type="source" position={Position.Left} id="s-left" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
+      <Handle type="source" position={Position.Right} id="s-right" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Top} id="t-top" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Bottom} id="t-bottom" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Left} id="t-left" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Right} id="t-right" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
 
-      {/* Top accent strip */}
       <div
         className="h-1 w-full rounded-t-[11px]"
         style={{
-          backgroundColor: isConflicted
+          backgroundColor: isPaused
             ? "#FE2C55"
-            : isPending
+            : isSoftConflict || isPending
               ? "#F59E0B"
               : "#25F4EE",
         }}
       />
 
       <div className="p-3.5">
-        {/* Header: Title + Status Pill */}
         <div className="flex items-start justify-between gap-2 mb-1.5">
           <div className="min-w-0">
             <h3 className="text-[13.5px] font-semibold text-white truncate leading-snug">
@@ -132,10 +93,15 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
             </div>
           </div>
 
-          {isConflicted ? (
+          {isPaused ? (
             <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FE2C55]/20 text-[#FE2C55] border border-[#FE2C55]/50">
               <PauseOctagon className="w-3 h-3" />
-              {domainNode.status === "paused" ? "PAUSED" : "CONFLICT"}
+              PAUSED
+            </span>
+          ) : isSoftConflict ? (
+            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
+              <AlertTriangle className="w-3 h-3" />
+              CONFLICT
             </span>
           ) : isPending ? (
             <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
@@ -150,7 +116,6 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
           )}
         </div>
 
-        {/* 1-sentence intent summary */}
         <p className="text-[11.5px] text-[#A3A3A3] leading-relaxed line-clamp-2 mb-3">
           {domainNode.summary}
         </p>
@@ -158,9 +123,11 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
         {/* Layer 2 Micro-Pod Preview */}
         <div
           className={`rounded-lg px-2.5 py-1.5 mb-2.5 border flex items-center justify-between gap-2 text-[11px] ${
-            isConflicted
+            isPaused
               ? "bg-[#FE2C55]/10 border-[#FE2C55]/35"
-              : "bg-[#1e1e1e] border-[#2F2F2F]"
+              : isSoftConflict
+                ? "bg-[#F59E0B]/10 border-[#F59E0B]/35"
+                : "bg-[#1e1e1e] border-[#2F2F2F]"
           }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 text-white">
@@ -170,23 +137,28 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
           <span className="text-[#4A4A4A]">+</span>
           <div
             className={`flex items-center gap-1 min-w-0 font-mono text-[10.5px] ${
-              isConflicted ? "text-[#FE2C55] font-semibold" : "text-[#A3A3A3]"
+              isPaused
+                ? "text-[#FE2C55] font-semibold"
+                : isSoftConflict
+                  ? "text-[#F59E0B] font-semibold"
+                  : "text-[#A3A3A3]"
             }`}
           >
             <Bot className="w-3 h-3 shrink-0" />
             <span className="truncate">
-              {isConflicted ? "AUTO-PAUSED" : domainNode.activeAgent}
+              {isPaused ? "AUTO-PAUSED" : domainNode.activeAgent}
             </span>
           </div>
         </div>
 
-        {/* Footer telemetry + quick handoff CTA */}
         <div className="flex items-center justify-between pt-1.5 border-t border-[#262626] text-[10.5px]">
           <div className="flex items-center gap-2.5 font-mono">
             <span
               className={
                 conflictedAdrs > 0
-                  ? "text-[#FE2C55] font-semibold flex items-center gap-1"
+                  ? isPaused
+                    ? "text-[#FE2C55] font-semibold flex items-center gap-1"
+                    : "text-[#F59E0B] font-semibold flex items-center gap-1"
                   : "text-[#A3A3A3]"
               }
             >
@@ -212,12 +184,14 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
               onQuickHandoff(domainNode.id);
             }}
             className={`inline-flex items-center gap-1 font-mono font-semibold text-[10.5px] px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
-              isConflicted
+              isPaused
                 ? "text-[#FE2C55] hover:bg-[#FE2C55]/15"
-                : "text-[#25F4EE] hover:bg-[#25F4EE]/15"
+                : isImpacted
+                  ? "text-[#F59E0B] hover:bg-[#F59E0B]/15"
+                  : "text-[#25F4EE] hover:bg-[#25F4EE]/15"
             }`}
           >
-            <span>{isConflicted ? "Reconcile" : "Handoff"}</span>
+            <span>{isImpacted ? "Reconcile" : "Handoff"}</span>
             <ArrowRight className="w-3 h-3" />
           </button>
         </div>

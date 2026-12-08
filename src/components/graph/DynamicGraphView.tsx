@@ -1,21 +1,25 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   Background,
   Controls,
   MiniMap,
   BackgroundVariant,
+  applyNodeChanges,
   type Node,
   type Edge,
+  type NodeChange,
 } from "@xyflow/react";
 import {
   AlertOctagon,
-  Terminal,
-  Copy,
+  AlertTriangle,
   Check,
+  Copy,
   Database,
+  LayoutGrid,
+  Terminal,
 } from "lucide-react";
 import type { DomainNode, GlobalContext, GraphEdge } from "@/lib/types";
 import {
@@ -33,7 +37,10 @@ interface DynamicGraphViewProps {
   domainNodes: DomainNode[];
   graphEdges: GraphEdge[];
   selectedNodeId: string | null;
-  onSelectNode: (nodeId: string, initialTab?: "overview" | "handoff" | "snapshot") => void;
+  onSelectNode: (
+    nodeId: string,
+    initialTab?: "overview" | "handoff" | "snapshot"
+  ) => void;
   onResetToSeeded: () => void;
 }
 
@@ -62,6 +69,29 @@ function pickHandles(
     : { sourceHandle: "s-top", targetHandle: "t-bottom" };
 }
 
+function getDefaultPosition(
+  nodeId: string,
+  index: number,
+  totalCount: number
+): { x: number; y: number } {
+  if (nodeId === "orchestrator-brain") {
+    return { x: 0, y: 0 };
+  }
+  const brainCenter = { x: 150, y: 105 };
+  const radiusX = totalCount <= 4 ? 410 : totalCount <= 6 ? 450 : 510;
+  const radiusY = totalCount <= 4 ? 275 : totalCount <= 6 ? 305 : 345;
+  const angle = (index / Math.max(totalCount, 1)) * Math.PI * 2 - Math.PI / 2;
+  const cx = brainCenter.x + Math.cos(angle) * radiusX;
+  const cy = brainCenter.y + Math.sin(angle) * radiusY;
+  return { x: Math.round(cx - 136), y: Math.round(cy - 93) };
+}
+
+function getNodeCenter(nodeId: string, pos: { x: number; y: number }) {
+  return nodeId === "orchestrator-brain"
+    ? { x: pos.x + 150, y: pos.y + 105 }
+    : { x: pos.x + 136, y: pos.y + 93 };
+}
+
 export function DynamicGraphView({
   globalContext,
   domainNodes,
@@ -70,38 +100,45 @@ export function DynamicGraphView({
   onSelectNode,
   onResetToSeeded,
 }: DynamicGraphViewProps) {
-  const [copiedCli, setCopiedCli] = React.useState(false);
+  const [copiedCli, setCopiedCli] = useState(false);
+  const [hasCustomLayout, setHasCustomLayout] = useState(false);
+  const draggedPositionsRef = useRef<Map<string, { x: number; y: number }>>(
+    new Map()
+  );
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const syncedCount = domainNodes.filter((n) => n.status === "synced").length;
-  const conflictedNodes = domainNodes.filter(
-    (n) => n.status === "paused" || n.status === "conflict"
-  );
+  const pausedNodes = domainNodes.filter((n) => n.status === "paused");
+  const softConflictNodes = domainNodes.filter((n) => n.status === "conflict");
+  const impactedNodes = [...pausedNodes, ...softConflictNodes];
   const pendingCount = domainNodes.filter(
     (n) => n.status === "pending_review"
   ).length;
 
-  const { flowNodes, flowEdges } = useMemo(() => {
-    const centerPos = { x: 0, y: 0 };
-    const brainCenter = { x: 150, y: 105 };
-
-    const positions = new Map<string, { x: number; y: number }>();
-    positions.set("orchestrator-brain", brainCenter);
-
+  const buildNodes = useCallback((): Node[] => {
     const count = domainNodes.length;
-    const radiusX = count <= 4 ? 410 : count <= 6 ? 450 : 510;
-    const radiusY = count <= 4 ? 275 : count <= 6 ? 305 : 345;
+    const brainPos =
+      draggedPositionsRef.current.get("orchestrator-brain") ||
+      getDefaultPosition("orchestrator-brain", 0, count);
 
     const nodes: Node[] = [
       {
         id: "orchestrator-brain",
         type: "orchestratorBrain",
-        position: centerPos,
+        position: brainPos,
         draggable: true,
         data: {
           globalContext,
           totalNodes: count,
           syncedCount,
-          conflictCount: conflictedNodes.length,
+          pausedCount: pausedNodes.length,
+          softConflictCount: softConflictNodes.length,
           pendingCount,
           selected: selectedNodeId === "orchestrator-brain",
         } satisfies OrchestratorBrainData,
@@ -109,19 +146,14 @@ export function DynamicGraphView({
     ];
 
     domainNodes.forEach((dNode, index) => {
-      // Start slightly left of top-center for balanced radial visual weight
-      const angle = (index / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2;
-      const cx = brainCenter.x + Math.cos(angle) * radiusX;
-      const cy = brainCenter.y + Math.sin(angle) * radiusY;
-      // Offset by half of card dimensions (272 x 186)
-      const x = Math.round(cx - 136);
-      const y = Math.round(cy - 93);
-      positions.set(dNode.id, { x: cx, y: cy });
+      const pos =
+        draggedPositionsRef.current.get(dNode.id) ||
+        getDefaultPosition(dNode.id, index, count);
 
       nodes.push({
         id: dNode.id,
         type: "domainService",
-        position: { x, y },
+        position: pos,
         draggable: true,
         data: {
           domainNode: dNode,
@@ -137,9 +169,63 @@ export function DynamicGraphView({
       });
     });
 
-    const edges: Edge[] = graphEdges.map((edge) => {
-      const sPos = positions.get(edge.source) || brainCenter;
-      const tPos = positions.get(edge.target) || brainCenter;
+    return nodes;
+  }, [
+    globalContext,
+    domainNodes,
+    selectedNodeId,
+    syncedCount,
+    pausedNodes.length,
+    softConflictNodes.length,
+    pendingCount,
+    onSelectNode,
+  ]);
+
+  const [flowNodes, setFlowNodes] = useState<Node[]>(() => buildNodes());
+
+  // Sync server data & selection into React Flow nodes while preserving dragged positions
+  useEffect(() => {
+    const validIds = new Set([
+      "orchestrator-brain",
+      ...domainNodes.map((n) => n.id),
+    ]);
+    for (const key of Array.from(draggedPositionsRef.current.keys())) {
+      if (!validIds.has(key)) {
+        draggedPositionsRef.current.delete(key);
+      }
+    }
+    setFlowNodes(buildNodes());
+  }, [buildNodes, domainNodes]);
+
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    setFlowNodes((currentNodes) => {
+      const nextNodes = applyNodeChanges(changes, currentNodes);
+      for (const change of changes) {
+        if (change.type === "position" && change.position) {
+          draggedPositionsRef.current.set(change.id, change.position);
+          setHasCustomLayout(true);
+        }
+      }
+      return nextNodes;
+    });
+  }, []);
+
+  const handleResetLayout = useCallback(() => {
+    draggedPositionsRef.current.clear();
+    setHasCustomLayout(false);
+    setFlowNodes(buildNodes());
+  }, [buildNodes]);
+
+  const flowEdges = useMemo<Edge[]>(() => {
+    const centerMap = new Map<string, { x: number; y: number }>();
+    for (const n of flowNodes) {
+      centerMap.set(n.id, getNodeCenter(n.id, n.position));
+    }
+    const fallbackCenter = { x: 150, y: 105 };
+
+    return graphEdges.map((edge) => {
+      const sPos = centerMap.get(edge.source) || fallbackCenter;
+      const tPos = centerMap.get(edge.target) || fallbackCenter;
       const { sourceHandle, targetHandle } = pickHandles(sPos, tPos);
 
       return {
@@ -149,7 +235,14 @@ export function DynamicGraphView({
         sourceHandle,
         targetHandle,
         type: "batonEdge",
-        zIndex: edge.status === "conflict" ? 20 : edge.kind === "orchestrator" ? 10 : 5,
+        zIndex:
+          edge.status === "paused"
+            ? 25
+            : edge.status === "conflict"
+              ? 20
+              : edge.kind === "orchestrator"
+                ? 10
+                : 5,
         data: {
           kind: edge.kind,
           status: edge.status,
@@ -158,23 +251,19 @@ export function DynamicGraphView({
         } satisfies BatonEdgeData,
       };
     });
-
-    return { flowNodes: nodes, flowEdges: edges };
-  }, [
-    globalContext,
-    domainNodes,
-    graphEdges,
-    selectedNodeId,
-    syncedCount,
-    conflictedNodes.length,
-    pendingCount,
-    onSelectNode,
-  ]);
+  }, [flowNodes, graphEdges]);
 
   const handleCopyCli = () => {
-    void navigator.clipboard.writeText("npm run join -- ./path/to/your-repo");
-    setCopiedCli(true);
-    setTimeout(() => setCopiedCli(false), 1800);
+    navigator.clipboard
+      ?.writeText("npm run join -- ./path/to/your-repo")
+      .then(() => {
+        setCopiedCli(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedCli(false), 1800);
+      })
+      .catch(() => {
+        // clipboard unavailable
+      });
   };
 
   return (
@@ -184,6 +273,7 @@ export function DynamicGraphView({
         edges={flowEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
         onNodeClick={(_, node) => onSelectNode(node.id, "overview")}
         fitView
         fitViewOptions={{ padding: 0.28, maxZoom: 1.0 }}
@@ -206,31 +296,56 @@ export function DynamicGraphView({
             if (node.id === "orchestrator-brain") return "#25F4EE";
             const d = (node.data as unknown as DomainServiceNodeData)?.domainNode;
             if (!d) return "#2F2F2F";
-            if (d.status === "paused" || d.status === "conflict") return "#FE2C55";
-            if (d.status === "pending_review") return "#F59E0B";
+            if (d.status === "paused") return "#FE2C55";
+            if (d.status === "conflict" || d.status === "pending_review")
+              return "#F59E0B";
             return "#25F4EE";
           }}
           maskColor="rgba(1, 1, 1, 0.72)"
         />
       </ReactFlow>
 
-      {/* Active Blast-Radius Alert HUD (Slim Top-Center Banner) */}
-      {conflictedNodes.length > 0 && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[82vw] rounded-xl bg-[#1a0b0e]/95 backdrop-blur-md border border-[#FE2C55]/65 px-3.5 py-2 shadow-[0_8px_28px_rgba(254,44,85,0.3)] flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 text-[11.5px] font-mono font-bold text-[#FE2C55] whitespace-nowrap">
-            <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+      {/* Active Blast-Radius / Advisory Conflict HUD (Slim Top-Center Banner) */}
+      {impactedNodes.length > 0 && (
+        <div
+          className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[82vw] rounded-xl backdrop-blur-md border px-3.5 py-2 flex flex-wrap items-center gap-2.5 ${
+            pausedNodes.length > 0
+              ? "bg-[#1a0b0e]/95 border-[#FE2C55]/65 shadow-[0_8px_28px_rgba(254,44,85,0.3)]"
+              : "bg-[#1f1709]/95 border-[#F59E0B]/65 shadow-[0_8px_28px_rgba(245,158,11,0.22)]"
+          }`}
+        >
+          <div
+            className={`flex items-center gap-1.5 text-[11.5px] font-mono font-bold whitespace-nowrap ${
+              pausedNodes.length > 0 ? "text-[#FE2C55]" : "text-[#F59E0B]"
+            }`}
+          >
+            {pausedNodes.length > 0 ? (
+              <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            )}
             <span>
-              BLAST RADIUS: {conflictedNodes.length}/{domainNodes.length} AUTO-PAUSED
+              {pausedNodes.length > 0
+                ? `BLAST RADIUS: ${pausedNodes.length}/${domainNodes.length} AUTO-PAUSED`
+                : `SOFT CONFLICTS: ${softConflictNodes.length}/${domainNodes.length} FLAGGED`}
             </span>
           </div>
-          <span className="h-3.5 w-px bg-[#FE2C55]/35 hidden sm:inline" />
+          <span
+            className={`h-3.5 w-px hidden sm:inline ${
+              pausedNodes.length > 0 ? "bg-[#FE2C55]/35" : "bg-[#F59E0B]/35"
+            }`}
+          />
           <div className="flex flex-wrap items-center gap-1.5">
-            {conflictedNodes.map((n) => (
+            {impactedNodes.map((n) => (
               <button
                 key={n.id}
                 type="button"
                 onClick={() => onSelectNode(n.id, "overview")}
-                className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#FE2C55]/20 hover:bg-[#FE2C55]/35 text-white border border-[#FE2C55]/50 transition-colors cursor-pointer"
+                className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold text-white border transition-colors cursor-pointer ${
+                  n.status === "paused"
+                    ? "bg-[#FE2C55]/20 hover:bg-[#FE2C55]/35 border-[#FE2C55]/50"
+                    : "bg-[#F59E0B]/20 hover:bg-[#F59E0B]/35 border-[#F59E0B]/50"
+                }`}
               >
                 Reconcile {n.name} →
               </button>
@@ -258,6 +373,7 @@ export function DynamicGraphView({
               onClick={handleCopyCli}
               className="shrink-0 p-1 rounded hover:bg-[#222222] text-[#A3A3A3] hover:text-white cursor-pointer"
               title="Copy command"
+              aria-label="Copy CLI join command"
             >
               {copiedCli ? (
                 <Check className="w-3.5 h-3.5 text-[#25F4EE]" />
@@ -277,20 +393,33 @@ export function DynamicGraphView({
         </div>
       )}
 
-      {/* Compact Telemetry Legend (Bottom-Center) */}
+      {/* Compact Telemetry Legend + Optional Reset Layout Button (Bottom-Center) */}
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-4 px-3.5 py-1.5 rounded-full bg-[#121212]/90 border border-[#2F2F2F] backdrop-blur-md text-[11px] font-mono text-[#A3A3A3]">
-        <span className="flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="w-2 h-2 rounded-full bg-[#25F4EE]" />
-          <span>Synced (Inward Intent)</span>
+          <span>Synced (Inward)</span>
         </span>
-        <span className="flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="w-2 h-2 rounded-full bg-[#FE2C55]" />
-          <span>Blast Radius (Outward Pause)</span>
+          <span>Paused (Hard Blast)</span>
         </span>
-        <span className="flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
-          <span>Pending Review</span>
+          <span>Review / Soft Conflict</span>
         </span>
+        {hasCustomLayout && (
+          <>
+            <span className="h-3 w-px bg-[#2F2F2F]" />
+            <button
+              type="button"
+              onClick={handleResetLayout}
+              className="inline-flex items-center gap-1 text-[#25F4EE] hover:underline cursor-pointer whitespace-nowrap"
+            >
+              <LayoutGrid className="w-3 h-3" />
+              <span>Reset Layout</span>
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

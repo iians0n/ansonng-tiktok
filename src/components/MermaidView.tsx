@@ -1,14 +1,14 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
   Code2,
   Copy,
   Download,
+  RotateCcw,
   ZoomIn,
   ZoomOut,
-  RotateCcw,
 } from "lucide-react";
 
 interface MermaidViewProps {
@@ -16,56 +16,89 @@ interface MermaidViewProps {
   contextVersion: number;
 }
 
+let mermaidInitialized = false;
+
+function extractSvgIntrinsicSize(svgMarkup: string): {
+  width: number;
+  height: number;
+} | null {
+  const vbMatch = svgMarkup.match(/viewBox="([\d.\-\s]+)"/i);
+  if (vbMatch) {
+    const parts = vbMatch[1].trim().split(/\s+/).map(Number);
+    if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+      return { width: parts[2], height: parts[3] };
+    }
+  }
+  return null;
+}
+
 export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string>("");
+  const [baseSize, setBaseSize] = useState<{ width: number; height: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
     async function renderDiagram() {
+      const uniqueId = `baton_mermaid_${reactId}_${Date.now()}`;
       try {
         const mermaid = (await import("mermaid")).default;
-        mermaid.initialize({
-          startOnLoad: false,
-          theme: "dark",
-          securityLevel: "loose",
-          fontFamily: "Inter, -apple-system, sans-serif",
-          flowchart: {
-            useMaxWidth: false,
-            htmlLabels: true,
-            curve: "basis",
-            nodeSpacing: 42,
-            rankSpacing: 60,
-          },
-          themeVariables: {
-            darkMode: true,
-            fontSize: "14px",
-            background: "#010101",
-            primaryColor: "#181818",
-            primaryTextColor: "#FFFFFF",
-            primaryBorderColor: "#25F4EE",
-            lineColor: "#25F4EE",
-            secondaryColor: "#222222",
-            tertiaryColor: "#121212",
-            edgeLabelBackground: "#121212",
-          },
-        });
+        if (!mermaidInitialized) {
+          mermaid.initialize({
+            startOnLoad: false,
+            theme: "dark",
+            securityLevel: "strict",
+            fontFamily: "Inter, -apple-system, sans-serif",
+            flowchart: {
+              useMaxWidth: false,
+              htmlLabels: false,
+              curve: "basis",
+              nodeSpacing: 44,
+              rankSpacing: 60,
+            },
+            themeVariables: {
+              darkMode: true,
+              fontSize: "14px",
+              background: "#010101",
+              primaryColor: "#181818",
+              primaryTextColor: "#FFFFFF",
+              primaryBorderColor: "#25F4EE",
+              lineColor: "#25F4EE",
+              secondaryColor: "#222222",
+              tertiaryColor: "#121212",
+              edgeLabelBackground: "#121212",
+            },
+          });
+          mermaidInitialized = true;
+        }
 
-        const uniqueId = `baton_mermaid_${reactId}_${Date.now()}`;
         const { svg: renderedSvg } = await mermaid.render(uniqueId, diagram);
         if (!cancelled) {
           setSvg(renderedSvg);
+          setBaseSize(extractSvgIntrinsicSize(renderedSvg));
           setError(null);
         }
       } catch (err) {
+        // Clean up any stray error SVG Mermaid may have injected into document.body
+        const stray = document.getElementById(`d${uniqueId}`);
+        stray?.remove();
         if (!cancelled) {
           setError(
-            err instanceof Error ? err.message : "Failed to render Mermaid diagram"
+            err instanceof Error
+              ? err.message
+              : "Failed to render Mermaid diagram"
           );
         }
       }
@@ -78,9 +111,16 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
   }, [diagram, reactId]);
 
   const handleCopy = () => {
-    void navigator.clipboard.writeText(diagram);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    navigator.clipboard
+      ?.writeText(diagram)
+      .then(() => {
+        setCopied(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+      })
+      .catch(() => {
+        // clipboard unavailable
+      });
   };
 
   const handleDownloadSvg = () => {
@@ -94,6 +134,8 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
     URL.revokeObjectURL(url);
   };
 
+  const scaledWidth = baseSize ? Math.round(baseSize.width * zoom) : undefined;
+
   return (
     <div className="w-full h-full flex flex-col bg-[#010101]">
       {/* Toolbar */}
@@ -105,7 +147,7 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
           <p className="text-[11.5px] text-[#A3A3A3]">
             Synthesized live from Orchestrator Brain Context{" "}
             <span className="font-mono text-[#25F4EE]">v{contextVersion}</span>{" "}
-            — exportable for PRs, RFCs, and docs.
+            (strict sandboxed SVG) — exportable for PRs, RFCs, and docs.
           </p>
         </div>
 
@@ -113,9 +155,12 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
           <div className="flex items-center bg-[#121212] border border-[#2F2F2F] rounded-lg p-0.5">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+              onClick={() =>
+                setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))
+              }
               className="p-1.5 rounded text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
               title="Zoom out"
+              aria-label="Zoom out"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -124,9 +169,12 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+              onClick={() =>
+                setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))
+              }
               className="p-1.5 rounded text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
               title="Zoom in"
+              aria-label="Zoom in"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -135,6 +183,7 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
               onClick={() => setZoom(1)}
               className="p-1.5 rounded text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
               title="Reset zoom"
+              aria-label="Reset zoom"
             >
               <RotateCcw className="w-3 h-3" />
             </button>
@@ -184,22 +233,24 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
 
       {/* Main Split Body */}
       <div className="flex-1 flex min-h-0">
-        <div className="flex-1 overflow-auto p-6 flex items-start justify-center bg-[#010101]">
-          {error ? (
-            <div className="rounded-xl bg-[#220e13] border border-[#FE2C55] p-4 max-w-lg text-xs text-[#fecdd3] font-mono">
-              Mermaid Render Error: {error}
-            </div>
-          ) : svg ? (
-            <div
-              className="transition-transform origin-top [&_svg]:max-w-none [&_svg]:h-auto"
-              style={{ transform: `scale(${zoom})` }}
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
-          ) : (
-            <div className="text-xs font-mono text-[#A3A3A3]">
-              Rendering live architecture diagram...
-            </div>
-          )}
+        <div className="flex-1 overflow-auto p-6 bg-[#010101]">
+          <div className="min-w-fit mx-auto flex justify-center">
+            {error ? (
+              <div className="rounded-xl bg-[#220e13] border border-[#FE2C55] p-4 max-w-lg text-xs text-[#fecdd3] font-mono">
+                Mermaid Render Error: {error}
+              </div>
+            ) : svg ? (
+              <div
+                className="[&_svg]:w-full [&_svg]:h-auto [&_svg]:max-w-none"
+                style={scaledWidth ? { width: `${scaledWidth}px` } : undefined}
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+            ) : (
+              <div className="text-xs font-mono text-[#A3A3A3]">
+                Rendering live architecture diagram...
+              </div>
+            )}
+          </div>
         </div>
 
         {showSource && (

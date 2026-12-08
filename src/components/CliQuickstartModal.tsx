@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, Terminal, X } from "lucide-react";
 
 interface CliQuickstartModalProps {
@@ -10,13 +10,27 @@ interface CliQuickstartModalProps {
 
 export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   if (!open) return null;
 
   const copyCmd = (key: string, text: string) => {
-    void navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopiedKey(key);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopiedKey(null), 1800);
+      })
+      .catch(() => {
+        // clipboard unavailable
+      });
   };
 
   const joinCmd = "npm run join -- ./path/to/your-repo";
@@ -71,6 +85,7 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
               <button
                 type="button"
                 onClick={() => copyCmd("repo", joinCmd)}
+                aria-label="Copy onboard command"
                 className="shrink-0 p-1 rounded hover:bg-[#222222] text-[#A3A3A3] hover:text-white cursor-pointer"
               >
                 {copiedKey === "repo" ? (
@@ -91,6 +106,7 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
               <button
                 type="button"
                 onClick={() => copyCmd("self", selfCmd)}
+                aria-label="Copy self onboard command"
                 className="shrink-0 p-1 rounded hover:bg-[#222222] text-[#A3A3A3] hover:text-white cursor-pointer"
               >
                 {copiedKey === "self" ? (
@@ -111,7 +127,7 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
                 • Git author & active branch + last 8 commits (Git Momentum)
               </li>
               <li>
-                • Depth-3 skeleton (ignores <code className="font-mono">node_modules</code>, binaries, lockfiles)
+                • Depth-3 skeleton + deep (depth-8) source annotation scan
               </li>
               <li>
                 • Manifests & docs up to 50KB (<code className="font-mono">package.json</code>, <code className="font-mono">README.md</code>, <code className="font-mono">AGENTS.md</code>)

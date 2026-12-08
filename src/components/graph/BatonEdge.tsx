@@ -11,7 +11,7 @@ import {
 
 export interface BatonEdgeData extends Record<string, unknown> {
   kind: "orchestrator" | "dependency";
-  status: "synced" | "conflict" | "pending";
+  status: "synced" | "paused" | "conflict" | "pending";
   direction: "inward" | "outward" | "lateral";
   label?: string;
 }
@@ -42,32 +42,38 @@ export function BatonEdge({
     curvature: kind === "dependency" ? 0.35 : 0.22,
   });
 
-  const isConflict = status === "conflict";
+  const isPaused = status === "paused";
+  const isSoftConflict = status === "conflict";
   const isPending = status === "pending";
+  const isImpacted = isPaused || isSoftConflict;
 
   const strokeColor =
     kind === "dependency"
-      ? isConflict
+      ? isPaused
         ? "#FE2C55"
-        : "#3B3B3B"
-      : isConflict
+        : isSoftConflict
+          ? "#F59E0B"
+          : "#3B3B3B"
+      : isPaused
         ? "#FE2C55"
-        : isPending
+        : isSoftConflict || isPending
           ? "#F59E0B"
           : "#25F4EE";
 
   const strokeWidth =
     kind === "dependency"
-      ? isConflict
+      ? isImpacted
         ? 2
         : 1.4
-      : isConflict
+      : isPaused
         ? 2.8
-        : 1.8;
+        : isSoftConflict
+          ? 2.3
+          : 1.8;
 
   const animClass =
     kind === "dependency"
-      ? isConflict
+      ? isImpacted
         ? "baton-edge-outward"
         : ""
       : direction === "outward"
@@ -78,14 +84,13 @@ export function BatonEdge({
 
   return (
     <>
-      {/* Ambient glow underlay for conflict or active sync edges */}
       {kind === "orchestrator" && (
         <path
           d={edgePath}
           fill="none"
           stroke={strokeColor}
-          strokeWidth={isConflict ? 8 : 5}
-          strokeOpacity={isConflict ? 0.18 : 0.08}
+          strokeWidth={isPaused ? 8 : isSoftConflict ? 6 : 5}
+          strokeOpacity={isPaused ? 0.18 : 0.08}
           className="pointer-events-none"
         />
       )}
@@ -97,44 +102,44 @@ export function BatonEdge({
         style={{
           stroke: strokeColor,
           strokeWidth,
-          strokeOpacity: kind === "dependency" && !isConflict ? 0.65 : 0.95,
+          strokeOpacity: kind === "dependency" && !isImpacted ? 0.65 : 0.95,
         }}
       />
 
-      {/* Animated telemetry particle along orchestrator edges */}
       {kind === "orchestrator" && (
         <circle
-          r={isConflict ? 4 : 3}
+          r={isPaused ? 4 : 3}
           fill={strokeColor}
           className="pointer-events-none"
         >
           <animateMotion
-            dur={isConflict ? "1.1s" : "2.4s"}
+            dur={isPaused ? "1.1s" : isSoftConflict ? "1.5s" : "2.4s"}
             repeatCount="indefinite"
             path={edgePath}
           />
         </circle>
       )}
 
-      {/* Prominent pill badge on blast-radius or pending edges */}
-      {kind === "orchestrator" && (isConflict || isPending) && data?.label && (
-        <EdgeLabelRenderer>
-          <div
-            style={{
-              position: "absolute",
-              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-              pointerEvents: "none",
-            }}
-            className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold tracking-wide border shadow-lg ${
-              isConflict
-                ? "bg-[#240a10] text-[#FE2C55] border-[#FE2C55]/60"
-                : "bg-[#221909] text-[#F59E0B] border-[#F59E0B]/55"
-            }`}
-          >
-            {data.label}
-          </div>
-        </EdgeLabelRenderer>
-      )}
+      {kind === "orchestrator" &&
+        (isPaused || isSoftConflict || isPending) &&
+        data?.label && (
+          <EdgeLabelRenderer>
+            <div
+              style={{
+                position: "absolute",
+                transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+                pointerEvents: "none",
+              }}
+              className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold tracking-wide border shadow-lg ${
+                isPaused
+                  ? "bg-[#240a10] text-[#FE2C55] border-[#FE2C55]/60"
+                  : "bg-[#221909] text-[#F59E0B] border-[#F59E0B]/55"
+              }`}
+            >
+              {data.label}
+            </div>
+          </EdgeLabelRenderer>
+        )}
     </>
   );
 }

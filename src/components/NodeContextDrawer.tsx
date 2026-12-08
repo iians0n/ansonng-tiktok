@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertOctagon,
+  AlertTriangle,
   Ban,
   Bot,
   Brain,
@@ -13,6 +14,7 @@ import {
   Clock,
   Copy,
   Download,
+  Edit3,
   FileCode2,
   FileText,
   GitBranch,
@@ -40,6 +42,12 @@ import type {
 
 export type DrawerTab = "overview" | "handoff" | "snapshot";
 
+export interface HandoffSlot {
+  status: "idle" | "loading" | "ready" | "error";
+  pkg?: HandoffPackage;
+  error?: string;
+}
+
 function renderInlineCode(text: string): React.ReactNode {
   const parts = text.split(/(`[^`]+`)/g);
   return parts.map((part, idx) => {
@@ -65,6 +73,7 @@ interface NodeContextDrawerProps {
   globalContext: GlobalContext;
   allNodes: DomainNode[];
   executionMode: ExecutionMode;
+  onSwitchToReplay: () => void;
   onSelectNode: (nodeId: string, tab?: DrawerTab) => void;
   onOpenInjectModal: () => void;
   onReconcileAdr: (
@@ -79,9 +88,11 @@ interface NodeContextDrawerProps {
     approach: string,
     reasonRejected: string
   ) => Promise<void>;
-  onCompileHandoff: (nodeId: string) => Promise<HandoffPackage | null>;
-  handoffByNode: Record<string, HandoffPackage>;
-  isCompilingHandoff: boolean;
+  onCompileHandoff: (
+    nodeId: string,
+    force?: boolean
+  ) => Promise<HandoffPackage | null>;
+  handoffSlots: Record<string, HandoffSlot>;
 }
 
 export function NodeContextDrawer({
@@ -92,49 +103,54 @@ export function NodeContextDrawer({
   globalContext,
   allNodes,
   executionMode,
+  onSwitchToReplay,
   onSelectNode,
   onOpenInjectModal,
   onReconcileAdr,
   onApprovePendingNode,
   onAddRuledOut,
   onCompileHandoff,
-  handoffByNode,
-  isCompilingHandoff,
+  handoffSlots,
 }: NodeContextDrawerProps) {
   const [handoffSubTab, setHandoffSubTab] = useState<"human" | "agent">("human");
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [reconcilingAdrId, setReconcilingAdrId] = useState<string | null>(null);
+  const [editingAdrId, setEditingAdrId] = useState<string | null>(null);
+  const [customResolutionDraft, setCustomResolutionDraft] = useState("");
   const [approvingNode, setApprovingNode] = useState(false);
   const [showAddDeadEnd, setShowAddDeadEnd] = useState(false);
   const [deadEndApproach, setDeadEndApproach] = useState("");
   const [deadEndReason, setDeadEndReason] = useState("");
   const [savingDeadEnd, setSavingDeadEnd] = useState(false);
   const [expandedManifest, setExpandedManifest] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const selectedNode =
     selectedId && selectedId !== "orchestrator-brain"
       ? allNodes.find((n) => n.id === selectedId) || null
       : null;
 
-  const currentHandoff = selectedNode ? handoffByNode[selectedNode.id] : null;
+  const handoffSlot: HandoffSlot = selectedNode
+    ? handoffSlots[selectedNode.id] || { status: "idle" }
+    : { status: "idle" };
+  const currentHandoff = handoffSlot.pkg || null;
 
-  // Auto-compile handoff when switching to the Handoff Compiler tab if not yet compiled
+  // Auto-compile ONLY when slot status is strictly "idle" — prevents infinite retry storms on errors!
   useEffect(() => {
     if (
       selectedNode &&
       activeTab === "handoff" &&
-      !handoffByNode[selectedNode.id] &&
-      !isCompilingHandoff
+      handoffSlot.status === "idle"
     ) {
-      void onCompileHandoff(selectedNode.id);
+      void onCompileHandoff(selectedNode.id, false);
     }
-  }, [
-    selectedNode,
-    activeTab,
-    handoffByNode,
-    isCompilingHandoff,
-    onCompileHandoff,
-  ]);
+  }, [selectedNode, activeTab, handoffSlot.status, onCompileHandoff]);
 
   // Reset inline UI state when switching nodes
   useEffect(() => {
@@ -142,15 +158,18 @@ export function NodeContextDrawer({
     setDeadEndApproach("");
     setDeadEndReason("");
     setExpandedManifest(null);
+    setEditingAdrId(null);
+    setCustomResolutionDraft("");
   }, [selectedId]);
 
   if (!selectedId) return null;
 
   // Orchestrator Brain Drawer Mode
   if (selectedId === "orchestrator-brain") {
-    const conflictedNodes = allNodes.filter(
-      (n) => n.status === "paused" || n.status === "conflict"
-    );
+    const pausedNodes = allNodes.filter((n) => n.status === "paused");
+    const softConflictNodes = allNodes.filter((n) => n.status === "conflict");
+    const impactedNodes = [...pausedNodes, ...softConflictNodes];
+
     return (
       <aside className="fixed top-14 right-0 bottom-0 w-[480px] max-w-[100vw] bg-[#121212] border-l border-[#2F2F2F] z-30 flex flex-col shadow-[-16px_0_48px_rgba(0,0,0,0.75)]">
         <div className="px-5 py-4 border-b border-[#2F2F2F] flex items-start justify-between gap-3">
@@ -179,7 +198,6 @@ export function NodeContextDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-          {/* Global Goal */}
           <section className="rounded-xl bg-[#1A1A1A] border border-[#2F2F2F] p-4">
             <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#25F4EE] mb-1.5">
               Global Architectural Goal
@@ -189,7 +207,6 @@ export function NodeContextDrawer({
             </p>
           </section>
 
-          {/* Blast Radius CTA */}
           <button
             type="button"
             onClick={onOpenInjectModal}
@@ -199,30 +216,58 @@ export function NodeContextDrawer({
             <span>Inject Requirement Change & Compute Blast Radius</span>
           </button>
 
-          {/* Active Conflicts Quick Jump */}
-          {conflictedNodes.length > 0 && (
-            <section className="rounded-xl bg-[#1f0d11] border border-[#FE2C55]/50 p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#FE2C55]">
-                <AlertOctagon className="w-4 h-4" />
-                <span>{conflictedNodes.length} Service(s) Auto-Paused</span>
+          {impactedNodes.length > 0 && (
+            <section
+              className={`rounded-xl border p-4 space-y-2.5 ${
+                pausedNodes.length > 0
+                  ? "bg-[#1f0d11] border-[#FE2C55]/50"
+                  : "bg-[#1f1709] border-[#F59E0B]/50"
+              }`}
+            >
+              <div
+                className={`flex items-center gap-2 text-xs font-bold ${
+                  pausedNodes.length > 0 ? "text-[#FE2C55]" : "text-[#F59E0B]"
+                }`}
+              >
+                {pausedNodes.length > 0 ? (
+                  <AlertOctagon className="w-4 h-4" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4" />
+                )}
+                <span>
+                  {pausedNodes.length > 0
+                    ? `${pausedNodes.length} Service(s) Auto-Paused`
+                    : `${softConflictNodes.length} Service(s) Flagged (Advisory)`}
+                </span>
               </div>
               <div className="space-y-1.5">
-                {conflictedNodes.map((n) => (
+                {impactedNodes.map((n) => (
                   <button
                     key={n.id}
                     type="button"
                     onClick={() => onSelectNode(n.id, "overview")}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#2a1218] hover:bg-[#381720] border border-[#FE2C55]/30 text-left transition-colors cursor-pointer"
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      n.status === "paused"
+                        ? "bg-[#2a1218] hover:bg-[#381720] border-[#FE2C55]/30"
+                        : "bg-[#29200e] hover:bg-[#362a13] border-[#F59E0B]/30"
+                    }`}
                   >
                     <div>
                       <div className="text-xs font-semibold text-white">
                         {n.name}
                       </div>
                       <div className="text-[11px] text-[#A3A3A3]">
-                        Owner: {n.humanOwner} • Agent paused
+                        Owner: {n.humanOwner} •{" "}
+                        {n.status === "paused"
+                          ? "Agent auto-paused"
+                          : "Advisory conflict (agent running)"}
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono text-[#FE2C55]">
+                    <span
+                      className={`text-[11px] font-mono ${
+                        n.status === "paused" ? "text-[#FE2C55]" : "text-[#F59E0B]"
+                      }`}
+                    >
                       Resolve →
                     </span>
                   </button>
@@ -231,13 +276,10 @@ export function NodeContextDrawer({
             </section>
           )}
 
-          {/* Active Global Constraints */}
           <section className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#A3A3A3] font-mono">
-                Global Constraints ({globalContext.constraints.length})
-              </h3>
-            </div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#A3A3A3] font-mono">
+              Global Constraints ({globalContext.constraints.length})
+            </h3>
             <div className="space-y-2">
               {globalContext.constraints.map((c) => (
                 <div
@@ -270,8 +312,8 @@ export function NodeContextDrawer({
 
   if (!selectedNode) return null;
 
-  const isConflicted =
-    selectedNode.status === "paused" || selectedNode.status === "conflict";
+  const isPaused = selectedNode.status === "paused";
+  const isSoftConflict = selectedNode.status === "conflict";
   const isPending = selectedNode.status === "pending_review";
 
   const sortedAdrs = [...selectedNode.adrs].sort((a, b) => {
@@ -281,11 +323,16 @@ export function NodeContextDrawer({
 
   const handleCopyAgentPayload = () => {
     if (!currentHandoff) return;
-    void navigator.clipboard.writeText(
-      currentHandoff.agentPayload.systemPromptMarkdown
-    );
-    setCopiedPayload(true);
-    setTimeout(() => setCopiedPayload(false), 1800);
+    navigator.clipboard
+      ?.writeText(currentHandoff.agentPayload.systemPromptMarkdown)
+      .then(() => {
+        setCopiedPayload(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedPayload(false), 1800);
+      })
+      .catch(() => {
+        // clipboard unavailable
+      });
   };
 
   const handleDownloadAgentPayload = () => {
@@ -301,10 +348,18 @@ export function NodeContextDrawer({
     URL.revokeObjectURL(url);
   };
 
-  const handleReconcile = async (adr: ADR, approve: boolean) => {
+  const handleReconcile = async (
+    adr: ADR,
+    approve: boolean,
+    customResolution?: string
+  ) => {
     setReconcilingAdrId(adr.id);
     try {
-      await onReconcileAdr(selectedNode.id, adr.id, approve);
+      await onReconcileAdr(selectedNode.id, adr.id, approve, customResolution);
+      if (approve) {
+        setEditingAdrId(null);
+        setCustomResolutionDraft("");
+      }
     } finally {
       setReconcilingAdrId(null);
     }
@@ -340,10 +395,15 @@ export function NodeContextDrawer({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-              {isConflicted ? (
+              {isPaused ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FE2C55]/20 text-[#FE2C55] border border-[#FE2C55]/50">
                   <PauseOctagon className="w-3 h-3" />
                   AGENT AUTO-PAUSED
+                </span>
+              ) : isSoftConflict ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
+                  <AlertTriangle className="w-3 h-3" />
+                  SOFT CONFLICT • AGENT RUNNING
                 </span>
               ) : isPending ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
@@ -435,7 +495,6 @@ export function NodeContextDrawer({
         {/* TAB 1: OVERVIEW & ADRS */}
         {activeTab === "overview" && (
           <>
-            {/* Summary */}
             <p className="text-xs text-[#d4d4d4] leading-relaxed">
               {selectedNode.summary}
             </p>
@@ -443,9 +502,11 @@ export function NodeContextDrawer({
             {/* Layer 2: Active Human + Agent Pod Card */}
             <section
               className={`rounded-xl border p-3.5 ${
-                isConflicted
+                isPaused
                   ? "bg-[#1d0e11] border-[#FE2C55]/50"
-                  : "bg-[#1A1A1A] border-[#2F2F2F]"
+                  : isSoftConflict
+                    ? "bg-[#1e170a] border-[#F59E0B]/50"
+                    : "bg-[#1A1A1A] border-[#2F2F2F]"
               }`}
             >
               <div className="flex items-center justify-between mb-2.5">
@@ -456,7 +517,7 @@ export function NodeContextDrawer({
                   type="button"
                   onClick={() => {
                     onChangeTab("handoff");
-                    void onCompileHandoff(selectedNode.id);
+                    void onCompileHandoff(selectedNode.id, false);
                   }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#25F4EE]/15 hover:bg-[#25F4EE]/25 text-[#25F4EE] border border-[#25F4EE]/40 text-[11px] font-semibold transition-colors cursor-pointer"
                 >
@@ -477,9 +538,11 @@ export function NodeContextDrawer({
                 </div>
                 <div
                   className={`rounded-lg border p-2.5 ${
-                    isConflicted
+                    isPaused
                       ? "bg-[#2b1016] border-[#FE2C55]/50"
-                      : "bg-[#121212] border-[#2F2F2F]"
+                      : isSoftConflict
+                        ? "bg-[#291e0b] border-[#F59E0B]/45"
+                        : "bg-[#121212] border-[#2F2F2F]"
                   }`}
                 >
                   <div className="text-[10px] font-mono text-[#737373] mb-1">
@@ -488,14 +551,23 @@ export function NodeContextDrawer({
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                     <Bot
                       className={`w-3.5 h-3.5 ${
-                        isConflicted ? "text-[#FE2C55]" : "text-[#25F4EE]"
+                        isPaused
+                          ? "text-[#FE2C55]"
+                          : isSoftConflict
+                            ? "text-[#F59E0B]"
+                            : "text-[#25F4EE]"
                       }`}
                     />
                     <span className="truncate">{selectedNode.activeAgent}</span>
                   </div>
-                  {isConflicted && (
+                  {isPaused && (
                     <div className="mt-1 text-[10px] font-mono font-bold text-[#FE2C55]">
                       ⏸ HALTED UNTIL APPROVED
+                    </div>
+                  )}
+                  {isSoftConflict && (
+                    <div className="mt-1 text-[10px] font-mono font-bold text-[#F59E0B]">
+                      ⚠ RUNNING (SOFT FLAG)
                     </div>
                   )}
                 </div>
@@ -516,13 +588,16 @@ export function NodeContextDrawer({
                   const adrConflicted = adr.status === "conflicted";
                   const adrSuperseded = adr.status === "superseded";
                   const isBusy = reconcilingAdrId === adr.id;
+                  const isEditing = editingAdrId === adr.id;
 
                   return (
                     <div
                       key={adr.id}
                       className={`rounded-xl border p-3.5 transition-all ${
                         adrConflicted
-                          ? "bg-[#220e13] border-[#FE2C55]"
+                          ? isPaused
+                            ? "bg-[#220e13] border-[#FE2C55]"
+                            : "bg-[#22190c] border-[#F59E0B]"
                           : adrSuperseded
                             ? "bg-[#151515] border-[#262626] opacity-65"
                             : "bg-[#1C1C1C] border-[#2F2F2F]"
@@ -545,7 +620,9 @@ export function NodeContextDrawer({
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
                               adrConflicted
-                                ? "bg-[#FE2C55]/25 text-[#FE2C55]"
+                                ? isPaused
+                                  ? "bg-[#FE2C55]/25 text-[#FE2C55]"
+                                  : "bg-[#F59E0B]/25 text-[#F59E0B]"
                                 : adrSuperseded
                                   ? "bg-[#2A2A2A] text-[#A3A3A3]"
                                   : "bg-[#25F4EE]/15 text-[#25F4EE]"
@@ -557,7 +634,7 @@ export function NodeContextDrawer({
                       </div>
 
                       <p className="text-[11.5px] text-[#e5e5e5] leading-relaxed mb-1.5">
-                        {adr.decision}
+                        {renderInlineCode(adr.decision)}
                       </p>
                       <p className="text-[11px] text-[#A3A3A3] leading-relaxed">
                         <span className="text-[#737373] font-mono">Why: </span>
@@ -580,6 +657,13 @@ export function NodeContextDrawer({
                       {/* Conflict Diff & Human Approval Gate */}
                       {adrConflicted && (
                         <div className="mt-3 pt-3 border-t border-[#FE2C55]/35 space-y-2.5">
+                          {/* Persistent provenance badge for conflict detection */}
+                          {adr.conflictTraceLabel && (
+                            <div className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#121212] border border-[#2F2F2F] text-[#F59E0B]">
+                              {adr.conflictTraceLabel}
+                            </div>
+                          )}
+
                           <div className="rounded-lg bg-[#14070a] border border-[#FE2C55]/40 p-2.5">
                             <div className="text-[10px] font-mono font-bold text-[#FE2C55] uppercase mb-1 flex items-center gap-1">
                               <ShieldAlert className="w-3 h-3" />
@@ -590,15 +674,57 @@ export function NodeContextDrawer({
                             </p>
                           </div>
 
+                          {adr.rejectedNote && (
+                            <div className="rounded-lg bg-[#241b09] border border-[#F59E0B]/50 p-2.5 text-[11px] text-[#fde68a]">
+                              {adr.rejectedNote}
+                            </div>
+                          )}
+
                           {adr.proposedResolution && (
-                            <div className="rounded-lg bg-[#0d1919] border border-[#25F4EE]/35 p-2.5">
-                              <div className="text-[10px] font-mono font-bold text-[#25F4EE] uppercase mb-1 flex items-center gap-1">
-                                <ShieldCheck className="w-3 h-3" />
-                                <span>Orchestrator Proposed Re-Alignment</span>
+                            <div className="rounded-lg bg-[#0d1919] border border-[#25F4EE]/35 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-[10px] font-mono font-bold text-[#25F4EE] uppercase flex items-center gap-1">
+                                  <ShieldCheck className="w-3 h-3" />
+                                  <span>
+                                    {isEditing
+                                      ? "Custom Human Resolution"
+                                      : "Orchestrator Proposed Re-Alignment"}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditingAdrId(null);
+                                      setCustomResolutionDraft("");
+                                    } else {
+                                      setEditingAdrId(adr.id);
+                                      setCustomResolutionDraft(
+                                        adr.proposedResolution || ""
+                                      );
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[10.5px] font-mono text-[#25F4EE] hover:underline cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{isEditing ? "Cancel Edit" : "Edit"}</span>
+                                </button>
                               </div>
-                              <p className="text-[11.5px] text-[#e0fdfa] leading-relaxed">
-                                {adr.proposedResolution}
-                              </p>
+
+                              {isEditing ? (
+                                <textarea
+                                  rows={3}
+                                  value={customResolutionDraft}
+                                  onChange={(e) =>
+                                    setCustomResolutionDraft(e.target.value)
+                                  }
+                                  className="w-full rounded-lg bg-[#080f0f] border border-[#25F4EE]/45 focus:border-[#25F4EE] outline-none p-2 text-[11.5px] text-white leading-relaxed resize-y"
+                                />
+                              ) : (
+                                <p className="text-[11.5px] text-[#e0fdfa] leading-relaxed">
+                                  {adr.proposedResolution}
+                                </p>
+                              )}
                             </div>
                           )}
 
@@ -606,7 +732,13 @@ export function NodeContextDrawer({
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleReconcile(adr, true)}
+                              onClick={() =>
+                                void handleReconcile(
+                                  adr,
+                                  true,
+                                  isEditing ? customResolutionDraft : undefined
+                                )
+                              }
                               className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#25F4EE] hover:bg-[#52f8f3] text-[#010101] text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
                             >
                               {isBusy ? (
@@ -614,12 +746,24 @@ export function NodeContextDrawer({
                               ) : (
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               )}
-                              <span>Approve Re-alignment & Resume Agent</span>
+                              <span>
+                                {isEditing
+                                  ? "Approve Custom Resolution"
+                                  : isPaused
+                                    ? "Approve Re-alignment & Resume Agent"
+                                    : "Approve Re-alignment"}
+                              </span>
                             </button>
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleReconcile(adr, false)}
+                              onClick={() => {
+                                void handleReconcile(adr, false);
+                                setEditingAdrId(adr.id);
+                                setCustomResolutionDraft(
+                                  adr.proposedResolution || ""
+                                );
+                              }}
                               className="px-3 py-2 rounded-lg bg-[#222222] hover:bg-[#2c2c2c] border border-[#2F2F2F] text-[#A3A3A3] hover:text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
                             >
                               Hold
@@ -751,17 +895,22 @@ export function NodeContextDrawer({
                         <button
                           key={depId}
                           type="button"
-                          onClick={() => onSelectNode(depId, "overview")}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#222222] hover:bg-[#2a2a2a] border border-[#2F2F2F] text-xs text-white transition-colors cursor-pointer"
+                          disabled={!depNode}
+                          onClick={() => {
+                            if (depNode) onSelectNode(depId, "overview");
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#222222] hover:bg-[#2a2a2a] border border-[#2F2F2F] text-xs text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <span
                             className="w-1.5 h-1.5 rounded-full"
                             style={{
                               backgroundColor:
-                                depNode?.status === "paused" ||
-                                depNode?.status === "conflict"
+                                depNode?.status === "paused"
                                   ? "#FE2C55"
-                                  : "#25F4EE",
+                                  : depNode?.status === "conflict" ||
+                                      depNode?.status === "pending_review"
+                                    ? "#F59E0B"
+                                    : "#25F4EE",
                             }}
                           />
                           <span>{depNode?.name || depId}</span>
@@ -778,7 +927,6 @@ export function NodeContextDrawer({
         {/* TAB 2: DUAL-MODE HANDOFF COMPILER */}
         {activeTab === "handoff" && (
           <div className="space-y-4">
-            {/* Compiler Header Bar */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center bg-[#0A0A0A] border border-[#2F2F2F] rounded-lg p-0.5">
                 <button
@@ -807,20 +955,19 @@ export function NodeContextDrawer({
 
               <button
                 type="button"
-                disabled={isCompilingHandoff}
-                onClick={() => void onCompileHandoff(selectedNode.id)}
+                disabled={handoffSlot.status === "loading"}
+                onClick={() => void onCompileHandoff(selectedNode.id, true)}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#222222] hover:bg-[#2c2c2c] border border-[#2F2F2F] text-[11px] font-mono text-white transition-colors cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3 h-3 text-[#25F4EE] ${
-                    isCompilingHandoff ? "animate-spin" : ""
+                    handoffSlot.status === "loading" ? "animate-spin" : ""
                   }`}
                 />
                 <span>Recompile</span>
               </button>
             </div>
 
-            {/* Execution Mode / Provenance Strip */}
             {currentHandoff && (
               <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#181818] border border-[#2F2F2F] text-[10.5px] font-mono">
                 <span
@@ -841,7 +988,35 @@ export function NodeContextDrawer({
               </div>
             )}
 
-            {isCompilingHandoff && !currentHandoff ? (
+            {handoffSlot.status === "error" ? (
+              <div className="rounded-xl bg-[#220e13] border border-[#FE2C55]/60 p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#FE2C55]">
+                  <AlertOctagon className="w-4 h-4 shrink-0" />
+                  <span>Handoff Compilation Error</span>
+                </div>
+                <p className="text-xs text-[#fecdd3] leading-relaxed">
+                  {handoffSlot.error || "Unable to compile handoff package."}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onCompileHandoff(selectedNode.id, true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#222222] hover:bg-[#2d2d2d] border border-[#2F2F2F] text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Retry Compile
+                  </button>
+                  {executionMode === "live" && (
+                    <button
+                      type="button"
+                      onClick={onSwitchToReplay}
+                      className="px-3 py-1.5 rounded-lg bg-[#F59E0B] text-black text-xs font-bold cursor-pointer"
+                    >
+                      Switch to Recorded Real Run
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : handoffSlot.status === "loading" && !currentHandoff ? (
               <div className="rounded-xl bg-[#181818] border border-[#2F2F2F] p-8 flex flex-col items-center justify-center gap-2.5 text-center">
                 <Loader2 className="w-6 h-6 text-[#25F4EE] animate-spin" />
                 <div className="text-xs font-semibold text-white">
@@ -855,19 +1030,16 @@ export function NodeContextDrawer({
                 </div>
               </div>
             ) : currentHandoff && handoffSubTab === "human" ? (
-              /* HUMAN TAKEOVER BRIEF (<30s SCANNABLE) */
               <div className="space-y-3">
-                {/* Current Goal */}
                 <div className="rounded-xl bg-[#101c1c] border-l-2 border-l-[#25F4EE] border border-[#25F4EE]/30 p-3.5">
                   <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#25F4EE] mb-1">
                     Current Goal
                   </div>
                   <p className="text-xs font-medium text-white leading-relaxed">
-                    {currentHandoff.humanBrief.currentGoal}
+                    {renderInlineCode(currentHandoff.humanBrief.currentGoal)}
                   </p>
                 </div>
 
-                {/* Active Blockers */}
                 {currentHandoff.humanBrief.activeBlockers.length > 0 && (
                   <div className="rounded-xl bg-[#220e13] border border-[#FE2C55]/60 p-3.5">
                     <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#FE2C55] mb-1.5 flex items-center gap-1.5">
@@ -880,14 +1052,13 @@ export function NodeContextDrawer({
                           key={i}
                           className="text-xs text-[#fecdd3] leading-relaxed"
                         >
-                          • {b}
+                          • {renderInlineCode(b)}
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                {/* What Is Locked */}
                 <div className="rounded-xl bg-[#181818] border border-[#2F2F2F] p-3.5">
                   <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#A3A3A3] mb-2">
                     Locked Contracts & Decisions
@@ -905,7 +1076,6 @@ export function NodeContextDrawer({
                   </ul>
                 </div>
 
-                {/* Do Not Repeat */}
                 <div className="rounded-xl bg-[#1a1214] border border-[#3f2228] p-3.5">
                   <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#FE2C55] mb-2">
                     Do Not Repeat (Dead Ends)
@@ -925,7 +1095,6 @@ export function NodeContextDrawer({
                   </ul>
                 </div>
 
-                {/* Immediate Next Step */}
                 <div className="rounded-xl bg-[#161e1e] border border-[#25F4EE]/45 p-3.5">
                   <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#25F4EE] mb-1">
                     Immediate Next Step
@@ -936,7 +1105,6 @@ export function NodeContextDrawer({
                 </div>
               </div>
             ) : currentHandoff && handoffSubTab === "agent" ? (
-              /* AGENT CONTEXT PAYLOAD */
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
                   <button
@@ -961,12 +1129,12 @@ export function NodeContextDrawer({
                     onClick={handleDownloadAgentPayload}
                     className="px-3 py-2 rounded-lg bg-[#222222] hover:bg-[#2c2c2c] border border-[#2F2F2F] text-white text-xs transition-colors cursor-pointer"
                     title="Download Markdown Payload"
+                    aria-label="Download Markdown Payload"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {/* Guardrail Counters */}
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="rounded-lg bg-[#181818] border border-[#2F2F2F] py-2 px-2">
                     <div className="text-sm font-mono font-bold text-[#25F4EE]">
@@ -994,7 +1162,6 @@ export function NodeContextDrawer({
                   </div>
                 </div>
 
-                {/* Raw Strict Markdown Prompt */}
                 <div className="rounded-xl bg-[#0A0A0A] border border-[#2F2F2F] overflow-hidden">
                   <div className="px-3 py-2 border-b border-[#242424] flex items-center justify-between text-[10.5px] font-mono text-[#A3A3A3]">
                     <span>systemPromptMarkdown</span>
@@ -1020,7 +1187,6 @@ export function NodeContextDrawer({
               </div>
             ) : (
               <>
-                {/* Snapshot Metadata Header */}
                 <div className="rounded-xl bg-[#181818] border border-[#2F2F2F] p-3.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
@@ -1042,7 +1208,6 @@ export function NodeContextDrawer({
                   </div>
                 </div>
 
-                {/* Structured Intent Comments */}
                 <section className="space-y-2">
                   <h4 className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[#A3A3A3]">
                     Structured Intent Comments (
@@ -1088,7 +1253,6 @@ export function NodeContextDrawer({
                   )}
                 </section>
 
-                {/* Recent Git Momentum */}
                 <section className="space-y-2">
                   <h4 className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[#A3A3A3] flex items-center gap-1.5">
                     <GitCommit className="w-3.5 h-3.5 text-[#25F4EE]" />
@@ -1122,7 +1286,6 @@ export function NodeContextDrawer({
                   )}
                 </section>
 
-                {/* Harvested Manifests & Docs */}
                 <section className="space-y-2">
                   <h4 className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[#A3A3A3] flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-[#25F4EE]" />
@@ -1147,7 +1310,7 @@ export function NodeContextDrawer({
                       const open = expandedManifest === item.name;
                       return (
                         <div
-                          key={item.name}
+                          key={`${item.kind}-${item.name}`}
                           className="rounded-lg bg-[#161616] border border-[#2F2F2F] overflow-hidden"
                         >
                           <button
@@ -1180,7 +1343,6 @@ export function NodeContextDrawer({
                   </div>
                 </section>
 
-                {/* Directory Skeleton */}
                 <section className="space-y-2">
                   <h4 className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[#A3A3A3] flex items-center gap-1.5">
                     <FileCode2 className="w-3.5 h-3.5 text-[#25F4EE]" />

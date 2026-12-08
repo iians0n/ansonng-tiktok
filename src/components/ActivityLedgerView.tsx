@@ -19,7 +19,13 @@ interface ActivityLedgerViewProps {
   onInspectNode: (nodeId: string) => void;
 }
 
-type FilterKey = "all" | "onboard" | "conflicts" | "reconciled" | "handoff";
+type FilterKey =
+  | "all"
+  | "onboard"
+  | "conflicts"
+  | "reconciled"
+  | "handoff"
+  | "dead_ends";
 
 const EVENT_ICON: Record<ActivityEventType, React.ReactNode> = {
   onboard: <Terminal className="w-4 h-4 text-[#25F4EE]" />,
@@ -48,12 +54,12 @@ export function ActivityLedgerView({
       return e.type === "conflict_injected" || e.type === "agent_paused";
     if (filter === "reconciled") return e.type === "reconciled";
     if (filter === "handoff") return e.type === "handoff_compiled";
+    if (filter === "dead_ends") return e.type === "ruled_out_added";
     return true;
   });
 
   return (
     <div className="w-full h-full flex flex-col bg-[#010101]">
-      {/* Header + Filters */}
       <div className="px-6 py-4 border-b border-[#2F2F2F] bg-[#0B0B0B] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
@@ -62,11 +68,11 @@ export function ActivityLedgerView({
           </h2>
           <p className="text-[11.5px] text-[#A3A3A3] mt-0.5">
             Immutable audit trail of CLI onboards, blast-radius auto-pauses,
-            human re-alignment approvals, and compiled handoffs.
+            human re-alignment approvals, dead ends, and compiled handoffs.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#121212] border border-[#2F2F2F] rounded-lg p-0.5">
+        <div className="flex flex-wrap items-center gap-1 bg-[#121212] border border-[#2F2F2F] rounded-lg p-0.5">
           {(
             [
               { key: "all", label: "All" },
@@ -74,6 +80,7 @@ export function ActivityLedgerView({
               { key: "conflicts", label: "Conflicts & Pauses" },
               { key: "reconciled", label: "Reconciliations" },
               { key: "handoff", label: "Handoffs" },
+              { key: "dead_ends", label: "Dead Ends" },
             ] as const
           ).map((f) => (
             <button
@@ -92,7 +99,6 @@ export function ActivityLedgerView({
         </div>
       </div>
 
-      {/* Ledger Timeline */}
       <div className="flex-1 overflow-y-auto px-6 py-5">
         <div className="max-w-4xl mx-auto space-y-3">
           {filteredEvents.length === 0 ? (
@@ -132,7 +138,9 @@ export function ActivityLedgerView({
                         <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                           {evt.replayed && (
                             <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40">
-                              [REPLAYED REAL RUN]
+                              {evt.detail.includes("LOCAL DETERMINISTIC")
+                                ? "[OFFLINE SYNTHESIS]"
+                                : "[REPLAYED REAL RUN]"}
                             </span>
                           )}
                           <span className="text-[10.5px] font-mono text-[#737373]">
@@ -143,7 +151,9 @@ export function ActivityLedgerView({
 
                       <p className="text-xs text-[#b8b8b8] leading-relaxed mb-2.5">
                         {evt.replayed
-                          ? evt.detail.replace(/\[REPLAYED REAL RUN\]\s*•?\s*/g, "").trim()
+                          ? evt.detail
+                              .replace(/\[REPLAYED REAL RUN\]\s*•?\s*/g, "")
+                              .trim()
                           : evt.detail}
                       </p>
 

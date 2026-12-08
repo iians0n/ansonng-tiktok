@@ -1,16 +1,16 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
+  ChevronDown,
   GitBranch,
   Network,
   Radio,
   RotateCcw,
   Terminal,
   Zap,
-  AlertTriangle,
-  ChevronDown,
 } from "lucide-react";
 import type { ExecutionMode, GlobalContext, LlmStatus } from "@/lib/types";
 
@@ -59,9 +59,9 @@ export function TopCommandBar({
   }, []);
 
   return (
-    <header className="h-14 shrink-0 bg-[#010101] border-b border-[#2F2F2F] px-4 flex items-center justify-between gap-3 z-30 select-none">
+    <header className="h-14 shrink-0 bg-[#010101] border-b border-[#2F2F2F] px-3 xl:px-4 flex items-center justify-between gap-2 z-30 select-none overflow-x-auto">
       {/* Left: Baton Wordmark + Active Workspace */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 min-w-0 shrink">
         <div className="flex items-center gap-2 shrink-0">
           <div className="relative w-7 h-7 rounded-lg bg-[#121212] border border-[#2F2F2F] flex items-center justify-center overflow-hidden">
             <span
@@ -101,10 +101,10 @@ export function TopCommandBar({
           </span>
         </div>
 
-        <span className="h-4 w-px bg-[#2F2F2F] shrink-0" />
+        <span className="h-4 w-px bg-[#2F2F2F] shrink-0 hidden sm:inline" />
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[12.5px] font-medium text-white truncate max-w-[140px] 2xl:max-w-[190px]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[12.5px] font-medium text-white truncate max-w-[100px] lg:max-w-[140px] 2xl:max-w-[190px] hidden sm:inline">
             {globalContext.projectName}
           </span>
           <span className="px-1.5 py-0.5 text-[10.5px] font-mono rounded bg-[#161616] border border-[#2F2F2F] text-[#25F4EE] shrink-0">
@@ -128,7 +128,8 @@ export function TopCommandBar({
           }`}
         >
           <Network className="w-3.5 h-3.5 text-[#25F4EE]" />
-          <span>Dynamic Graph</span>
+          <span>Graph</span>
+          <span className="hidden xl:inline">View</span>
           {conflictCount > 0 && (
             <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-semibold bg-[#FE2C55]/20 text-[#FE2C55] border border-[#FE2C55]/40">
               {conflictCount}
@@ -160,7 +161,7 @@ export function TopCommandBar({
           }`}
         >
           <Activity className="w-3.5 h-3.5 text-[#25F4EE]" />
-          <span>Activity Ledger</span>
+          <span>Ledger</span>
           <span className="ml-0.5 text-[10px] font-mono text-[#A3A3A3]">
             {eventCount}
           </span>
@@ -168,8 +169,7 @@ export function TopCommandBar({
       </nav>
 
       {/* Right: Mode Switcher + CLI + Reset + Primary CTA */}
-      <div className="flex items-center gap-2 shrink-0">
-        {/* Live API vs Recorded Real Run Switcher */}
+      <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
         <div
           className="flex items-center bg-[#121212] border border-[#2F2F2F] rounded-lg p-0.5"
           title={
@@ -181,7 +181,7 @@ export function TopCommandBar({
           <button
             type="button"
             onClick={() => onChangeMode("live")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer ${
               executionMode === "live"
                 ? "bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/40"
                 : "text-[#A3A3A3] hover:text-white border border-transparent"
@@ -197,7 +197,7 @@ export function TopCommandBar({
           <button
             type="button"
             onClick={() => onChangeMode("replay")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer ${
               executionMode === "replay"
                 ? "bg-[#222222] text-white border border-[#25F4EE]/35"
                 : "text-[#A3A3A3] hover:text-white border border-transparent"
@@ -210,18 +210,17 @@ export function TopCommandBar({
           </button>
         </div>
 
-        {/* CLI Join Quickstart */}
         <button
           type="button"
           onClick={onOpenCliModal}
           className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#121212] hover:bg-[#222222] border border-[#2F2F2F] text-xs font-mono text-[#A3A3A3] hover:text-[#25F4EE] transition-colors cursor-pointer"
-          title="Onboard a real local repo with npx baton join"
+          title="Onboard a real local repo with npm run join"
+          aria-label="Open CLI Join instructions"
         >
           <Terminal className="w-3.5 h-3.5" />
           <span className="hidden 2xl:inline">CLI Join</span>
         </button>
 
-        {/* Workspace Reset Dropdown */}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
@@ -229,8 +228,11 @@ export function TopCommandBar({
             onClick={() => setResetMenuOpen((v) => !v)}
             className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#121212] hover:bg-[#222222] border border-[#2F2F2F] text-xs text-[#A3A3A3] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
             title="Reset Workspace"
+            aria-label="Reset Workspace menu"
           >
-            <RotateCcw className={`w-3.5 h-3.5 ${isResetting ? "animate-spin" : ""}`} />
+            <RotateCcw
+              className={`w-3.5 h-3.5 ${isResetting ? "animate-spin" : ""}`}
+            />
             <ChevronDown className="w-3 h-3" />
           </button>
 
@@ -269,14 +271,15 @@ export function TopCommandBar({
           )}
         </div>
 
-        {/* Primary Red CTA: Inject Requirement Change */}
         <button
           type="button"
           onClick={onOpenInjectModal}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FE2C55] hover:bg-[#ff3e64] active:scale-[0.98] text-white text-xs font-semibold shadow-[0_0_18px_rgba(254,44,85,0.35)] transition-all cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FE2C55] hover:bg-[#ff3e64] active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shadow-[0_0_18px_rgba(254,44,85,0.35)] transition-all cursor-pointer"
         >
           <Zap className="w-3.5 h-3.5 fill-current" />
-          <span>Inject Requirement Change</span>
+          <span>
+            Inject <span className="hidden lg:inline">Requirement </span>Change
+          </span>
         </button>
       </div>
     </header>
