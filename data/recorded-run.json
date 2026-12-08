@@ -1,0 +1,274 @@
+{
+  "metadata": {
+    "schemaVersion": "1.0.0",
+    "capturedAt": "2026-12-08T07:35:12.000Z",
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "note": "Pre-captured authentic structured JSON outputs for deterministic offline evaluation in RECORDED REAL RUN mode."
+  },
+  "blastRadiusScenarios": [
+    {
+      "id": "eu-pii-residency",
+      "traceId": "trace-br-eu-pii-8421",
+      "simulatedLatencyMs": 820,
+      "keywords": ["eu", "gdpr", "residency", "pii", "eu-central-1", "atlantic", "europe"],
+      "affected": [
+        {
+          "nodeId": "auth-service",
+          "affectedAdrIds": ["adr-auth-1"],
+          "conflictReason": "ADR-1 ('Centralized US-East User PII & Session Store') replicates full global user PII tables (email, phone, IP audit logs) to a primary PostgreSQL cluster in us-east-1, directly violating the EU regional PII residency mandate.",
+          "proposedResolution": "Partition user PII storage by residency cell: provision an isolated eu-central-1 PostgreSQL primary for EU subjects, store only opaque SHA-256 subject routing keys in the global handle registry, and disable cross-Atlantic PII replication.",
+          "shouldPauseAgent": true
+        },
+        {
+          "nodeId": "telemetry-pipeline",
+          "affectedAdrIds": ["adr-tel-1"],
+          "conflictReason": "ADR-1 ('Unified US-East ClickHouse Session & PII Enrichment') streams raw user_email and client_ip fields from global traffic into us-east-1 ClickHouse, leaking EU personal data across regional boundaries.",
+          "proposedResolution": "Strip raw user_email and full client_ip at edge ingestion; replace with salted daily-rotating pseudonymous hashes and route EU session telemetry exclusively to an eu-central-1 ClickHouse sink.",
+          "shouldPauseAgent": true
+        }
+      ]
+    },
+    {
+      "id": "opaque-session-tokens",
+      "traceId": "trace-br-opaque-tok-5190",
+      "simulatedLatencyMs": 760,
+      "keywords": ["opaque", "jwt", "revocation", "revocable", "stateless", "bearer", "session token"],
+      "affected": [
+        {
+          "nodeId": "auth-service",
+          "affectedAdrIds": ["adr-auth-2"],
+          "conflictReason": "ADR-2 ('Stateless RS256 Bearer JWT Issuance (24h TTL)') emits 24-hour self-contained JWTs with no per-request revocation check, incompatible with instant-revocation opaque session tokens.",
+          "proposedResolution": "Switch Auth & Identity issuance to 256-bit high-entropy opaque session tokens backed by a regional Redis Cluster with pub/sub revocation broadcast and 15-minute sliding TTL.",
+          "shouldPauseAgent": true
+        },
+        {
+          "nodeId": "api-gateway",
+          "affectedAdrIds": ["adr-gw-1"],
+          "conflictReason": "ADR-1 ('Edge Stateless JWT Signature Verification') relies on offline RS256 JWKS verification and explicitly forbids live session introspection, which cannot validate opaque tokens or enforce instant revocation.",
+          "proposedResolution": "Replace JWKS signature middleware with a regional read-through edge Redis replica lookup (<2.5ms p95) plus local 3-second negative-cache invalidation channel subscribed to Auth revocation events.",
+          "shouldPauseAgent": true
+        }
+      ]
+    },
+    {
+      "id": "checkout-150ms-p99",
+      "traceId": "trace-br-latency-3014",
+      "simulatedLatencyMs": 790,
+      "keywords": ["150ms", "p99", "latency", "hot path", "synchronous", "cold-archive", "budget"],
+      "affected": [
+        {
+          "nodeId": "checkout-engine",
+          "affectedAdrIds": ["adr-chk-1"],
+          "conflictReason": "ADR-1 ('Synchronous Multi-Step Checkout Pipeline') chains inventory lock, ML fraud enrichment, tax, and ledger commit sequentially at 235ms p99, exceeding the mandatory 150ms p99 latency ceiling.",
+          "proposedResolution": "Parallelize inventory lock and cached tax lookup, replace synchronous ML fraud enrichment with an in-process risk-score fast-path (<12ms), and emit asynchronous post-auth fraud audit events for low-risk carts.",
+          "shouldPauseAgent": true
+        },
+        {
+          "nodeId": "payment-ledger",
+          "affectedAdrIds": ["adr-led-1"],
+          "conflictReason": "ADR-1 ('Synchronous Dual-Write Cold Audit Commit on Capture') blocks HTTP 200 on an ~85ms S3 Object Lock write, making it mathematically impossible for Checkout Engine to stay under 150ms p99.",
+          "proposedResolution": "Commit double-entry journal rows and a transactional outbox record in PostgreSQL ACID storage on the hot path (<18ms p99), and stream immutable S3 Object Lock archives via a dedicated idempotent outbox relay worker with 5-second RPO.",
+          "shouldPauseAgent": true
+        }
+      ]
+    },
+    {
+      "id": "pci-vault-isolation",
+      "traceId": "trace-br-pci-vault-9902",
+      "simulatedLatencyMs": 740,
+      "keywords": ["pci", "vault", "pan", "bin", "billing", "card", "tokenization"],
+      "affected": [
+        {
+          "nodeId": "checkout-engine",
+          "affectedAdrIds": ["adr-chk-2"],
+          "conflictReason": "ADR-2 ('Short-Lived Redis Billing Profile & BIN Cache') stores decrypted billing addresses, card last-4 digits, and BIN metadata inside Checkout Redis outside the PCI Vault boundary.",
+          "proposedResolution": "Purge all billing/BIN fields from Checkout Redis; store only opaque Payment Vault instrument token IDs (`pm_tok_*`) and fetch masked display summaries strictly from the Vault display API on client render.",
+          "shouldPauseAgent": true
+        },
+        {
+          "nodeId": "payment-ledger",
+          "affectedAdrIds": ["adr-led-2"],
+          "conflictReason": "ADR-2 ('Full Processor Webhook & Billing Payload Retention') persists raw unredacted processor JSON containing billing addresses and card BIN metadata in the Ledger database.",
+          "proposedResolution": "Route raw processor webhooks into the isolated Payment Vault ingress first; forward only tokenized, PII/PCI-redacted settlement events containing `vault_event_ref` to Payment & Settlement Ledger.",
+          "shouldPauseAgent": true
+        }
+      ]
+    }
+  ],
+  "handoffTraces": {
+    "auth-service": {
+      "traceId": "trace-ho-auth-4410",
+      "simulatedLatencyMs": 640,
+      "humanBrief": {
+        "currentGoal": "Maintain zero-downtime RS256 JWKS key rotation and authoritative buyer/creator identity records for PulseCommerce Core.",
+        "whatIsLocked": [
+          "Public JWKS endpoint contract (`/.well-known/jwks.json`) consumed offline by Edge API Gateway.",
+          "Global uniqueness of creator handles enforced by single PostgreSQL primary in us-east-1.",
+          "Strict Idempotency-Key enforcement on registration & token refresh mutations."
+        ],
+        "activeBlockers": [],
+        "doNotRepeat": [
+          "Do NOT migrate user registration to DynamoDB Global Tables — eventual consistency produced duplicate creator handles.",
+          "Do NOT distribute HS256 shared secrets to downstream services — rejected by Security for forgery blast radius."
+        ],
+        "immediateNextStep": "Add automated integration test covering dual-key JWKS overlap window during 30-day signing key rotation in `services/auth/src/tokens/jwt-issuer.ts`."
+      },
+      "agentPayload": {
+        "ownedFileGlobs": [
+          "services/auth/src/tokens/**",
+          "services/auth/src/users/**",
+          "services/auth/prisma/schema.prisma"
+        ],
+        "activeConstraints": [
+          "All state-mutating HTTP and queue endpoints must enforce strict Idempotency-Key deduplication.",
+          "Services must communicate exclusively through versioned contracts; direct cross-service database reads are forbidden.",
+          "Expose RS256 public keys via JWKS; never share private signing keys or switch to HS256."
+        ],
+        "forbiddenApproaches": [
+          "DynamoDB Global Tables for multi-master user registration (caused duplicate creator handles).",
+          "HS256 symmetric shared secrets distributed to microservices (rejected by security review)."
+        ],
+        "nextActionTask": "Implement deterministic overlap-window tests for RS256 JWKS rotation without breaking Edge API Gateway's 10-minute key cache."
+      }
+    },
+    "api-gateway": {
+      "traceId": "trace-ho-gw-4411",
+      "simulatedLatencyMs": 610,
+      "humanBrief": {
+        "currentGoal": "Keep edge request verification under 3ms while enforcing Idempotency-Key and burst rate-limits ahead of creator flash drops.",
+        "whatIsLocked": [
+          "Offline RS256 JWT signature checks via cached JWKS (10-min refresh, zero auth RPC hops).",
+          "Mandatory `Idempotency-Key` header validation on all mutating checkout routes.",
+          "Typed REST upstream routing map to Auth & Identity and Checkout Engine."
+        ],
+        "activeBlockers": [],
+        "doNotRepeat": [
+          "Do NOT add inline OpenResty/Lua Redis session lookups on hot ingress — added 24ms tail latency at 40k RPS.",
+          "Do NOT introduce a GraphQL Federation supergraph at the edge — broke predictable rate-limiting."
+        ],
+        "immediateNextStep": "Verify flash-sale 250ms token-bucket burst limits in `services/gateway/src/rate-limit/token-bucket.ts` against synthetic 40k RPS load."
+      },
+      "agentPayload": {
+        "ownedFileGlobs": [
+          "services/gateway/src/middleware/**",
+          "services/gateway/src/routing/**",
+          "services/gateway/src/rate-limit/**"
+        ],
+        "activeConstraints": [
+          "Reject POST/PUT checkout requests missing Idempotency-Key before forwarding upstream.",
+          "Never issue synchronous RPCs to Auth Service on hot storefront/checkout requests.",
+          "Maintain P95 gateway overhead below 10ms to preserve org-wide <180ms buyer P95."
+        ],
+        "forbiddenApproaches": [
+          "Lua OpenResty inline JWT + Redis session lookup on every request (24ms tail latency spike).",
+          "GraphQL Federation supergraph at the edge layer (unbounded query cost)."
+        ],
+        "nextActionTask": "Benchmark and harden the 250ms burst window token-bucket rate limiter while preserving raw UUIDv7 Idempotency-Key passthrough."
+      }
+    },
+    "checkout-engine": {
+      "traceId": "trace-ho-chk-4412",
+      "simulatedLatencyMs": 660,
+      "humanBrief": {
+        "currentGoal": "Guarantee zero-oversell cart reservations and idempotent Payment Ledger orchestration during creator livestream drops.",
+        "whatIsLocked": [
+          "Atomic Redis Lua inventory decrement preventing oversells under flash-drop concurrency.",
+          "Idempotency-Key forwarding to Payment & Settlement Ledger on every capture call.",
+          "No direct SQL queries against Payment Ledger database."
+        ],
+        "activeBlockers": [],
+        "doNotRepeat": [
+          "Do NOT swap Redis Lua atomic stock decrement for optimistic DB updates — caused 14% oversell at 5k-unit drop.",
+          "Do NOT join Payment Ledger PostgreSQL directly for order status — violated contract boundary and caused write lock contention."
+        ],
+        "immediateNextStep": "Profile the 235ms p99 synchronous fraud + tax + payment pipeline in `services/checkout/src/orchestrator/place-order.ts` and identify parallelizable steps."
+      },
+      "agentPayload": {
+        "ownedFileGlobs": [
+          "services/checkout/src/orchestrator/**",
+          "services/checkout/src/cart/**",
+          "services/checkout/src/billing/**"
+        ],
+        "activeConstraints": [
+          "Propagate caller Idempotency-Key verbatim to Payment & Settlement Ledger.",
+          "Preserve atomic Redis Lua inventory reservation semantics.",
+          "Communicate with Auth Service and Payment Ledger exclusively through typed HTTP contracts."
+        ],
+        "forbiddenApproaches": [
+          "Optimistic inventory reservation without Redis Lua atomic decrement (14% oversell rate).",
+          "Direct SQL join against Payment Ledger PostgreSQL (lock contention + boundary violation)."
+        ],
+        "nextActionTask": "Instrument stage-level latency histograms across inventory lock, fraud scoring, tax, and ledger commit inside `place-order.ts`."
+      }
+    },
+    "payment-ledger": {
+      "traceId": "trace-ho-led-4413",
+      "simulatedLatencyMs": 630,
+      "humanBrief": {
+        "currentGoal": "Operate an immutable, serializable double-entry financial ledger with zero penny drift and guaranteed auditability.",
+        "whatIsLocked": [
+          "All monetary math strictly in BigInt integer minor units (cents).",
+          "Serializable PostgreSQL ACID double-entry journal keyed by unique Idempotency-Key.",
+          "Synchronous S3 Object Lock audit archive write prior to HTTP 200 capture acknowledgement."
+        ],
+        "activeBlockers": [],
+        "doNotRepeat": [
+          "Do NOT use JS Number floats or SQL floating-point columns for creator splits — caused 1-cent multi-currency drift.",
+          "Do NOT replace the relational ACID journal with a Kafka-only ledger — broke balance reconciliation under rebalancing."
+        ],
+        "immediateNextStep": "Add replay-idempotency regression tests for duplicate processor webhooks in `services/ledger/src/webhooks/stripe-ingest.ts`."
+      },
+      "agentPayload": {
+        "ownedFileGlobs": [
+          "services/ledger/src/double-entry/**",
+          "services/ledger/src/webhooks/**",
+          "services/ledger/src/archive/**"
+        ],
+        "activeConstraints": [
+          "All currency values must use BigInt minor units; floats are strictly forbidden.",
+          "Enforce unique Idempotency-Key constraint per merchant account under serializable isolation.",
+          "Never expose raw database tables to Checkout Engine."
+        ],
+        "forbiddenApproaches": [
+          "Floating-point numeric columns for creator split percentages (rounding drift).",
+          "Kafka-only ledger without relational ACID journal (fragile reconciliation)."
+        ],
+        "nextActionTask": "Write idempotent duplicate-webhook ingestion tests covering out-of-order Stripe settlement events."
+      }
+    },
+    "telemetry-pipeline": {
+      "traceId": "trace-ho-tel-4414",
+      "simulatedLatencyMs": 620,
+      "humanBrief": {
+        "currentGoal": "Deliver near-real-time creator conversion analytics without ever adding synchronous latency to Checkout Engine.",
+        "whatIsLocked": [
+          "Strictly asynchronous Kafka consumption decoupled from Checkout hot path.",
+          "2-second batched ClickHouse async insert cadence with 30s consumer lag alerting."
+        ],
+        "activeBlockers": [],
+        "doNotRepeat": [
+          "Do NOT place synchronous HTTP analytics beacons inside Checkout Engine handlers — caused cascading checkout timeouts.",
+          "Do NOT store raw clickstream events in PostgreSQL JSONB — VACUUM stalls broke p95 queries above 8M events/day."
+        ],
+        "immediateNextStep": "Add schema-drift guardrails to `services/telemetry/src/enrichment/session-joiner.ts` before adding new checkout funnel properties."
+      },
+      "agentPayload": {
+        "ownedFileGlobs": [
+          "services/telemetry/src/ingest/**",
+          "services/telemetry/src/enrichment/**",
+          "services/telemetry/clickhouse/**"
+        ],
+        "activeConstraints": [
+          "Consumption from Checkout Engine must remain strictly asynchronous via Kafka.",
+          "No direct cross-service database reads against Auth Service or Checkout databases."
+        ],
+        "forbiddenApproaches": [
+          "Synchronous HTTP analytics beacons inside Checkout Engine handler (cascading timeouts).",
+          "PostgreSQL JSONB warehouse for raw clickstream events (VACUUM stalls)."
+        ],
+        "nextActionTask": "Implement strict schema validation on enriched session events prior to ClickHouse batch flush."
+      }
+    }
+  }
+}
