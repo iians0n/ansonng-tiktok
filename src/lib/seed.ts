@@ -121,7 +121,8 @@ export function createSeedNodes(
       dependencies: ["auth-service", "checkout-engine"],
       contextVersion: 4,
       dataSource: "seeded",
-      updatedAt: "2026-12-08T07:42:00.000Z",
+      createdAt: minutesAgo(30),
+      updatedAt: minutesAgo(22),
       adrs: [
         {
           id: "adr-gw-1",
@@ -136,7 +137,7 @@ export function createSeedNodes(
           ],
           status: "active",
           version: 2,
-          updatedAt: "2026-12-04T11:20:00.000Z",
+          updatedAt: minutesAgo(180),
         },
         {
           id: "adr-gw-2",
@@ -148,17 +149,18 @@ export function createSeedNodes(
           constraints: ["Must preserve raw UUIDv7 header downstream"],
           status: "active",
           version: 1,
-          updatedAt: "2026-12-02T16:10:00.000Z",
+          updatedAt: minutesAgo(300),
         },
       ],
       ruledOut: [
         {
           id: "ro-gw-1",
-          approach: "Lua OpenResty inline JWT + Redis session lookup on every request",
+          approach:
+            "Lua OpenResty inline JWT + Redis session lookup on every request",
           reasonRejected:
             "Added 24ms tail latency under 40k RPS live-drop burst tests and coupled gateway availability to Redis primary failovers.",
           author: "Devon Brooks",
-          createdAt: "2026-11-29T18:00:00.000Z",
+          createdAt: minutesAgo(1400),
         },
         {
           id: "ro-gw-2",
@@ -166,7 +168,7 @@ export function createSeedNodes(
           reasonRejected:
             "Unbounded nested query cost broke predictable rate-limiting and obscured upstream service ownership boundaries.",
           author: "Cursor Composer",
-          createdAt: "2026-12-01T13:45:00.000Z",
+          createdAt: minutesAgo(900),
         },
       ],
       latestSnapshot: {
@@ -187,7 +189,11 @@ export function createSeedNodes(
             {
               name: "@pulse/edge-gateway",
               version: "2.4.1",
-              dependencies: { fastify: "^5.1.0", jose: "^5.9.6", ioredis: "^5.4.1" },
+              dependencies: {
+                fastify: "^5.1.0",
+                jose: "^5.9.6",
+                ioredis: "^5.4.1",
+              },
             },
             null,
             2
@@ -217,16 +223,17 @@ export function createSeedNodes(
         recentCommits: [
           {
             hash: "a91f3c2",
-            message: "feat(jwks): add background key rotation with stale-while-revalidate",
-            date: "2026-12-07 19:22:10 +0000",
+            message:
+              "feat(jwks): add background key rotation with stale-while-revalidate",
+            date: minutesAgo(420),
           },
           {
             hash: "4d2b81e",
             message: "chore(rate-limit): tighten flash-sale burst window to 250ms",
-            date: "2026-12-06 14:10:05 +0000",
+            date: minutesAgo(1200),
           },
         ],
-        capturedAt: "2026-12-08T07:42:00.000Z",
+        capturedAt: minutesAgo(22),
       },
     },
     {
@@ -245,7 +252,8 @@ export function createSeedNodes(
       dependencies: [],
       contextVersion: 4,
       dataSource: "seeded",
-      updatedAt: "2026-12-08T07:50:00.000Z",
+      createdAt: minutesAgo(29),
+      updatedAt: minutesAgo(18),
       adrs: [
         {
           id: "adr-auth-1",
@@ -260,7 +268,7 @@ export function createSeedNodes(
           ],
           status: "active",
           version: 3,
-          updatedAt: "2026-12-05T15:00:00.000Z",
+          updatedAt: minutesAgo(210),
         },
         {
           id: "adr-auth-2",
@@ -275,7 +283,7 @@ export function createSeedNodes(
           ],
           status: "active",
           version: 2,
-          updatedAt: "2026-12-03T10:00:00.000Z",
+          updatedAt: minutesAgo(360),
         },
       ],
       ruledOut: [
@@ -285,7 +293,7 @@ export function createSeedNodes(
           reasonRejected:
             "Eventual consistency allowed duplicate creator handles during concurrent signups, breaking unique storefront URLs.",
           author: "Maya Lin",
-          createdAt: "2026-11-24T09:30:00.000Z",
+          createdAt: minutesAgo(1600),
         },
         {
           id: "ro-auth-2",
@@ -293,7 +301,7 @@ export function createSeedNodes(
           reasonRejected:
             "Security review rejected sharing signing keys with downstream services; compromise of any edge node would allow token forgery.",
           author: "Claude Code (Local)",
-          createdAt: "2026-11-28T17:15:00.000Z",
+          createdAt: minutesAgo(1100),
         },
       ],
       latestSnapshot: {
@@ -313,7 +321,11 @@ export function createSeedNodes(
             {
               name: "@pulse/auth-identity",
               version: "3.1.0",
-              dependencies: { "@prisma/client": "^6.1.0", jose: "^5.9.6", argon2: "^0.41.1" },
+              dependencies: {
+                "@prisma/client": "^6.1.0",
+                jose: "^5.9.6",
+                argon2: "^0.41.1",
+              },
             },
             null,
             2
@@ -343,16 +355,17 @@ export function createSeedNodes(
         recentCommits: [
           {
             hash: "e3b109a",
-            message: "feat(jwks): add dual-key overlap window for zero-downtime key rotation",
-            date: "2026-12-07 16:40:00 +0000",
+            message:
+              "feat(jwks): add dual-key overlap window for zero-downtime key rotation",
+            date: minutesAgo(380),
           },
           {
             hash: "9c7421d",
             message: "fix(pii): redact phone suffix in structured auth audit logs",
-            date: "2026-12-05 11:12:00 +0000",
+            date: minutesAgo(980),
           },
         ],
-        capturedAt: "2026-12-08T07:50:00.000Z",
+        capturedAt: minutesAgo(18),
       },
     },
     {
@@ -371,7 +384,8 @@ export function createSeedNodes(
       dependencies: ["auth-service", "payment-ledger"],
       contextVersion: 4,
       dataSource: "seeded",
-      updatedAt: "2026-12-08T07:55:00.000Z",
+      createdAt: minutesAgo(28),
+      updatedAt: minutesAgo(12),
       adrs: [
         {
           id: "adr-chk-1",
@@ -386,7 +400,7 @@ export function createSeedNodes(
           ],
           status: "active",
           version: 2,
-          updatedAt: "2026-12-04T13:05:00.000Z",
+          updatedAt: minutesAgo(260),
         },
         {
           id: "adr-chk-2",
@@ -398,25 +412,27 @@ export function createSeedNodes(
           constraints: ["TTL strictly <= 15 minutes", "Exclude CVV/CVC"],
           status: "active",
           version: 1,
-          updatedAt: "2026-12-02T09:50:00.000Z",
+          updatedAt: minutesAgo(480),
         },
       ],
       ruledOut: [
         {
           id: "ro-chk-1",
-          approach: "Optimistic inventory reservation without Redis Lua atomic decrement",
+          approach:
+            "Optimistic inventory reservation without Redis Lua atomic decrement",
           reasonRejected:
             "Caused 14% oversell rate during 5,000-unit creator merch drop stress tests.",
           author: "Priya Nair",
-          createdAt: "2026-11-26T20:10:00.000Z",
+          createdAt: minutesAgo(1500),
         },
         {
           id: "ro-chk-2",
-          approach: "Direct SQL join against Payment Ledger PostgreSQL for order status polling",
+          approach:
+            "Direct SQL join against Payment Ledger PostgreSQL for order status polling",
           reasonRejected:
             "Violated global cross-service contract boundary constraint and triggered lock contention on ledger writes.",
           author: "Claude Code (Local)",
-          createdAt: "2026-12-03T15:20:00.000Z",
+          createdAt: minutesAgo(840),
         },
       ],
       latestSnapshot: {
@@ -435,7 +451,11 @@ export function createSeedNodes(
             {
               name: "@pulse/checkout-engine",
               version: "1.9.4",
-              dependencies: { express: "^4.21.2", ioredis: "^5.4.1", zod: "^3.24.1" },
+              dependencies: {
+                express: "^4.21.2",
+                ioredis: "^5.4.1",
+                zod: "^3.24.1",
+              },
             },
             null,
             2
@@ -465,11 +485,12 @@ export function createSeedNodes(
         recentCommits: [
           {
             hash: "7f4d20c",
-            message: "feat(checkout): attach Idempotency-Key propagation to ledger client",
-            date: "2026-12-07 12:30:00 +0000",
+            message:
+              "feat(checkout): attach Idempotency-Key propagation to ledger client",
+            date: minutesAgo(510),
           },
         ],
-        capturedAt: "2026-12-08T07:55:00.000Z",
+        capturedAt: minutesAgo(12),
       },
     },
     {
@@ -488,7 +509,8 @@ export function createSeedNodes(
       dependencies: [],
       contextVersion: 4,
       dataSource: "seeded",
-      updatedAt: "2026-12-08T07:48:00.000Z",
+      createdAt: minutesAgo(27),
+      updatedAt: minutesAgo(15),
       adrs: [
         {
           id: "adr-led-1",
@@ -503,7 +525,7 @@ export function createSeedNodes(
           ],
           status: "active",
           version: 3,
-          updatedAt: "2026-12-05T17:40:00.000Z",
+          updatedAt: minutesAgo(220),
         },
         {
           id: "adr-led-2",
@@ -515,7 +537,7 @@ export function createSeedNodes(
           constraints: ["Access restricted to Ledger service role"],
           status: "active",
           version: 1,
-          updatedAt: "2026-12-01T14:25:00.000Z",
+          updatedAt: minutesAgo(560),
         },
       ],
       ruledOut: [
@@ -525,7 +547,7 @@ export function createSeedNodes(
           reasonRejected:
             "Produced 1-cent rounding drift across multi-currency creator payouts; strictly integer minor units (cents) only.",
           author: "Marcus Alvarez",
-          createdAt: "2026-11-18T11:00:00.000Z",
+          createdAt: minutesAgo(1900),
         },
         {
           id: "ro-led-2",
@@ -533,7 +555,7 @@ export function createSeedNodes(
           reasonRejected:
             "Made point-in-time balance reconciliation and idempotency checks fragile under partition rebalancing.",
           author: "Codex CLI",
-          createdAt: "2026-11-22T15:40:00.000Z",
+          createdAt: minutesAgo(1350),
         },
       ],
       latestSnapshot: {
@@ -552,7 +574,10 @@ export function createSeedNodes(
             {
               name: "@pulse/payment-ledger",
               version: "4.2.0",
-              dependencies: { pg: "^8.13.1", "@aws-sdk/client-s3": "^3.700.0" },
+              dependencies: {
+                pg: "^8.13.1",
+                "@aws-sdk/client-s3": "^3.700.0",
+              },
             },
             null,
             2
@@ -582,11 +607,12 @@ export function createSeedNodes(
         recentCommits: [
           {
             hash: "2b8a91f",
-            message: "feat(ledger): enforce serializable isolation on payout split commits",
-            date: "2026-12-07 10:05:00 +0000",
+            message:
+              "feat(ledger): enforce serializable isolation on payout split commits",
+            date: minutesAgo(610),
           },
         ],
-        capturedAt: "2026-12-08T07:48:00.000Z",
+        capturedAt: minutesAgo(15),
       },
     },
     {
@@ -605,7 +631,8 @@ export function createSeedNodes(
       dependencies: ["auth-service", "checkout-engine"],
       contextVersion: 4,
       dataSource: "seeded",
-      updatedAt: "2026-12-08T07:58:00.000Z",
+      createdAt: minutesAgo(26),
+      updatedAt: minutesAgo(6),
       adrs: [
         {
           id: "adr-tel-1",
@@ -620,7 +647,7 @@ export function createSeedNodes(
           ],
           status: "active",
           version: 2,
-          updatedAt: "2026-12-06T08:45:00.000Z",
+          updatedAt: minutesAgo(140),
         },
         {
           id: "adr-tel-2",
@@ -632,17 +659,18 @@ export function createSeedNodes(
           constraints: ["Consumer lag alerts trigger above 30s"],
           status: "active",
           version: 1,
-          updatedAt: "2026-12-03T12:00:00.000Z",
+          updatedAt: minutesAgo(420),
         },
       ],
       ruledOut: [
         {
           id: "ro-tel-1",
-          approach: "Synchronous HTTP analytics beacons inside Checkout Engine handler",
+          approach:
+            "Synchronous HTTP analytics beacons inside Checkout Engine handler",
           reasonRejected:
             "Caused cascading timeouts in checkout whenever telemetry ingestion scaled up.",
           author: "Sora Takahashi",
-          createdAt: "2026-11-30T14:00:00.000Z",
+          createdAt: minutesAgo(1250),
         },
         {
           id: "ro-tel-2",
@@ -650,7 +678,7 @@ export function createSeedNodes(
           reasonRejected:
             "Table bloat and VACUUM stalls broke p95 dashboard queries beyond 8M events/day.",
           author: "Antigravity Agent",
-          createdAt: "2026-12-02T19:30:00.000Z",
+          createdAt: minutesAgo(860),
         },
       ],
       latestSnapshot: {
@@ -669,7 +697,10 @@ export function createSeedNodes(
             {
               name: "@pulse/telemetry-pipeline",
               version: "1.4.2",
-              dependencies: { "@clickhouse/client": "^1.8.0", kafkajs: "^2.2.4" },
+              dependencies: {
+                "@clickhouse/client": "^1.8.0",
+                kafkajs: "^2.2.4",
+              },
             },
             null,
             2
@@ -694,10 +725,10 @@ export function createSeedNodes(
           {
             hash: "5c1e88b",
             message: "perf(clickhouse): tune 2s async insert batch buffer",
-            date: "2026-12-07 21:15:00 +0000",
+            date: minutesAgo(290),
           },
         ],
-        capturedAt: "2026-12-08T07:58:00.000Z",
+        capturedAt: minutesAgo(6),
       },
     },
   ];

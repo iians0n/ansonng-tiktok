@@ -4,6 +4,7 @@ import {
   addActivityEvent,
   getGlobalContext,
   listDomainNodes,
+  runInTransaction,
   saveGlobalContext,
   upsertDomainNode,
 } from "@/lib/db";
@@ -14,15 +15,23 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as {
-      rule?: string;
-      severity?: "hard" | "soft";
-      mode?: ExecutionMode;
-    };
-
-    if (!body?.rule || !body.rule.trim()) {
+    let body: { rule?: unknown; severity?: unknown; mode?: unknown };
+    try {
+      body = (await req.json()) as {
+        rule?: unknown;
+        severity?: unknown;
+        mode?: unknown;
+      };
+    } catch {
       return NextResponse.json(
-        { error: "Requirement rule text is required." },
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    if (!body || typeof body.rule !== "string" || !body.rule.trim()) {
+      return NextResponse.json(
+        { error: "Requirement rule text (non-empty string) is required." },
         { status: 400 }
       );
     }
@@ -36,12 +45,12 @@ export async function POST(req: NextRequest) {
 
     const newConstraint: GlobalConstraint = {
       id: `c-${crypto.randomBytes(4).toString("hex")}`,
-      rule: body.rule.trim(),
+      rule: body.rule.trim().slice(0, 600),
       severity,
       createdAt: now,
     };
 
-    // Analyze blast radius BEFORE persisting constraint so live-mode failures stay atomic
+    // Analyze blast radius BEFORE persisting so live-mode failures remain atomic
     const { affected, replayed, traceLabel } = await analyzeBlastRadius(
       newConstraint,
       nodes,
@@ -54,95 +63,124 @@ export async function POST(req: NextRequest) {
       constraints: [newConstraint, ...globalContext.constraints],
       updatedAt: now,
     };
-    saveGlobalContext(updatedGlobalContext);
 
     const affectedMap = new Map(affected.map((item) => [item.nodeId, item]));
     const updatedNodes: DomainNode[] = [];
     const affectedNodeIds: string[] = [];
 
-    for (const node of nodes) {
-      const impact = affectedMap.get(node.id);
-      if (!impact) continue;
+    const eventId = `evt-${crypto.randomBytes(4).toString("hex")}`;
 
-      const impactedAdrSet = new Set(impact.affectedAdrIds);
-      const updatedAdrs = node.adrs.map((adr) => {
-        if (!impactedAdrSet.has(adr.id)) return adr;
-        return {
-          ...adr,
-          status: "conflicted" as const,
-          conflictReason: impact.conflictReason,
-          proposedResolution: impact.proposedResolution,
-          updatedAt: now,
-        };
-      });
+    runInTransaction(() => {
+      saveGlobalContext(updatedGlobalContext);
 
-      const hasConflictedAdr = updatedAdrs.some(
-        (a) => a.status === "conflicted"
-      );
+      for (const node of nodes) {
+        const impact = affectedMap.get(node.id);
+        if (!impact) continue;
 
-      // Fallback: if LLM returned an unknown ADR id, flag the first active ADR
-      const finalAdrs =
-        hasConflictedAdr || updatedAdrs.length === 0
-          ? updatedAdrs
-          : updatedAdrs.map((adr, idx) =>
-              idx === 0
+        const impactedAdrSet = new Set(impact.affectedAdrIds);
+        const updatedAdrs = node.adrs.map((adr) => {
+          if (adr.status !== "active" || !impactedAdrSet.has(adr.id)) return adr;
+          return {
+            ...adr,
+            status: "conflicted" as const,
+            conflictReason: impact.conflictReason,
+            proposedResolution: impact.proposedResolution,
+            rejectedNote: undefined,
+            conflictTraceLabel: traceLabel,
+            conflictReplayed: replayed,
+            updatedAt: now,
+          };
+        });
+
+        const newlyFlagged = updatedAdrs.some(
+          (a) => a.status === "conflicted" && a.updatedAt === now
+        );
+
+        // Fallback: if LLM returned an unknown ADR id, flag the first ACTIVE ADR (never a superseded one!)
+        let finalAdrs = updatedAdrs;
+        if (!newlyFlagged) {
+          const firstActiveIdx = updatedAdrs.findIndex(
+            (a) => a.status === "active"
+          );
+          if (firstActiveIdx !== -1) {
+            finalAdrs = updatedAdrs.map((adr, idx) =>
+              idx === firstActiveIdx
                 ? {
                     ...adr,
                     status: "conflicted" as const,
                     conflictReason: impact.conflictReason,
                     proposedResolution: impact.proposedResolution,
+                    rejectedNote: undefined,
+                    conflictTraceLabel: traceLabel,
+                    conflictReplayed: replayed,
                     updatedAt: now,
                   }
                 : adr
             );
+          }
+        }
 
-      const updatedNode: DomainNode = {
-        ...node,
-        status: impact.shouldPauseAgent ? "paused" : "conflict",
-        adrs: finalAdrs,
-        updatedAt: now,
-      };
+        // Only hard constraints auto-pause agents; soft constraints flag as advisory "conflict"
+        const shouldPause = severity === "hard" && impact.shouldPauseAgent;
+        const nextStatus: DomainNode["status"] = shouldPause
+          ? "paused"
+          : node.status === "paused"
+            ? "paused"
+            : "conflict";
 
-      upsertDomainNode(updatedNode);
-      updatedNodes.push(updatedNode);
-      affectedNodeIds.push(updatedNode.id);
-    }
+        const updatedNode: DomainNode = {
+          ...node,
+          status: nextStatus,
+          adrs: finalAdrs,
+          updatedAt: now,
+        };
 
-    const eventId = `evt-${crypto.randomBytes(4).toString("hex")}`;
-    addActivityEvent({
-      id: eventId,
-      type: "conflict_injected",
-      title: `Requirement injected (v${updatedGlobalContext.contextVersion}): ${affectedNodeIds.length} of ${nodes.length} services impacted`,
-      detail: `[${severity.toUpperCase()}] "${newConstraint.rule}" — Auto-paused ${updatedNodes.filter((n) => n.status === "paused").length} agent(s). ${traceLabel}`,
-      nodeIds: affectedNodeIds,
-      actor: "Orchestrator Brain",
-      executionMode: mode,
-      replayed,
-      createdAt: now,
-    });
+        upsertDomainNode(updatedNode);
+        updatedNodes.push(updatedNode);
+        affectedNodeIds.push(updatedNode.id);
+      }
 
-    if (updatedNodes.some((n) => n.status === "paused")) {
+      const pausedNodes = updatedNodes.filter((n) => n.status === "paused");
+
       addActivityEvent({
-        id: `evt-${crypto.randomBytes(4).toString("hex")}`,
-        type: "agent_paused",
-        title: `Auto-paused agents on ${updatedNodes
-          .filter((n) => n.status === "paused")
-          .map((n) => n.name)
-          .join(", ")}`,
-        detail: `Agents halted from emitting PRs against invalidated ADRs pending human reconciliation.`,
-        nodeIds: updatedNodes
-          .filter((n) => n.status === "paused")
-          .map((n) => n.id),
-        actor: "Blast-Radius Guard",
+        id: eventId,
+        type: "conflict_injected",
+        title: `Requirement injected (v${updatedGlobalContext.contextVersion}): ${affectedNodeIds.length} of ${nodes.length} services impacted`,
+        detail: `[${severity.toUpperCase()}] "${newConstraint.rule}" — ${
+          pausedNodes.length > 0
+            ? `Auto-paused ${pausedNodes.length} agent(s).`
+            : affectedNodeIds.length > 0
+              ? `Flagged ${affectedNodeIds.length} service(s) for advisory review (agents running).`
+              : "Zero active ADR conflicts detected."
+        } (${traceLabel})`,
+        nodeIds: affectedNodeIds,
+        actor: "Orchestrator Brain",
         executionMode: mode,
         replayed,
-        createdAt: new Date(Date.now() + 10).toISOString(),
+        createdAt: now,
       });
-    }
+
+      if (pausedNodes.length > 0) {
+        addActivityEvent({
+          id: `evt-${crypto.randomBytes(4).toString("hex")}`,
+          type: "agent_paused",
+          title: `Auto-paused agents on ${pausedNodes
+            .map((n) => n.name)
+            .join(", ")}`,
+          detail: `Agents halted from emitting PRs against invalidated ADRs pending human reconciliation.`,
+          nodeIds: pausedNodes.map((n) => n.id),
+          actor: "Blast-Radius Guard",
+          executionMode: mode,
+          replayed,
+          createdAt: new Date(Date.now() + 10).toISOString(),
+        });
+      }
+    });
 
     return NextResponse.json({
       affectedNodeIds,
       updatedNodes,
+      pausedCount: updatedNodes.filter((n) => n.status === "paused").length,
       eventId,
       constraint: newConstraint,
       contextVersion: updatedGlobalContext.contextVersion,

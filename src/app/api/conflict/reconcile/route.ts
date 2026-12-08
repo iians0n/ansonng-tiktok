@@ -5,6 +5,7 @@ import {
   getDomainNode,
   getGlobalContext,
   listDomainNodes,
+  runInTransaction,
   upsertDomainNode,
 } from "@/lib/db";
 import { generateMermaidDiagram } from "@/lib/mermaid";
@@ -14,16 +15,30 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as {
-      nodeId?: string;
-      adrId?: string;
-      approve?: boolean;
-      customResolution?: string;
+    let body: {
+      nodeId?: unknown;
+      adrId?: unknown;
+      approve?: unknown;
+      customResolution?: unknown;
     };
-
-    if (!body?.nodeId || !body?.adrId) {
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
       return NextResponse.json(
-        { error: "nodeId and adrId are required." },
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      !body ||
+      typeof body.nodeId !== "string" ||
+      !body.nodeId.trim() ||
+      typeof body.adrId !== "string" ||
+      !body.adrId.trim()
+    ) {
+      return NextResponse.json(
+        { error: "nodeId and adrId (strings) are required." },
         { status: 400 }
       );
     }
@@ -44,24 +59,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (targetAdr.status !== "conflicted") {
+      return NextResponse.json(
+        {
+          error: `ADR '${targetAdr.title}' is currently '${targetAdr.status}' and does not require reconciliation.`,
+        },
+        { status: 400 }
+      );
+    }
+
     const globalContext = getGlobalContext();
     const now = new Date().toISOString();
     const approve = body.approve !== false;
+    const customResolution =
+      typeof body.customResolution === "string"
+        ? body.customResolution.trim()
+        : "";
     const eventId = `evt-${crypto.randomBytes(4).toString("hex")}`;
-
-    let updatedAdrs: ADR[];
-    let nextStatus = node.status;
 
     if (approve) {
       const nextVersion = targetAdr.version + 1;
       const cleanTitle = targetAdr.title.replace(/\s*\(Re-aligned\)$/i, "");
       const promotedAdr: ADR = {
-        id: `${targetAdr.id.replace(/-v\d+$/, "")}-v${nextVersion}`,
+        id: `${targetAdr.id.replace(/-v\d+$/, "")}-v${nextVersion}-${crypto
+          .randomBytes(2)
+          .toString("hex")}`,
         title: `${cleanTitle} (Re-aligned)`,
         decision:
-          body.customResolution?.trim() ||
-          targetAdr.proposedResolution ||
-          targetAdr.decision,
+          customResolution || targetAdr.proposedResolution || targetAdr.decision,
         rationale: `Human-approved re-alignment superseding v${targetAdr.version}. Resolved: ${
           targetAdr.conflictReason || "Global constraint update."
         }`,
@@ -74,7 +99,7 @@ export async function POST(req: NextRequest) {
         updatedAt: now,
       };
 
-      updatedAdrs = node.adrs.flatMap((adr) => {
+      const updatedAdrs: ADR[] = node.adrs.flatMap((adr) => {
         if (adr.id !== targetAdr.id) return [adr];
         return [
           promotedAdr,
@@ -89,7 +114,8 @@ export async function POST(req: NextRequest) {
       const remainingConflicts = updatedAdrs.filter(
         (a) => a.status === "conflicted"
       );
-      nextStatus = remainingConflicts.length === 0 ? "synced" : node.status;
+      const nextStatus: DomainNode["status"] =
+        remainingConflicts.length === 0 ? "synced" : node.status;
 
       const updatedNode: DomainNode = {
         ...node,
@@ -102,21 +128,22 @@ export async function POST(req: NextRequest) {
         updatedAt: now,
       };
 
-      upsertDomainNode(updatedNode);
-
-      addActivityEvent({
-        id: eventId,
-        type: "reconciled",
-        title: `Approved re-alignment on ${node.name} (${targetAdr.title} → v${nextVersion})`,
-        detail:
-          nextStatus === "synced"
-            ? `Superseded conflicted ADR v${targetAdr.version}, cleared blast radius, and resumed ${node.activeAgent}.`
-            : `Superseded conflicted ADR v${targetAdr.version}. ${remainingConflicts.length} conflict(s) still pending approval.`,
-        nodeIds: [node.id],
-        actor: `${node.humanOwner} (Human Approval)`,
-        executionMode: "live",
-        replayed: false,
-        createdAt: now,
+      runInTransaction(() => {
+        upsertDomainNode(updatedNode);
+        addActivityEvent({
+          id: eventId,
+          type: "reconciled",
+          title: `Approved re-alignment on ${node.name} (${cleanTitle} → v${nextVersion})`,
+          detail:
+            nextStatus === "synced"
+              ? `Superseded conflicted ADR v${targetAdr.version}${customResolution ? " with custom human resolution" : ""}, cleared blast radius, and resumed ${node.activeAgent}.`
+              : `Superseded conflicted ADR v${targetAdr.version}. ${remainingConflicts.length} conflict(s) still pending approval.`,
+          nodeIds: [node.id],
+          actor: `${node.humanOwner} (Human Approval)`,
+          executionMode: "live",
+          replayed: false,
+          createdAt: now,
+        });
       });
 
       const allNodes = listDomainNodes();
@@ -128,14 +155,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Reject automated proposal -> keep paused & note human review required
-    updatedAdrs = node.adrs.map((adr) =>
+    // Hold / Reject automated proposal: record note cleanly WITHOUT polluting proposedResolution
+    const updatedAdrs = node.adrs.map((adr) =>
       adr.id === targetAdr.id
         ? {
             ...adr,
-            proposedResolution: `${
-              adr.proposedResolution || ""
-            } [Proposal rejected by ${node.humanOwner} — awaiting custom manual architecture edit.]`.trim(),
+            rejectedNote: `Automated proposal held by ${node.humanOwner} at ${new Date(
+              now
+            ).toLocaleTimeString()} — edit custom resolution before approving.`,
             updatedAt: now,
           }
         : adr
@@ -143,22 +170,28 @@ export async function POST(req: NextRequest) {
 
     const updatedNode: DomainNode = {
       ...node,
-      status: "paused",
+      status: node.status === "conflict" ? "conflict" : "paused",
       adrs: updatedAdrs,
       updatedAt: now,
     };
-    upsertDomainNode(updatedNode);
 
-    addActivityEvent({
-      id: eventId,
-      type: "reconciled",
-      title: `Proposal rejected on ${node.name} — agent remains PAUSED`,
-      detail: `Human reviewer rejected proposed resolution for "${targetAdr.title}"; agent remains halted pending manual resolution.`,
-      nodeIds: [node.id],
-      actor: `${node.humanOwner} (Human Review)`,
-      executionMode: "live",
-      replayed: false,
-      createdAt: now,
+    runInTransaction(() => {
+      upsertDomainNode(updatedNode);
+      addActivityEvent({
+        id: eventId,
+        type: "reconciled",
+        title: `Proposal held on ${node.name} — ${
+          updatedNode.status === "paused"
+            ? "agent remains PAUSED"
+            : "conflict remains flagged"
+        }`,
+        detail: `Human reviewer held proposed resolution for "${targetAdr.title}" pending custom architectural edit.`,
+        nodeIds: [node.id],
+        actor: `${node.humanOwner} (Human Review)`,
+        executionMode: "live",
+        replayed: false,
+        createdAt: now,
+      });
     });
 
     const allNodes = listDomainNodes();

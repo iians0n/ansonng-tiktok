@@ -39,6 +39,7 @@ interface RecordedRunFile {
   >;
 }
 
+const LIVE_FETCH_TIMEOUT_MS = 30_000;
 let cachedRecordedRun: RecordedRunFile | null = null;
 
 function loadRecordedRun(): RecordedRunFile {
@@ -54,21 +55,70 @@ async function simulateReplayLatency(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function extractJsonObject(rawText: string): string {
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function asStringArray(val: unknown, fallback: string[] = []): string[] {
+  if (!Array.isArray(val)) return fallback;
+  return val
+    .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    .map((s) => s.trim());
+}
+
+/**
+ * Extracts a balanced JSON object/array from an LLM response even when wrapped in
+ * markdown code fences or followed by trailing prose.
+ */
+export function extractJsonObject(rawText: string): string {
   const trimmed = rawText.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    return trimmed;
-  }
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch && fenceMatch[1]) {
-    return fenceMatch[1].trim();
+  const candidate = fenceMatch?.[1]?.trim() || trimmed;
+
+  try {
+    JSON.parse(candidate);
+    return candidate;
+  } catch {
+    // Fall through to balanced delimiter scan
   }
-  const firstBrace = trimmed.indexOf("{");
-  const lastBrace = trimmed.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1);
+
+  const start = candidate.indexOf("{");
+  if (start === -1) {
+    throw new Error("Model response did not contain a JSON object.");
   }
-  throw new Error("Model response did not contain valid JSON.");
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < candidate.length; i++) {
+    const ch = candidate[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        const slice = candidate.slice(start, i + 1);
+        JSON.parse(slice); // validate before returning
+        return slice;
+      }
+    }
+  }
+
+  throw new Error("Model response contained an incomplete or malformed JSON object.");
 }
 
 async function callLiveLlmJson<T>(
@@ -84,9 +134,12 @@ async function callLiveLlmJson<T>(
     );
   }
 
+  const signal = AbortSignal.timeout(LIVE_FETCH_TIMEOUT_MS);
+
   if (status.provider === "openai") {
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
+      signal,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
@@ -124,6 +177,7 @@ async function callLiveLlmJson<T>(
 
     const res = await fetch(url, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -153,6 +207,7 @@ async function callLiveLlmJson<T>(
   // Anthropic
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       "x-api-key": process.env.ANTHROPIC_API_KEY || "",
@@ -160,7 +215,7 @@ async function callLiveLlmJson<T>(
     },
     body: JSON.stringify({
       model: status.model,
-      max_tokens: 2400,
+      max_tokens: 4096,
       temperature: 0.2,
       system: `${systemPrompt}\n\nCRITICAL: Respond with a single valid JSON object only. No prose or markdown outside the JSON.`,
       messages: [{ role: "user", content: userPrompt }],
@@ -211,9 +266,16 @@ export function buildLocalContextMarkdown(
   ];
 
   if (conflicts.length > 0) {
-    lines.push(`## ⚠️ ACTIVE CONFLICTS — AGENT AUTO-PAUSED`);
+    const isPaused = node.status === "paused";
     lines.push(
-      `> **STOP:** Do not implement features that depend on conflicted ADRs below until a human approves re-alignment in the Baton dashboard.`
+      isPaused
+        ? `## ⚠️ ACTIVE CONFLICTS — AGENT AUTO-PAUSED`
+        : `## ⚠️ ADVISORY CONFLICTS — REVIEW RECOMMENDED`
+    );
+    lines.push(
+      isPaused
+        ? `> **STOP:** Do not implement features that depend on conflicted ADRs below until a human approves re-alignment in the Baton dashboard.`
+        : `> **NOTICE:** Soft constraint conflicts detected below. Coordinate with the Human Owner before merging contract changes.`
     );
     lines.push(``);
     for (const c of conflicts) {
@@ -237,10 +299,14 @@ export function buildLocalContextMarkdown(
 
   lines.push(`## DO NOT REPEAT (Ruled-Out Dead Ends)`);
   if (node.ruledOut.length === 0) {
-    lines.push(`- None recorded yet. Annotate rejected approaches with \`@ruled-out:\` in source comments.`);
+    lines.push(
+      `- None recorded yet. Annotate rejected approaches with \`@ruled-out:\` in source comments.`
+    );
   } else {
     for (const ro of node.ruledOut) {
-      lines.push(`- **Rejected:** ${ro.approach} — *Reason:* ${ro.reasonRejected} (${ro.author})`);
+      lines.push(
+        `- **Rejected:** ${ro.approach} — *Reason:* ${ro.reasonRejected} (${ro.author})`
+      );
     }
   }
   lines.push(``);
@@ -288,13 +354,18 @@ function formatAgentSystemPromptMarkdown(
     ``,
   ];
 
+  let sectionNum = 3;
   if (activeBlockers.length > 0) {
-    sections.push(`## 3. ACTIVE CONFLICTS / BLOCKERS (HALT IF UNRESOLVED)`);
+    sections.push(
+      `## ${sectionNum++}. ACTIVE CONFLICTS / BLOCKERS (${
+        node.status === "paused" ? "HALT IF UNRESOLVED" : "REVIEW REQUIRED"
+      })`
+    );
     sections.push(...activeBlockers.map((b) => `- ⚠️ ${b}`));
     sections.push(``);
   }
 
-  sections.push(`## ${activeBlockers.length > 0 ? "4" : "3"}. DO NOT REPEAT — RULED-OUT DEAD ENDS`);
+  sections.push(`## ${sectionNum++}. DO NOT REPEAT — RULED-OUT DEAD ENDS`);
   if (payload.forbiddenApproaches.length === 0) {
     sections.push(`- None recorded.`);
   } else {
@@ -303,9 +374,7 @@ function formatAgentSystemPromptMarkdown(
   sections.push(``);
 
   if (neighbors.length > 0) {
-    sections.push(
-      `## ${activeBlockers.length > 0 ? "5" : "4"}. ADJACENT SERVICE CONTRACTS`
-    );
+    sections.push(`## ${sectionNum++}. ADJACENT SERVICE CONTRACTS`);
     sections.push(
       ...neighbors.map(
         (n) => `- **${n.name}** (\`${n.status.toUpperCase()}\`): ${n.summary}`
@@ -314,9 +383,7 @@ function formatAgentSystemPromptMarkdown(
     sections.push(``);
   }
 
-  sections.push(
-    `## ${activeBlockers.length > 0 ? (neighbors.length > 0 ? "6" : "5") : neighbors.length > 0 ? "5" : "4"}. IMMEDIATE NEXT TASK`
-  );
+  sections.push(`## ${sectionNum}. IMMEDIATE NEXT TASK`);
   sections.push(payload.nextActionTask);
 
   return sections.join("\n");
@@ -385,10 +452,10 @@ function evaluateConstraintConflictHeuristic(
   const blobLower = textBlob.toLowerCase();
 
   if (
-    (/\beu\b|\bgdpr\b|\bresidency\b|\bpii\b/.test(ruleLower)) &&
-    (/\bus-east-?1?\b|\bpii\b|\bclickhouse\b|\buser_email\b|\bclient_ip\b|\bip audit\b/.test(
+    /\beu\b|\bgdpr\b|\bresidency\b|\bpii\b/.test(ruleLower) &&
+    /\bus-east-?1?\b|\bpii\b|\bclickhouse\b|\buser_email\b|\bclient_ip\b|\bip audit\b/.test(
       blobLower
-    ))
+    )
   ) {
     return {
       matches: true,
@@ -399,8 +466,8 @@ function evaluateConstraintConflictHeuristic(
   }
 
   if (
-    (/\bopaque\b|\brevocable\b|\bjwt\b/.test(ruleLower)) &&
-    (/\bjwt\b|\bjwks\b|\brs256\b/.test(blobLower))
+    /\bopaque\b|\brevocable\b|\bjwt\b/.test(ruleLower) &&
+    /\bjwt\b|\bjwks\b|\brs256\b/.test(blobLower)
   ) {
     return {
       matches: true,
@@ -411,10 +478,10 @@ function evaluateConstraintConflictHeuristic(
   }
 
   if (
-    (/\b150ms\b|\blatency\b|\bhot path\b/.test(ruleLower)) &&
-    (/\bsynchronous\b|\b235ms\b|\bcold archive\b|\bs3 object lock\b/.test(
+    /\b150ms\b|\blatency\b|\bhot path\b/.test(ruleLower) &&
+    /\bsynchronous\b|\b235ms\b|\bcold archive\b|\bs3 object lock\b/.test(
       blobLower
-    ))
+    )
   ) {
     return {
       matches: true,
@@ -425,8 +492,8 @@ function evaluateConstraintConflictHeuristic(
   }
 
   if (
-    (/\bpci\b|\bvault\b|\bpan\b/.test(ruleLower)) &&
-    (/\bbilling\b|\bcard\b|\bbin\b|\bwebhook\b/.test(blobLower))
+    /\bpci\b|\bvault\b|\bpan\b/.test(ruleLower) &&
+    /\bbilling\b|\bcard\b|\bbin\b|\bwebhook\b/.test(blobLower)
   ) {
     return {
       matches: true,
@@ -460,25 +527,40 @@ function evaluateConstraintConflictHeuristic(
     "service",
     "global",
     "system",
+    "prefer",
   ]);
   const tokens = ruleLower
     .replace(/[^a-z0-9\s-]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !stopWords.has(w));
 
-  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const matchedTokens = tokens.filter((t) =>
-    new RegExp(`\\b${escapeRe(t)}\\b`, "i").test(blobLower)
+    new RegExp(`\\b${escapeRegExp(t)}\\b`, "i").test(blobLower)
   );
   if (matchedTokens.length >= 2) {
     return {
       matches: true,
       reason: `Active ADR references [${matchedTokens.slice(0, 3).join(", ")}], which directly intersects newly injected constraint: "${constraint.rule}".`,
-      proposal: `Update affected ADR implementation and interface contracts to comply with "${constraint.rule}" and verify regression boundaries before resuming agent execution.`,
+      proposal: `Update affected ADR implementation and interface contracts to comply with "${constraint.rule}" and verify regression boundaries before resuming work.`,
     };
   }
 
   return { matches: false, reason: "", proposal: "" };
+}
+
+function dedupeConstraints(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const normalized = raw
+      .replace(/^\[(HARD|SOFT)\]\s*/i, "")
+      .trim()
+      .toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(raw.trim());
+  }
+  return out;
 }
 
 export async function synthesizeOnboardSnapshot(
@@ -539,41 +621,107 @@ export async function synthesizeOnboardSnapshot(
     );
 
     const { data, providerLabel } = await callLiveLlmJson<
-      Omit<OnboardSynthesisResult, "localContextMarkdown">
+      Record<string, unknown>
     >(systemPrompt, userPrompt);
 
     const existingIds = new Set(existingNodes.map((n) => n.id));
-    const safeDeps = (data.dependencies || []).filter((id) =>
+    const safeDeps = asStringArray(data.dependencies).filter((id) =>
       existingIds.has(id)
     );
+    const safeOwnedFiles = asStringArray(data.ownedFiles);
+
+    const rawAdrs = Array.isArray(data.inferredADRs) ? data.inferredADRs : [];
+    const safeAdrs: Omit<ADR, "id">[] = rawAdrs
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((a, idx) => ({
+        title:
+          typeof a.title === "string" && a.title.trim()
+            ? a.title.trim()
+            : `Inferred ADR #${idx + 1}`,
+        decision:
+          typeof a.decision === "string" && a.decision.trim()
+            ? a.decision.trim()
+            : detectTechStackSummary(snapshot),
+        rationale:
+          typeof a.rationale === "string" && a.rationale.trim()
+            ? a.rationale.trim()
+            : "Synthesized by Live LLM from repository IntentSnapshot.",
+        constraints: asStringArray(a.constraints),
+        status: "active" as const,
+        version: typeof a.version === "number" && a.version >= 1 ? a.version : 1,
+      }));
+
+    const rawRuledOut = Array.isArray(data.inferredRuledOut)
+      ? data.inferredRuledOut
+      : [];
+    const safeRuledOut: Omit<RuledOutItem, "id">[] = rawRuledOut
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .filter((r) => typeof r.approach === "string" && r.approach.trim())
+      .map((r) => ({
+        approach: String(r.approach).trim(),
+        reasonRejected:
+          typeof r.reasonRejected === "string" && r.reasonRejected.trim()
+            ? r.reasonRejected.trim()
+            : "Ruled out during repository analysis.",
+        author:
+          typeof r.author === "string" && r.author.trim()
+            ? r.author.trim()
+            : snapshot.owner,
+      }));
+
+    const rawConflicts = Array.isArray(data.detectedConflicts)
+      ? data.detectedConflicts
+      : [];
+    const safeConflicts = rawConflicts
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .filter(
+        (c) =>
+          typeof c.adrTitle === "string" &&
+          c.adrTitle.trim() &&
+          typeof c.conflictReason === "string" &&
+          c.conflictReason.trim()
+      )
+      .map((c) => ({
+        adrTitle: String(c.adrTitle).trim(),
+        conflictReason: String(c.conflictReason).trim(),
+        proposedResolution:
+          typeof c.proposedResolution === "string" && c.proposedResolution.trim()
+            ? c.proposedResolution.trim()
+            : "Amend the conflicting ADR to comply with active global constraints.",
+      }));
 
     const result: OnboardSynthesisResult = {
-      name: data.name || titleCaseRepoName(snapshot.repoName),
-      summary: data.summary || detectTechStackSummary(snapshot),
+      name:
+        typeof data.name === "string" && data.name.trim()
+          ? data.name.trim()
+          : titleCaseRepoName(snapshot.repoName),
+      summary:
+        typeof data.summary === "string" && data.summary.trim()
+          ? data.summary.trim()
+          : detectTechStackSummary(snapshot),
       ownedFiles:
-        data.ownedFiles?.length > 0
-          ? data.ownedFiles
-          : snapshot.directoryTree.slice(0, 5),
+        safeOwnedFiles.length > 0
+          ? safeOwnedFiles
+          : snapshot.directoryTree.filter((p) => !p.endsWith("/")).slice(0, 6),
       dependencies: safeDeps,
-      inferredADRs: data.inferredADRs || [],
-      inferredRuledOut: data.inferredRuledOut || [],
-      detectedConflicts: data.detectedConflicts || [],
+      inferredADRs: safeAdrs,
+      inferredRuledOut: safeRuledOut,
+      detectedConflicts: safeConflicts,
       localContextMarkdown: "",
     };
 
     return { result, replayed: false, traceLabel: providerLabel };
   }
 
-  // RECORDED REAL RUN mode — authentic deterministic synthesis over the REAL IntentSnapshot
-  const recorded = loadRecordedRun();
-  await simulateReplayLatency(580);
+  // Offline / Replay mode — local deterministic synthesis over the REAL IntentSnapshot
+  await simulateReplayLatency(420);
 
   const name = titleCaseRepoName(snapshot.repoName);
   const summary = detectTechStackSummary(snapshot);
 
-  // Extract real ADRs from @intent / @constraint / @contract annotations, plus manifest-derived baseline ADR
   const inferredADRs: Omit<ADR, "id">[] = [];
   const inferredRuledOut: Omit<RuledOutItem, "id">[] = [];
+  const seenTitles = new Set<string>();
 
   for (const comment of snapshot.intentComments) {
     const tagLower = comment.tag.toLowerCase();
@@ -585,8 +733,14 @@ export async function synthesizeOnboardSnapshot(
         createdAt: snapshot.capturedAt,
       });
     } else {
+      const baseTitle = `${comment.tag.replace("@", "").toUpperCase()} — ${path.basename(comment.file)}`;
+      const uniqueTitle = seenTitles.has(baseTitle.toLowerCase())
+        ? `${baseTitle}:${comment.line}`
+        : baseTitle;
+      seenTitles.add(uniqueTitle.toLowerCase());
+
       inferredADRs.push({
-        title: `${comment.tag.replace("@", "").toUpperCase()} — ${path.basename(comment.file)}`,
+        title: uniqueTitle,
         decision: comment.text,
         rationale: `Extracted directly from ${comment.file}:${comment.line} on branch '${snapshot.branch}'.`,
         constraints: [`Source annotation: ${comment.file}:${comment.line}`],
@@ -618,35 +772,44 @@ export async function synthesizeOnboardSnapshot(
     });
   }
 
-  // Infer dependencies against existing nodes if explicitly referenced by ID or service name
-  const corpus = [
-    snapshot.repoName,
+  // Cap BEFORE conflict evaluation so conflicts on kept ADRs are never silently dropped
+  const keptADRs = inferredADRs.slice(0, 6);
+  const keptRuledOut = inferredRuledOut.slice(0, 6);
+
+  // Infer dependencies strictly from manifests and @contract/@intent annotations (NOT raw README prose)
+  const structuredCorpus = [
     JSON.stringify(snapshot.manifests),
-    snapshot.docs.map((d) => d.content).join("\n"),
-    snapshot.intentComments.map((c) => c.text).join("\n"),
+    snapshot.intentComments
+      .filter((c) => c.tag !== "@ruled-out")
+      .map((c) => c.text)
+      .join("\n"),
   ].join("\n");
 
-  const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const dependencies: string[] = [];
   for (const existing of existingNodes) {
-    const exactIdPattern = new RegExp(`\\b${escapeRegex(existing.id)}\\b`, "i");
+    const exactIdPattern = new RegExp(`\\b${escapeRegExp(existing.id)}\\b`, "i");
     const exactNamePattern = new RegExp(
-      `\\b${escapeRegex(existing.name)}\\b`,
+      `\\b${escapeRegExp(existing.name)}\\b`,
       "i"
     );
-    if (exactIdPattern.test(corpus) || exactNamePattern.test(corpus)) {
+    if (
+      exactIdPattern.test(structuredCorpus) ||
+      exactNamePattern.test(structuredCorpus)
+    ) {
       dependencies.push(existing.id);
     }
   }
 
-  // Check inferred ADRs against current global constraints
+  // Check kept ADRs against active non-baseline global constraints
   const detectedConflicts: OnboardSynthesisResult["detectedConflicts"] = [];
-  for (const adr of inferredADRs) {
-    const adrBlob = `${adr.title} ${adr.decision} ${adr.rationale} ${corpus.slice(0, 1500)}`;
+  for (const adr of keptADRs) {
+    const adrBlob = `${adr.title} ${adr.decision} ${adr.rationale}`;
     for (const constraint of globalContext.constraints) {
       if (constraint.severity !== "hard") continue;
-      // Skip baseline generic constraints unless directly contradicted
-      if (constraint.id === "c-idempotency" || constraint.id === "c-contract-boundary") {
+      if (
+        constraint.id === "c-idempotency" ||
+        constraint.id === "c-contract-boundary"
+      ) {
         continue;
       }
       const check = evaluateConstraintConflictHeuristic(constraint, adrBlob);
@@ -680,10 +843,12 @@ export async function synthesizeOnboardSnapshot(
     name,
     summary,
     ownedFiles:
-      ownedFiles.length > 0 ? ownedFiles : snapshot.directoryTree.slice(0, 6),
+      ownedFiles.length > 0
+        ? ownedFiles
+        : snapshot.directoryTree.filter((p) => !p.endsWith("/")).slice(0, 6),
     dependencies,
-    inferredADRs: inferredADRs.slice(0, 5),
-    inferredRuledOut: inferredRuledOut.slice(0, 5),
+    inferredADRs: keptADRs,
+    inferredRuledOut: keptRuledOut,
     detectedConflicts,
     localContextMarkdown: "",
   };
@@ -691,7 +856,7 @@ export async function synthesizeOnboardSnapshot(
   return {
     result,
     replayed: true,
-    traceLabel: `[REPLAYED REAL RUN] • ${recorded.metadata.model}`,
+    traceLabel: "[LOCAL DETERMINISTIC SYNTHESIS] (Offline Replay Mode)",
   };
 }
 
@@ -703,6 +868,7 @@ export async function compileHandoffPackage(
 ): Promise<HandoffPackage> {
   const conflictedAdrs = node.adrs.filter((a) => a.status === "conflicted");
   const activeAdrs = node.adrs.filter((a) => a.status === "active");
+  const hasSupersededAdrs = node.adrs.some((a) => a.status === "superseded");
 
   if (mode === "live") {
     const systemPrompt = `You are the Baton Dual-Mode Handoff Compiler. Compile the exact live state of a service node into BOTH:
@@ -741,17 +907,81 @@ Return strict JSON matching:
       2
     );
 
-    const { data, providerLabel } = await callLiveLlmJson<{
-      humanBrief: HandoffPackage["humanBrief"];
-      agentPayload: Omit<HandoffPackage["agentPayload"], "systemPromptMarkdown">;
-    }>(systemPrompt, userPrompt);
+    const { data, providerLabel } = await callLiveLlmJson<
+      Record<string, unknown>
+    >(systemPrompt, userPrompt);
+
+    const rawHuman =
+      data.humanBrief && typeof data.humanBrief === "object"
+        ? (data.humanBrief as Record<string, unknown>)
+        : {};
+    const rawAgent =
+      data.agentPayload && typeof data.agentPayload === "object"
+        ? (data.agentPayload as Record<string, unknown>)
+        : {};
+
+    const humanBrief: HandoffPackage["humanBrief"] = {
+      currentGoal:
+        typeof rawHuman.currentGoal === "string" && rawHuman.currentGoal.trim()
+          ? rawHuman.currentGoal.trim()
+          : node.summary,
+      whatIsLocked: asStringArray(
+        rawHuman.whatIsLocked,
+        activeAdrs.map((a) => `${a.title} (v${a.version}): ${a.decision}`)
+      ),
+      activeBlockers: asStringArray(
+        rawHuman.activeBlockers,
+        conflictedAdrs.map(
+          (c) =>
+            `${node.status === "paused" ? "PAUSED" : "CONFLICT"} on ${c.title} (v${c.version}): ${c.conflictReason || "Conflicts with global constraint."}`
+        )
+      ),
+      doNotRepeat: asStringArray(
+        rawHuman.doNotRepeat,
+        node.ruledOut.map(
+          (r) => `Do NOT repeat "${r.approach}" — ${r.reasonRejected}`
+        )
+      ),
+      immediateNextStep:
+        typeof rawHuman.immediateNextStep === "string" &&
+        rawHuman.immediateNextStep.trim()
+          ? rawHuman.immediateNextStep.trim()
+          : `Continue implementation within ${node.ownedFiles[0] || node.name}.`,
+    };
+
+    const agentPayloadCore: Omit<
+      HandoffPackage["agentPayload"],
+      "systemPromptMarkdown"
+    > = {
+      ownedFileGlobs: asStringArray(
+        rawAgent.ownedFileGlobs,
+        node.ownedFiles.length > 0 ? node.ownedFiles : [`${node.id}/**`]
+      ),
+      activeConstraints: dedupeConstraints(
+        asStringArray(
+          rawAgent.activeConstraints,
+          globalContext.constraints.map(
+            (c) => `[${c.severity.toUpperCase()}] ${c.rule}`
+          )
+        )
+      ),
+      forbiddenApproaches: asStringArray(
+        rawAgent.forbiddenApproaches,
+        node.ruledOut.map((r) => `${r.approach} — ${r.reasonRejected}`)
+      ),
+      nextActionTask:
+        typeof rawAgent.nextActionTask === "string" &&
+        rawAgent.nextActionTask.trim()
+          ? rawAgent.nextActionTask.trim()
+          : humanBrief.immediateNextStep,
+    };
 
     const systemPromptMarkdown = formatAgentSystemPromptMarkdown(
       node,
       globalContext,
-      data.agentPayload,
+      agentPayloadCore,
       neighbors,
-      data.humanBrief.activeBlockers || []
+      humanBrief.activeBlockers
     );
 
     return {
@@ -761,9 +991,9 @@ Return strict JSON matching:
       executionMode: "live",
       replayed: false,
       traceLabel: providerLabel,
-      humanBrief: data.humanBrief,
+      humanBrief,
       agentPayload: {
-        ...data.agentPayload,
+        ...agentPayloadCore,
         systemPromptMarkdown,
       },
     };
@@ -772,46 +1002,40 @@ Return strict JSON matching:
   // RECORDED REAL RUN mode
   const recorded = loadRecordedRun();
   const trace = recorded.handoffTraces[node.id];
-  await simulateReplayLatency(trace?.simulatedLatencyMs || 620);
+  await simulateReplayLatency(trace?.simulatedLatencyMs || 520);
 
   const liveBlockers = conflictedAdrs.map(
     (c) =>
-      `PAUSED on ${c.title} (v${c.version}): ${c.conflictReason || "Conflicts with updated global constraint."}`
+      `${node.status === "paused" ? "PAUSED" : "ADVISORY CONFLICT"} on ${c.title} (v${c.version}): ${c.conflictReason || "Conflicts with updated global constraint."}`
   );
 
   const liveDoNotRepeat = node.ruledOut.map(
     (ro) => `Do NOT repeat "${ro.approach}" — ${ro.reasonRejected}`
   );
 
-  const activeConstraints = [
+  const activeConstraints = dedupeConstraints([
     ...globalContext.constraints.map(
       (c) => `[${c.severity.toUpperCase()}] ${c.rule}`
     ),
     ...activeAdrs.flatMap((a) => a.constraints),
-  ];
+  ]);
 
   let humanBrief: HandoffPackage["humanBrief"];
   let agentPayloadCore: Omit<
     HandoffPackage["agentPayload"],
     "systemPromptMarkdown"
   >;
+  let usedPreCapturedTrace = false;
 
-  const dedupeConstraints = (items: string[]): string[] => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const raw of items) {
-      const normalized = raw
-        .replace(/^\[(HARD|SOFT)\]\s*/i, "")
-        .trim()
-        .toLowerCase();
-      if (!normalized || seen.has(normalized)) continue;
-      seen.add(normalized);
-      out.push(raw.trim());
-    }
-    return out;
-  };
+  // Only replay the static pre-captured trace if the node has NOT diverged via conflicts or ADR reconciliations!
+  const matchesBaselineTrace =
+    Boolean(trace) &&
+    conflictedAdrs.length === 0 &&
+    !hasSupersededAdrs &&
+    globalContext.contextVersion === 4;
 
-  if (trace && conflictedAdrs.length === 0) {
+  if (matchesBaselineTrace && trace) {
+    usedPreCapturedTrace = true;
     humanBrief = {
       ...trace.humanBrief,
       doNotRepeat:
@@ -836,34 +1060,44 @@ Return strict JSON matching:
     humanBrief = {
       currentGoal:
         conflictedAdrs.length > 0
-          ? `Reconcile ${conflictedAdrs.length} architectural conflict(s) in ${node.name} before resuming automated agent commits.`
-          : node.summary,
+          ? `Reconcile ${conflictedAdrs.length} architectural conflict(s) in ${node.name}${node.status === "paused" ? " before resuming automated agent commits" : ""}.`
+          : hasSupersededAdrs
+            ? `Implement re-aligned contracts on ${node.name} at Context v${globalContext.contextVersion} (superseding outdated ADRs).`
+            : node.summary,
       whatIsLocked:
         activeAdrs.length > 0
           ? activeAdrs.map((a) => `${a.title} (v${a.version}): ${a.decision}`)
-          : [`Owned boundary: ${node.ownedFiles.slice(0, 3).join(", ") || node.id}`],
+          : [
+              `Owned boundary: ${node.ownedFiles.slice(0, 3).join(", ") || node.id}`,
+            ],
       activeBlockers: liveBlockers,
       doNotRepeat:
         liveDoNotRepeat.length > 0
           ? liveDoNotRepeat
-          : ["No dead ends recorded yet — log failed approaches with @ruled-out."],
+          : [
+              "No dead ends recorded yet — log failed approaches with @ruled-out.",
+            ],
       immediateNextStep:
         conflictedAdrs.length > 0
-          ? `Review Orchestrator's proposed resolution for "${conflictedAdrs[0].title}" and click Approve Re-alignment to unpause ${node.activeAgent}.`
-          : `Continue implementation within ${node.ownedFiles[0] || node.name} while upholding Context v${globalContext.contextVersion} contracts.`,
+          ? `Review Orchestrator's proposed resolution for "${conflictedAdrs[0].title}" and click Approve Re-alignment${node.status === "paused" ? ` to unpause ${node.activeAgent}` : ""}.`
+          : hasSupersededAdrs && activeAdrs[0]
+            ? `Execute the newly approved v${activeAdrs[0].version} ADR (${activeAdrs[0].title}) within \`${node.ownedFiles[0] || node.name}\`.`
+            : `Continue implementation within \`${node.ownedFiles[0] || node.name}\` while upholding Context v${globalContext.contextVersion} contracts.`,
     };
 
     agentPayloadCore = {
       ownedFileGlobs:
         node.ownedFiles.length > 0 ? node.ownedFiles : [`${node.id}/**`],
-      activeConstraints: Array.from(new Set(activeConstraints)),
+      activeConstraints,
       forbiddenApproaches: node.ruledOut.map(
         (r) => `${r.approach} — ${r.reasonRejected}`
       ),
       nextActionTask:
         conflictedAdrs.length > 0
-          ? `HALTED: Await human re-alignment approval for "${conflictedAdrs[0].title}". Once approved, implement: ${conflictedAdrs[0].proposedResolution || "updated ADR contract"}.`
-          : `Execute the next scoped change inside ${node.ownedFiles[0] || node.name} without violating active ADRs or adjacent service contracts.`,
+          ? `${node.status === "paused" ? "HALTED" : "FLAGGED"}: Await human re-alignment approval for "${conflictedAdrs[0].title}". Once approved, implement: ${conflictedAdrs[0].proposedResolution || "updated ADR contract"}.`
+          : hasSupersededAdrs && activeAdrs[0]
+            ? `Implement approved v${activeAdrs[0].version} re-alignment: ${activeAdrs[0].decision}`
+            : `Execute the next scoped change inside ${node.ownedFiles[0] || node.name} without violating active ADRs or adjacent service contracts.`,
     };
   }
 
@@ -881,7 +1115,9 @@ Return strict JSON matching:
     contextVersion: globalContext.contextVersion,
     executionMode: "replay",
     replayed: true,
-    traceLabel: `[REPLAYED REAL RUN] • ${trace?.traceId || "trace-ho-dynamic"} (${recorded.metadata.model})`,
+    traceLabel: usedPreCapturedTrace
+      ? `[REPLAYED REAL RUN] • ${trace.traceId} (${recorded.metadata.model})`
+      : `[LOCAL DETERMINISTIC SYNTHESIS] (Live State • Context v${globalContext.contextVersion})`,
     humanBrief,
     agentPayload: {
       ...agentPayloadCore,
@@ -899,10 +1135,13 @@ export async function analyzeBlastRadius(
   replayed: boolean;
   traceLabel: string;
 }> {
+  const isHard = newConstraint.severity === "hard";
+
   if (mode === "live") {
     const systemPrompt = `You are the Baton Blast-Radius Governance Engine.
-Evaluate ALL DomainNodes and their active ADRs against the newly injected GlobalConstraint.
-Be surgical: ONLY flag nodes whose existing ADRs genuinely conflict with the new constraint. Leave unaffected services untouched.
+Evaluate ALL DomainNodes and their active ADRs against the newly injected GlobalConstraint (severity: "${newConstraint.severity}").
+Be surgical: ONLY flag nodes whose existing active ADRs genuinely conflict with the new constraint. If zero nodes conflict, return {"affected": []}.
+Set "shouldPauseAgent" to true ONLY when severity is "hard"; for "soft" constraints always set "shouldPauseAgent" to false.
 Return strict JSON:
 {
   "affected": [
@@ -911,7 +1150,7 @@ Return strict JSON:
       "affectedAdrIds": ["exact active ADR id(s) that broke"],
       "conflictReason": "Clear, specific explanation of why the ADR conflicts with the new rule",
       "proposedResolution": "Concrete architectural migration/re-alignment plan",
-      "shouldPauseAgent": true
+      "shouldPauseAgent": ${isHard}
     }
   ]
 }`;
@@ -931,14 +1170,32 @@ Return strict JSON:
       2
     );
 
-    const { data, providerLabel } = await callLiveLlmJson<{
-      affected: BlastRadiusItem[];
-    }>(systemPrompt, userPrompt);
+    const { data, providerLabel } = await callLiveLlmJson<
+      Record<string, unknown>
+    >(systemPrompt, userPrompt);
 
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-    const sanitized = (data.affected || []).filter((item) =>
-      nodeMap.has(item.nodeId)
-    );
+    const rawAffected = Array.isArray(data.affected) ? data.affected : [];
+    const sanitized: BlastRadiusItem[] = rawAffected
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .filter(
+        (item) =>
+          typeof item.nodeId === "string" && nodeMap.has(item.nodeId)
+      )
+      .map((item) => ({
+        nodeId: String(item.nodeId),
+        affectedAdrIds: asStringArray(item.affectedAdrIds),
+        conflictReason:
+          typeof item.conflictReason === "string" && item.conflictReason.trim()
+            ? item.conflictReason.trim()
+            : `Conflicts with newly injected constraint: "${newConstraint.rule}".`,
+        proposedResolution:
+          typeof item.proposedResolution === "string" &&
+          item.proposedResolution.trim()
+            ? item.proposedResolution.trim()
+            : `Amend affected ADR to satisfy: "${newConstraint.rule}".`,
+        shouldPauseAgent: isHard && item.shouldPauseAgent !== false,
+      }));
 
     return {
       affected: sanitized,
@@ -947,53 +1204,68 @@ Return strict JSON:
     };
   }
 
-  // RECORDED REAL RUN mode
+  // RECORDED REAL RUN mode — strict whole-word scenario matching
   const recorded = loadRecordedRun();
-  const ruleLower = newConstraint.rule.toLowerCase();
+  const ruleText = newConstraint.rule;
 
-  // Check if any pre-captured authentic scenario matches
   let bestScenario: RecordedRunFile["blastRadiusScenarios"][number] | null =
     null;
   let bestScore = 0;
 
   for (const scenario of recorded.blastRadiusScenarios) {
-    const score = scenario.keywords.reduce(
-      (acc, kw) => acc + (ruleLower.includes(kw) ? 1 : 0),
-      0
-    );
+    const score = scenario.keywords.reduce((acc, kw) => {
+      const re = new RegExp(`\\b${escapeRegExp(kw)}\\b`, "i");
+      return acc + (re.test(ruleText) ? 1 : 0);
+    }, 0);
     if (score > bestScore) {
       bestScore = score;
       bestScenario = scenario;
     }
   }
 
-  await simulateReplayLatency(bestScenario?.simulatedLatencyMs || 760);
+  // Require >=2 whole-word keyword hits (or 1 very specific multi-char term like gdpr/eu-central-1/150ms/pci)
+  const strongScenarioMatch = Boolean(
+    bestScenario &&
+      (bestScore >= 2 ||
+        (bestScore === 1 &&
+          bestScenario.keywords.some(
+            (kw) =>
+              kw.length >= 4 &&
+              new RegExp(`\\b${escapeRegExp(kw)}\\b`, "i").test(ruleText)
+          )))
+  );
+
+  await simulateReplayLatency(
+    strongScenarioMatch && bestScenario ? bestScenario.simulatedLatencyMs : 560
+  );
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const affected: BlastRadiusItem[] = [];
   const handledNodeIds = new Set<string>();
 
-  if (bestScenario && bestScore >= 1) {
+  if (strongScenarioMatch && bestScenario) {
     for (const item of bestScenario.affected) {
       const targetNode = nodeMap.get(item.nodeId);
       if (!targetNode) continue;
-      // Only include ADRs that are still active on this node (not already reconciled!)
       const activeAdrIds = item.affectedAdrIds.filter((adrId) =>
         targetNode.adrs.some((a) => a.id === adrId && a.status === "active")
       );
       if (activeAdrIds.length > 0) {
-        affected.push({ ...item, affectedAdrIds: activeAdrIds });
+        affected.push({
+          ...item,
+          affectedAdrIds: activeAdrIds,
+          shouldPauseAgent: isHard && item.shouldPauseAgent,
+        });
         handledNodeIds.add(item.nodeId);
       }
     }
   }
 
   // For pre-captured scenarios, trust the surgical recorded blast radius for seeded nodes,
-  // and only heuristically scan freshly CLI-onboarded repos. For custom rules, scan all nodes.
-  const hasRecordedScenario = Boolean(bestScenario && bestScore >= 1);
+  // and only scan freshly CLI-onboarded repos. For custom rules, scan all nodes accurately.
   for (const node of nodes) {
     if (handledNodeIds.has(node.id)) continue;
-    if (hasRecordedScenario && node.dataSource === "seeded") continue;
+    if (strongScenarioMatch && node.dataSource === "seeded") continue;
     const activeAdrs = node.adrs.filter((a) => a.status === "active");
     for (const adr of activeAdrs) {
       const blob = `${node.name} ${node.summary} ${adr.title} ${adr.decision} ${adr.rationale} ${adr.constraints.join(" ")}`;
@@ -1004,7 +1276,7 @@ Return strict JSON:
           affectedAdrIds: [adr.id],
           conflictReason: evalResult.reason,
           proposedResolution: evalResult.proposal,
-          shouldPauseAgent: newConstraint.severity === "hard",
+          shouldPauseAgent: isHard,
         });
         handledNodeIds.add(node.id);
         break;
@@ -1012,27 +1284,12 @@ Return strict JSON:
     }
   }
 
-  // If custom free-form rule didn't match any specific keywords on seeded nodes, perform dependency-aware fallback on the closest matching node so evaluator gets meaningful feedback
-  if (affected.length === 0 && nodes.length > 0) {
-    const fallbackNode =
-      nodes.find((n) => n.adrs.some((a) => a.status === "active")) || nodes[0];
-    const targetAdr = fallbackNode.adrs.find((a) => a.status === "active");
-    if (targetAdr) {
-      affected.push({
-        nodeId: fallbackNode.id,
-        affectedAdrIds: [targetAdr.id],
-        conflictReason: `Active ADR "${targetAdr.title}" has not yet been verified against newly injected requirement: "${newConstraint.rule}".`,
-        proposedResolution: `Audit ${fallbackNode.name} implementation boundaries and amend "${targetAdr.title}" to explicitly satisfy "${newConstraint.rule}".`,
-        shouldPauseAgent: newConstraint.severity === "hard",
-      });
-    }
-  }
-
   return {
     affected,
     replayed: true,
-    traceLabel: bestScenario
-      ? `[REPLAYED REAL RUN] • ${bestScenario.traceId} (${recorded.metadata.model})`
-      : `[REPLAYED REAL RUN] • deterministic-graph-rubric (${recorded.metadata.model})`,
+    traceLabel:
+      strongScenarioMatch && bestScenario
+        ? `[REPLAYED REAL RUN] • ${bestScenario.traceId} (${recorded.metadata.model})`
+        : `[LOCAL DETERMINISTIC RUBRIC] (Offline Replay Mode)`,
   };
 }

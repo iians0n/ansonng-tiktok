@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   addActivityEvent,
+  getCachedHandoff,
   getDomainNode,
   getGlobalContext,
   listDomainNodes,
+  runInTransaction,
   saveCachedHandoff,
 } from "@/lib/db";
 import { compileHandoffPackage } from "@/lib/llm";
@@ -14,19 +16,25 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as {
-      nodeId?: string;
-      mode?: ExecutionMode;
-    };
-
-    if (!body?.nodeId) {
+    let body: { nodeId?: unknown; mode?: unknown; force?: unknown };
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
       return NextResponse.json(
-        { error: "nodeId is required." },
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    if (!body || typeof body.nodeId !== "string" || !body.nodeId.trim()) {
+      return NextResponse.json(
+        { error: "nodeId (non-empty string) is required." },
         { status: 400 }
       );
     }
 
     const mode: ExecutionMode = body.mode === "live" ? "live" : "replay";
+    const force = Boolean(body.force);
     const node = getDomainNode(body.nodeId);
     if (!node) {
       return NextResponse.json(
@@ -36,6 +44,20 @@ export async function POST(req: NextRequest) {
     }
 
     const globalContext = getGlobalContext();
+
+    // Serve valid persisted cache if not explicitly forcing a recompile
+    if (!force) {
+      const cached = getCachedHandoff(node.id);
+      if (
+        cached &&
+        cached.executionMode === mode &&
+        cached.contextVersion === globalContext.contextVersion &&
+        cached.generatedAt >= node.updatedAt
+      ) {
+        return NextResponse.json(cached);
+      }
+    }
+
     const allNodes = listDomainNodes();
     const neighbors = allNodes.filter(
       (n) =>
@@ -50,18 +72,19 @@ export async function POST(req: NextRequest) {
       mode
     );
 
-    saveCachedHandoff(handoff);
-
-    addActivityEvent({
-      id: `evt-${crypto.randomBytes(4).toString("hex")}`,
-      type: "handoff_compiled",
-      title: `Dual-Mode Handoff compiled for ${node.name}`,
-      detail: `Compiled Human Brief & Agent Context Payload at Context v${handoff.contextVersion} (${handoff.agentPayload.forbiddenApproaches.length} DO NOT REPEAT guardrails). ${handoff.traceLabel || ""}`.trim(),
-      nodeIds: [node.id],
-      actor: node.humanOwner,
-      executionMode: mode,
-      replayed: handoff.replayed,
-      createdAt: handoff.generatedAt,
+    runInTransaction(() => {
+      saveCachedHandoff(handoff);
+      addActivityEvent({
+        id: `evt-${crypto.randomBytes(4).toString("hex")}`,
+        type: "handoff_compiled",
+        title: `Dual-Mode Handoff compiled for ${node.name}`,
+        detail: `Compiled Human Brief & Agent Context Payload at Context v${handoff.contextVersion} (${handoff.agentPayload.forbiddenApproaches.length} DO NOT REPEAT guardrails). (${handoff.traceLabel || mode})`,
+        nodeIds: [node.id],
+        actor: node.humanOwner,
+        executionMode: mode,
+        replayed: handoff.replayed,
+        createdAt: handoff.generatedAt,
+      });
     });
 
     return NextResponse.json(handoff);

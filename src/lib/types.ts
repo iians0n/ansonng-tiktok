@@ -42,6 +42,9 @@ export interface ADR {
   version: number;
   conflictReason?: string;
   proposedResolution?: string;
+  rejectedNote?: string;
+  conflictTraceLabel?: string;
+  conflictReplayed?: boolean;
   updatedAt?: string;
 }
 
@@ -67,6 +70,7 @@ export interface DomainNode {
   latestSnapshot?: IntentSnapshot;
   dataSource: DataSource;
   contextVersion: number;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -121,7 +125,7 @@ export interface GraphEdge {
   target: string;
   kind: "orchestrator" | "dependency";
   label?: string;
-  status: "synced" | "conflict" | "pending";
+  status: "synced" | "paused" | "conflict" | "pending";
   direction: "inward" | "outward" | "lateral";
 }
 

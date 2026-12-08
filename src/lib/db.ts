@@ -28,9 +28,11 @@ function getDbPath(): string {
 }
 
 function initSchema(db: Database.Database): void {
-  // @intent: Use local SQLite in WAL mode so single-command evaluation works with zero DB setup and safe concurrent CLI + UI reads.
+  // @intent: Use local SQLite in WAL mode with busy_timeout so single-command evaluation works with zero DB setup and safe concurrent CLI + UI writes.
   // @ruled-out: External cloud Postgres or OAuth-gated DB — breaks single-command clean-machine evaluation.
   db.pragma("journal_mode = WAL");
+  db.pragma("busy_timeout = 5000");
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS global_context (
       id TEXT PRIMARY KEY,
@@ -55,6 +57,7 @@ function initSchema(db: Database.Database): void {
       latest_snapshot_json TEXT,
       data_source TEXT NOT NULL,
       context_version INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
 
@@ -76,6 +79,19 @@ function initSchema(db: Database.Database): void {
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Graceful schema migration for databases created prior to created_at
+  const columns = db
+    .prepare("PRAGMA table_info(domain_nodes)")
+    .all() as { name: string }[];
+  if (!columns.some((c) => c.name === "created_at")) {
+    db.exec(
+      "ALTER TABLE domain_nodes ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"
+    );
+    db.exec(
+      "UPDATE domain_nodes SET created_at = updated_at WHERE created_at = ''"
+    );
+  }
 }
 
 function getDb(): Database.Database {
@@ -98,6 +114,12 @@ function getDb(): Database.Database {
 
   globalForDb.__batonDb = db;
   return db;
+}
+
+export function runInTransaction<T>(fn: () => T): T {
+  const db = getDb();
+  const tx = db.transaction(fn);
+  return tx();
 }
 
 function seedDatabase(
@@ -130,8 +152,8 @@ function seedDatabase(
       `INSERT INTO domain_nodes (
         id, name, summary, status, human_owner, active_agent,
         owned_files_json, dependencies_json, adrs_json, ruled_out_json,
-        latest_snapshot_json, data_source, context_version, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        latest_snapshot_json, data_source, context_version, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const node of nodes) {
@@ -149,6 +171,7 @@ function seedDatabase(
         node.latestSnapshot ? JSON.stringify(node.latestSnapshot) : null,
         node.dataSource,
         node.contextVersion,
+        node.createdAt,
         node.updatedAt
       );
     }
@@ -219,6 +242,8 @@ export function saveGlobalContext(ctx: GlobalContext): void {
     JSON.stringify(ctx.constraints),
     ctx.updatedAt
   );
+  // Global constraint change invalidates cached handoffs across all nodes
+  db.prepare("DELETE FROM handoff_cache").run();
 }
 
 interface RawNodeRow {
@@ -235,6 +260,7 @@ interface RawNodeRow {
   latest_snapshot_json: string | null;
   data_source: DomainNode["dataSource"];
   context_version: number;
+  created_at: string;
   updated_at: string;
 }
 
@@ -255,14 +281,16 @@ function hydrateNode(row: RawNodeRow): DomainNode {
       : undefined,
     dataSource: row.data_source,
     contextVersion: row.context_version,
+    createdAt: row.created_at || row.updated_at,
     updatedAt: row.updated_at,
   };
 }
 
 export function listDomainNodes(): DomainNode[] {
   const db = getDb();
+  // Stable ordering by created_at + rowid guarantees radial graph positions never teleport on update
   const rows = db
-    .prepare("SELECT * FROM domain_nodes ORDER BY updated_at ASC")
+    .prepare("SELECT * FROM domain_nodes ORDER BY created_at ASC, rowid ASC")
     .all() as RawNodeRow[];
   return rows.map(hydrateNode);
 }
@@ -281,8 +309,8 @@ export function upsertDomainNode(node: DomainNode): void {
     `INSERT INTO domain_nodes (
       id, name, summary, status, human_owner, active_agent,
       owned_files_json, dependencies_json, adrs_json, ruled_out_json,
-      latest_snapshot_json, data_source, context_version, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      latest_snapshot_json, data_source, context_version, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       summary = excluded.summary,
@@ -311,9 +339,10 @@ export function upsertDomainNode(node: DomainNode): void {
     node.latestSnapshot ? JSON.stringify(node.latestSnapshot) : null,
     node.dataSource,
     node.contextVersion,
+    node.createdAt || node.updatedAt,
     node.updatedAt
   );
-  // Invalidate stale cached handoff on node update
+  // Invalidate stale cached handoff on node mutation
   db.prepare("DELETE FROM handoff_cache WHERE node_id = ?").run(node.id);
 }
 
@@ -321,7 +350,7 @@ export function listActivityEvents(limit = 50): ActivityEvent[] {
   const db = getDb();
   const rows = db
     .prepare(
-      "SELECT * FROM activity_events ORDER BY created_at DESC LIMIT ?"
+      "SELECT * FROM activity_events ORDER BY created_at DESC, rowid DESC LIMIT ?"
     )
     .all(limit) as {
     id: string;
@@ -383,7 +412,7 @@ export function getCachedHandoff(nodeId: string): HandoffPackage | null {
   const row = db
     .prepare("SELECT package_json FROM handoff_cache WHERE node_id = ?")
     .get(nodeId) as { package_json: string } | undefined;
-  return row ? JSON.parse(row.package_json) : null;
+  return row ? (JSON.parse(row.package_json) as HandoffPackage) : null;
 }
 
 export function resetWorkspace(profile: "real_repos" | "empty"): void {

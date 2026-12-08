@@ -4,6 +4,7 @@ import {
   addActivityEvent,
   getDomainNode,
   getGlobalContext,
+  runInTransaction,
   upsertDomainNode,
 } from "@/lib/db";
 
@@ -11,10 +12,19 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as { nodeId?: string };
-    if (!body?.nodeId) {
+    let body: { nodeId?: unknown };
+    try {
+      body = (await req.json()) as { nodeId?: unknown };
+    } catch {
       return NextResponse.json(
-        { error: "nodeId is required." },
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    if (!body || typeof body.nodeId !== "string" || !body.nodeId.trim()) {
+      return NextResponse.json(
+        { error: "nodeId (non-empty string) is required." },
         { status: 400 }
       );
     }
@@ -37,18 +47,19 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     };
 
-    upsertDomainNode(updatedNode);
-
-    addActivityEvent({
-      id: `evt-${crypto.randomBytes(4).toString("hex")}`,
-      type: "node_approved",
-      title: `${node.name} approved into active architecture`,
-      detail: `Orchestrator onboarding review passed; node synced at Context v${globalContext.contextVersion}.`,
-      nodeIds: [node.id],
-      actor: `${node.humanOwner} (Lead Approval)`,
-      executionMode: "live",
-      replayed: false,
-      createdAt: now,
+    runInTransaction(() => {
+      upsertDomainNode(updatedNode);
+      addActivityEvent({
+        id: `evt-${crypto.randomBytes(4).toString("hex")}`,
+        type: "node_approved",
+        title: `${node.name} approved into active architecture`,
+        detail: `Orchestrator onboarding review passed; node synced at Context v${globalContext.contextVersion}.`,
+        nodeIds: [node.id],
+        actor: `${node.humanOwner} (Lead Approval)`,
+        executionMode: "live",
+        replayed: false,
+        createdAt: now,
+      });
     });
 
     return NextResponse.json({ updatedNode });

@@ -6,13 +6,28 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     let seedProfile: "real_repos" | "empty" = "real_repos";
-    try {
-      const body = (await req.json()) as { seedProfile?: string };
+    const raw = await req.text();
+    if (raw.trim().length > 0) {
+      let body: { seedProfile?: unknown };
+      try {
+        body = JSON.parse(raw) as { seedProfile?: unknown };
+      } catch {
+        return NextResponse.json(
+          { error: "Invalid JSON request body." },
+          { status: 400 }
+        );
+      }
       if (body?.seedProfile === "empty") {
         seedProfile = "empty";
+      } else if (
+        body?.seedProfile !== undefined &&
+        body.seedProfile !== "real_repos"
+      ) {
+        return NextResponse.json(
+          { error: 'seedProfile must be "real_repos" or "empty".' },
+          { status: 400 }
+        );
       }
-    } catch {
-      // Allow empty POST body defaulting to real_repos
     }
 
     resetWorkspace(seedProfile);
