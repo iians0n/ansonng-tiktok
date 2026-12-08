@@ -65,7 +65,8 @@ describe("Baton CLI Extractor & Regression Suite", () => {
         path.join(deepDir, "handler.ts"),
         [
           "// @intent: Validate idempotency key before invoking downstream settlement.",
-          "export const ok = true; // @ruled-out: Synchronous third-party carrier quote in hot path",
+          "const fake = `// @intent: Ignore template string content`;",
+          "export const ok = `don't`; // @ruled-out: Synchronous third-party carrier quote in hot path",
         ].join("\n")
       );
 
@@ -87,7 +88,7 @@ describe("Baton CLI Extractor & Regression Suite", () => {
       assert.equal(snapshot.docs.length, 1, "README.md should be harvested exactly once");
       assert.equal(snapshot.docs[0].filename, "README.md");
 
-      // Nested depth-5 @intent and inline @ruled-out captured!
+      // Nested depth-5 @intent and inline @ruled-out captured; template-literal fake ignored!
       assert.equal(snapshot.intentComments.length, 2);
       assert.equal(snapshot.intentComments[0].file, "src/app/api/v1/orders/handler.ts");
       assert.equal(snapshot.intentComments[0].tag, "@intent");
@@ -230,6 +231,15 @@ describe("Baton Full-Stack API, Governance & Security Suite", () => {
     assert.equal(benign.status, 200);
     assert.deepEqual(benign.json.affectedNodeIds, [], "Benign rule should produce 0 conflicts");
 
+    // Generic words like "budget" and "card" alone must NOT false-trigger recorded scenarios
+    const genericWords = await apiPost("/api/conflict/inject", {
+      rule: "Keep monthly cloud budget below $10k and use rounded card corners in admin dashboard",
+      severity: "hard",
+      mode: "replay",
+    });
+    assert.equal(genericWords.status, 200);
+    assert.deepEqual(genericWords.json.affectedNodeIds, [], "Generic words 'budget'/'card' must not trigger scenarios");
+
     // Soft constraint EU PII Residency must NOT auto-pause agents
     const softEu = await apiPost("/api/conflict/inject", {
       rule: "All PII and session telemetry must remain strictly within EU regions (eu-central-1).",
@@ -252,6 +262,49 @@ describe("Baton Full-Stack API, Governance & Security Suite", () => {
     assert.deepEqual(hardEu.json.affectedNodeIds.sort(), ["auth-service", "telemetry-pipeline"]);
     assert.equal(hardEu.json.pausedCount, 2);
     assert.ok(hardEu.json.updatedNodes.every((n) => n.status === "paused"));
+
+    // Soft constraint hitting an already-paused node must report pausedCount === 0
+    const softOverPaused = await apiPost("/api/conflict/inject", {
+      rule: "Deprecate stateless JWT bearer tokens in favor of revocable opaque session tokens.",
+      severity: "soft",
+      mode: "replay",
+    });
+    assert.equal(softOverPaused.status, 200);
+    assert.equal(softOverPaused.json.pausedCount, 0, "Soft constraint hitting an already-paused node must not report newly paused agents");
+  });
+
+  test("Reconciling ADR #2+ reflects newly promoted ADR #2 in Handoff immediateNextStep and nextActionTask", async () => {
+    await apiPost("/api/reset", { seedProfile: "real_repos" });
+    const opaque = await apiPost("/api/conflict/inject", {
+      rule: "Deprecate long-lived stateless JWT bearer tokens; mandate instant-revocation opaque session tokens.",
+      severity: "hard",
+      mode: "replay",
+    });
+    const authNode = opaque.json.updatedNodes.find((n) => n.id === "auth-service");
+    const adr2 = authNode.adrs.find((a) => a.id === "adr-auth-2");
+    assert.equal(adr2.status, "conflicted");
+
+    const approved = await apiPost("/api/conflict/reconcile", {
+      nodeId: "auth-service",
+      adrId: "adr-auth-2",
+      approve: true,
+    });
+    assert.equal(approved.status, 200);
+
+    const handoff = await apiPost("/api/handoff", {
+      nodeId: "auth-service",
+      mode: "replay",
+      force: true,
+    });
+    assert.equal(handoff.status, 200);
+    assert.ok(
+      handoff.json.humanBrief.immediateNextStep.includes("Stateless RS256 Bearer JWT Issuance"),
+      "Handoff immediateNextStep must cite newly promoted ADR #2 rather than untouched ADR #1"
+    );
+    assert.ok(
+      handoff.json.agentPayload.nextActionTask.includes("opaque session tokens"),
+      "Handoff nextActionTask must cite the newly promoted ADR #2 resolution"
+    );
   });
 
   test("Hold does not pollute proposedResolution, customResolution promotes cleanly, duplicate reconcile returns 400, and post-reconcile Handoff reflects new ADR", async () => {
@@ -265,7 +318,7 @@ describe("Baton Full-Stack API, Governance & Security Suite", () => {
     const conflictedAdr = authNode.adrs.find((a) => a.status === "conflicted");
     const origProposal = conflictedAdr.proposedResolution;
 
-    // Click Hold twice -> proposedResolution must remain untouched, rejectedNote set
+    // Click Hold -> proposedResolution must remain untouched, rejectedNote set
     const hold1 = await apiPost("/api/conflict/reconcile", {
       nodeId: "auth-service",
       adrId: conflictedAdr.id,

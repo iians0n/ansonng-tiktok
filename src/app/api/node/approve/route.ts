@@ -40,9 +40,14 @@ export async function POST(req: NextRequest) {
     const globalContext = getGlobalContext();
     const now = new Date().toISOString();
     const hasConflicts = node.adrs.some((a) => a.status === "conflicted");
+    const nextStatus = hasConflicts
+      ? node.status === "conflict"
+        ? ("conflict" as const)
+        : ("paused" as const)
+      : ("synced" as const);
     const updatedNode = {
       ...node,
-      status: hasConflicts ? ("paused" as const) : ("synced" as const),
+      status: nextStatus,
       contextVersion: globalContext.contextVersion,
       updatedAt: now,
     };
@@ -53,7 +58,10 @@ export async function POST(req: NextRequest) {
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "node_approved",
         title: `${node.name} approved into active architecture`,
-        detail: `Orchestrator onboarding review passed; node synced at Context v${globalContext.contextVersion}.`,
+        detail:
+          nextStatus === "synced"
+            ? `Orchestrator onboarding review passed; node synced at Context v${globalContext.contextVersion}.`
+            : `Onboarding review recorded; node remains ${nextStatus.toUpperCase()} pending conflict reconciliation.`,
         nodeIds: [node.id],
         actor: `${node.humanOwner} (Lead Approval)`,
         executionMode: "live",

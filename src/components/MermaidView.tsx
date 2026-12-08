@@ -60,10 +60,10 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
             startOnLoad: false,
             theme: "dark",
             securityLevel: "strict",
+            htmlLabels: false,
             fontFamily: "Inter, -apple-system, sans-serif",
             flowchart: {
               useMaxWidth: false,
-              htmlLabels: false,
               curve: "basis",
               nodeSpacing: 44,
               rankSpacing: 60,

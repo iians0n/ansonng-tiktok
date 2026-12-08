@@ -82,40 +82,52 @@ export function extractJsonObject(rawText: string): string {
     // Fall through to balanced delimiter scan
   }
 
-  const start = candidate.indexOf("{");
-  if (start === -1) {
-    throw new Error("Model response did not contain a JSON object.");
-  }
+  let searchFrom = 0;
+  while (searchFrom < candidate.length) {
+    const start = candidate.indexOf("{", searchFrom);
+    if (start === -1) break;
 
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
 
-  for (let i = start; i < candidate.length; i++) {
-    const ch = candidate[i];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
+    for (let i = start; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
       }
-      continue;
+
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
     }
 
-    if (ch === '"') {
-      inString = true;
-    } else if (ch === "{") {
-      depth++;
-    } else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        const slice = candidate.slice(start, i + 1);
-        JSON.parse(slice); // validate before returning
+    if (end !== -1) {
+      const slice = candidate.slice(start, end + 1);
+      try {
+        JSON.parse(slice);
         return slice;
+      } catch {
+        // Invalid brace block in leading prose (e.g. "Step {1}: {...}") — advance and retry
       }
     }
+    searchFrom = start + 1;
   }
 
   throw new Error("Model response contained an incomplete or malformed JSON object.");
@@ -599,8 +611,8 @@ export async function synthesizeOnboardSnapshot(
   ],
   "detectedConflicts": [
     {
-      "adrTitle": "Exact title of conflicting ADR from inferredADRs",
-      "conflictReason": "Why it conflicts with a GlobalConstraint",
+      "adrTitle": "Exact title of conflicting ADR from inferredADRs (ONLY for HARD GlobalConstraints; leave empty for soft constraints)",
+      "conflictReason": "Why it conflicts with a HARD GlobalConstraint",
       "proposedResolution": "Concrete architectural re-alignment"
     }
   ]
@@ -1057,6 +1069,14 @@ Return strict JSON matching:
           : trace.agentPayload.forbiddenApproaches,
     };
   } else {
+    // Prioritize the most recently promoted / updated active ADR (e.g. when ADR #2+ was reconciled)
+    const latestActiveAdr = [...activeAdrs].sort((a, b) => {
+      const aRealigned = a.version > 1 ? 1 : 0;
+      const bRealigned = b.version > 1 ? 1 : 0;
+      if (bRealigned !== aRealigned) return bRealigned - aRealigned;
+      return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+    })[0];
+
     humanBrief = {
       currentGoal:
         conflictedAdrs.length > 0
@@ -1080,8 +1100,8 @@ Return strict JSON matching:
       immediateNextStep:
         conflictedAdrs.length > 0
           ? `Review Orchestrator's proposed resolution for "${conflictedAdrs[0].title}" and click Approve Re-alignment${node.status === "paused" ? ` to unpause ${node.activeAgent}` : ""}.`
-          : hasSupersededAdrs && activeAdrs[0]
-            ? `Execute the newly approved v${activeAdrs[0].version} ADR (${activeAdrs[0].title}) within \`${node.ownedFiles[0] || node.name}\`.`
+          : hasSupersededAdrs && latestActiveAdr
+            ? `Execute the newly approved v${latestActiveAdr.version} ADR (${latestActiveAdr.title}) within \`${node.ownedFiles[0] || node.name}\`.`
             : `Continue implementation within \`${node.ownedFiles[0] || node.name}\` while upholding Context v${globalContext.contextVersion} contracts.`,
     };
 
@@ -1095,8 +1115,8 @@ Return strict JSON matching:
       nextActionTask:
         conflictedAdrs.length > 0
           ? `${node.status === "paused" ? "HALTED" : "FLAGGED"}: Await human re-alignment approval for "${conflictedAdrs[0].title}". Once approved, implement: ${conflictedAdrs[0].proposedResolution || "updated ADR contract"}.`
-          : hasSupersededAdrs && activeAdrs[0]
-            ? `Implement approved v${activeAdrs[0].version} re-alignment: ${activeAdrs[0].decision}`
+          : hasSupersededAdrs && latestActiveAdr
+            ? `Implement approved v${latestActiveAdr.version} re-alignment: ${latestActiveAdr.decision}`
             : `Execute the next scoped change inside ${node.ownedFiles[0] || node.name} without violating active ADRs or adjacent service contracts.`,
     };
   }
@@ -1223,14 +1243,27 @@ Return strict JSON:
     }
   }
 
-  // Require >=2 whole-word keyword hits (or 1 very specific multi-char term like gdpr/eu-central-1/150ms/pci)
+  // Require >=2 whole-word keyword hits OR 1 unambiguous domain-specific single-hit keyword
+  const UNAMBIGUOUS_SINGLE_KEYWORDS = new Set([
+    "gdpr",
+    "eu-central-1",
+    "residency",
+    "150ms",
+    "p99",
+    "pci",
+    "tokenization",
+    "revocation",
+    "revocable",
+    "jwt",
+    "jwks",
+  ]);
   const strongScenarioMatch = Boolean(
     bestScenario &&
       (bestScore >= 2 ||
         (bestScore === 1 &&
           bestScenario.keywords.some(
             (kw) =>
-              kw.length >= 4 &&
+              UNAMBIGUOUS_SINGLE_KEYWORDS.has(kw.toLowerCase()) &&
               new RegExp(`\\b${escapeRegExp(kw)}\\b`, "i").test(ruleText)
           )))
   );

@@ -194,20 +194,27 @@ export function DynamicGraphView({
         draggedPositionsRef.current.delete(key);
       }
     }
-    setFlowNodes(buildNodes());
+    setFlowNodes((prev) => {
+      const prevMap = new Map(prev.map((n) => [n.id, n]));
+      return buildNodes().map((next) => {
+        const existing = prevMap.get(next.id);
+        return existing?.measured ? { ...next, measured: existing.measured } : next;
+      });
+    });
   }, [buildNodes, domainNodes]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
-    setFlowNodes((currentNodes) => {
-      const nextNodes = applyNodeChanges(changes, currentNodes);
-      for (const change of changes) {
-        if (change.type === "position" && change.position) {
-          draggedPositionsRef.current.set(change.id, change.position);
-          setHasCustomLayout(true);
-        }
+    let dragged = false;
+    for (const change of changes) {
+      if (change.type === "position" && change.position) {
+        draggedPositionsRef.current.set(change.id, change.position);
+        dragged = true;
       }
-      return nextNodes;
-    });
+    }
+    if (dragged) {
+      setHasCustomLayout(true);
+    }
+    setFlowNodes((currentNodes) => applyNodeChanges(changes, currentNodes));
   }, []);
 
   const handleResetLayout = useCallback(() => {

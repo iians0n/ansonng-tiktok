@@ -12,6 +12,7 @@ function sanitizeMermaidId(raw: string): string {
 export function escapeMermaidLabel(raw: string): string {
   return String(raw ?? "")
     .replace(/[\r\n]+/g, " ")
+    .replace(/\\/g, "/")
     .replace(/&/g, "and")
     .replace(/[<>]/g, "")
     .replace(/["`]/g, "'")

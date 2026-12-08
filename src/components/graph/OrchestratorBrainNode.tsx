@@ -48,7 +48,7 @@ function OrchestratorBrainNodeComponent({
 
   return (
     <div
-      className={`relative w-[300px] rounded-2xl p-[1.5px] transition-all duration-300 cursor-pointer ${
+      className={`relative w-[300px] rounded-2xl p-[1.5px] transition-all duration-300 cursor-grab active:cursor-grabbing ${
         hasPaused ? "baton-node-conflict" : "baton-brain-healthy"
       }`}
       style={{

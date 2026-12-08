@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
 
     const affectedMap = new Map(affected.map((item) => [item.nodeId, item]));
     const updatedNodes: DomainNode[] = [];
+    const newlyPausedNodes: DomainNode[] = [];
     const affectedNodeIds: string[] = [];
 
     const eventId = `evt-${crypto.randomBytes(4).toString("hex")}`;
@@ -138,19 +139,20 @@ export async function POST(req: NextRequest) {
         upsertDomainNode(updatedNode);
         updatedNodes.push(updatedNode);
         affectedNodeIds.push(updatedNode.id);
+        if (shouldPause) {
+          newlyPausedNodes.push(updatedNode);
+        }
       }
-
-      const pausedNodes = updatedNodes.filter((n) => n.status === "paused");
 
       addActivityEvent({
         id: eventId,
         type: "conflict_injected",
         title: `Requirement injected (v${updatedGlobalContext.contextVersion}): ${affectedNodeIds.length} of ${nodes.length} services impacted`,
         detail: `[${severity.toUpperCase()}] "${newConstraint.rule}" — ${
-          pausedNodes.length > 0
-            ? `Auto-paused ${pausedNodes.length} agent(s).`
+          newlyPausedNodes.length > 0
+            ? `Auto-paused ${newlyPausedNodes.length} agent(s).`
             : affectedNodeIds.length > 0
-              ? `Flagged ${affectedNodeIds.length} service(s) for advisory review (agents running).`
+              ? `Flagged ${affectedNodeIds.length} service(s) for advisory review (no new agents paused).`
               : "Zero active ADR conflicts detected."
         } (${traceLabel})`,
         nodeIds: affectedNodeIds,
@@ -160,15 +162,15 @@ export async function POST(req: NextRequest) {
         createdAt: now,
       });
 
-      if (pausedNodes.length > 0) {
+      if (newlyPausedNodes.length > 0) {
         addActivityEvent({
           id: `evt-${crypto.randomBytes(4).toString("hex")}`,
           type: "agent_paused",
-          title: `Auto-paused agents on ${pausedNodes
+          title: `Auto-paused agents on ${newlyPausedNodes
             .map((n) => n.name)
             .join(", ")}`,
           detail: `Agents halted from emitting PRs against invalidated ADRs pending human reconciliation.`,
-          nodeIds: pausedNodes.map((n) => n.id),
+          nodeIds: newlyPausedNodes.map((n) => n.id),
           actor: "Blast-Radius Guard",
           executionMode: mode,
           replayed,
@@ -180,7 +182,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       affectedNodeIds,
       updatedNodes,
-      pausedCount: updatedNodes.filter((n) => n.status === "paused").length,
+      pausedCount: newlyPausedNodes.length,
       eventId,
       constraint: newConstraint,
       contextVersion: updatedGlobalContext.contextVersion,

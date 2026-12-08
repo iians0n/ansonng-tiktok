@@ -49,7 +49,7 @@ Open **http://localhost:3000**. SQLite (`./data/baton.db`) initializes and seeds
 npm run typecheck && npm run build && npm test
 ```
 
-`npm test` runs an 8-test automated regression suite (`tests/baton.test.mjs`) against an isolated temporary SQLite database covering CLI extraction, Mermaid XSS sanitization, stable node ordering, hard vs. soft constraints, Hold + custom resolution approval, post-reconcile handoff freshness, and non-destructive CLI re-onboarding.
+`npm test` runs a 9-test automated regression suite (`tests/baton.test.mjs`) against an isolated temporary SQLite database covering CLI extraction, Mermaid XSS sanitization, stable node ordering, hard vs. soft constraints, Hold + custom resolution approval, post-reconcile handoff freshness (including non-first ADRs), and non-destructive CLI re-onboarding.
 
 ### Dual Execution Mode (`Live API` | `Recorded Real Run`)
 Use the top-bar mode toggle at any time:

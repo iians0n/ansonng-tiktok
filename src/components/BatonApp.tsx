@@ -178,14 +178,27 @@ export function BatonApp() {
     setDrawerTab("overview");
   }, []);
 
-  const handleChangeMode = useCallback(
-    (mode: ExecutionMode) => {
-      setExecutionMode(mode);
-      // Invalidate handoff slots & bump request IDs so in-flight calls from prior mode are ignored
+  const invalidateHandoffSlots = useCallback((nodeId?: string) => {
+    if (nodeId) {
+      handoffReqIdRef.current[nodeId] =
+        (handoffReqIdRef.current[nodeId] || 0) + 1;
+      setHandoffSlots((prev) => {
+        const next = { ...prev };
+        delete next[nodeId];
+        return next;
+      });
+    } else {
       for (const k of Object.keys(handoffReqIdRef.current)) {
         handoffReqIdRef.current[k] = (handoffReqIdRef.current[k] || 0) + 1;
       }
       setHandoffSlots({});
+    }
+  }, []);
+
+  const handleChangeMode = useCallback(
+    (mode: ExecutionMode) => {
+      setExecutionMode(mode);
+      invalidateHandoffSlots();
       if (mode === "live" && state && !state.llmStatus.configured) {
         showToast(
           "amber",
@@ -204,7 +217,7 @@ export function BatonApp() {
         );
       }
     },
-    [state, showToast]
+    [invalidateHandoffSlots, state, showToast]
   );
 
   const handleInjectRequirement = useCallback(
@@ -219,7 +232,7 @@ export function BatonApp() {
         throw new Error(data.error || "Blast-radius analysis failed.");
       }
 
-      setHandoffSlots({});
+      invalidateHandoffSlots();
       await fetchState(false);
       setActiveView("graph");
 
@@ -246,7 +259,7 @@ export function BatonApp() {
         );
       }
     },
-    [executionMode, fetchState, showToast]
+    [executionMode, fetchState, invalidateHandoffSlots, showToast]
   );
 
   const handleReconcileAdr = useCallback(
@@ -267,11 +280,7 @@ export function BatonApp() {
         return;
       }
 
-      setHandoffSlots((prev) => {
-        const next = { ...prev };
-        delete next[nodeId];
-        return next;
-      });
+      invalidateHandoffSlots(nodeId);
       await fetchState(false);
 
       showToast(
@@ -321,11 +330,7 @@ export function BatonApp() {
         showToast("red", "Failed to save dead end", data.error);
         return;
       }
-      setHandoffSlots((prev) => {
-        const next = { ...prev };
-        delete next[nodeId];
-        return next;
-      });
+      invalidateHandoffSlots(nodeId);
       await fetchState(false);
       showToast(
         "cyan",
@@ -333,7 +338,7 @@ export function BatonApp() {
         "Will automatically appear in DO NOT REPEAT guardrails for future handoffs."
       );
     },
-    [fetchState, showToast]
+    [fetchState, invalidateHandoffSlots, showToast]
   );
 
   const handleCompileHandoff = useCallback(
@@ -400,7 +405,7 @@ export function BatonApp() {
         });
         if (!res.ok) return;
         setSelectedNodeId(null);
-        setHandoffSlots({});
+        invalidateHandoffSlots();
         lastStateFingerprintRef.current = "";
         await fetchState(false);
         showToast(
@@ -416,7 +421,7 @@ export function BatonApp() {
         setIsResetting(false);
       }
     },
-    [fetchState, showToast]
+    [fetchState, invalidateHandoffSlots, showToast]
   );
 
   if (loading || !state) {

@@ -337,6 +337,7 @@ function harvestManifestsAndDocs(rootDir) {
 function isOutsideStringLiteral(prefix) {
   let inDouble = false;
   let inSingle = false;
+  let inBacktick = false;
   let escaped = false;
   for (let i = 0; i < prefix.length; i++) {
     const ch = prefix[i];
@@ -348,10 +349,11 @@ function isOutsideStringLiteral(prefix) {
       escaped = true;
       continue;
     }
-    if (ch === '"' && !inSingle) inDouble = !inDouble;
-    else if (ch === "'" && !inDouble) inSingle = !inSingle;
+    if (ch === '"' && !inSingle && !inBacktick) inDouble = !inDouble;
+    else if (ch === "'" && !inDouble && !inBacktick) inSingle = !inSingle;
+    else if (ch === "`" && !inDouble && !inSingle) inBacktick = !inBacktick;
   }
-  return !inDouble && !inSingle;
+  return !inDouble && !inSingle && !inBacktick;
 }
 
 function grepIntentComments(sourceFiles) {
