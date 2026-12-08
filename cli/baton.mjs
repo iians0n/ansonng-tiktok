@@ -334,6 +334,26 @@ function harvestManifestsAndDocs(rootDir) {
   return { manifests, docs };
 }
 
+function isOutsideStringLiteral(prefix) {
+  let inDouble = false;
+  let inSingle = false;
+  let escaped = false;
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === "'" && !inDouble) inSingle = !inSingle;
+  }
+  return !inDouble && !inSingle;
+}
+
 function grepIntentComments(sourceFiles) {
   const comments = [];
   for (const { fullPath, relPath } of sourceFiles) {
@@ -354,9 +374,13 @@ function grepIntentComments(sourceFiles) {
         continue;
       }
 
-      const match =
-        LINE_COMMENT_INTENT_REGEX.exec(line) ||
-        INLINE_COMMENT_INTENT_REGEX.exec(line);
+      let match = LINE_COMMENT_INTENT_REGEX.exec(line);
+      if (!match) {
+        const inlineMatch = INLINE_COMMENT_INTENT_REGEX.exec(line);
+        if (inlineMatch && isOutsideStringLiteral(line.slice(0, inlineMatch.index))) {
+          match = inlineMatch;
+        }
+      }
       if (match) {
         const tag = match[1].toLowerCase();
         const text = match[2]
