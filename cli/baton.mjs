@@ -49,6 +49,7 @@ const IGNORED_FILES = new Set([
   "poetry.lock",
   "Gemfile.lock",
   "composer.lock",
+  "tsconfig.tsbuildinfo",
   ".DS_Store",
 ]);
 
@@ -87,6 +88,7 @@ const BINARY_EXTENSIONS = new Set([
   ".mov",
   ".wav",
   ".pyc",
+  ".tsbuildinfo",
 ]);
 
 const SOURCE_EXTENSIONS = new Set([
@@ -138,10 +140,16 @@ const DOC_CANDIDATES = [
   "ARCHITECTURE.md",
 ];
 
-const MAX_HARVEST_BYTES = 50 * 1024; // 50KB cap per PRD Section 6.1
+const MAX_HARVEST_BYTES = 50 * 1024; // 50KB strict UTF-8 byte cap per PRD Section 6.1
 const MAX_TREE_DEPTH = 3;
-const COMMENT_INTENT_REGEX =
-  /^\s*(?:\/\/|\/\*+|\*|#|--|<!--)\s*(@intent|@constraint|@contract|@ruled-out)\s*[:\-]\s*(.+)$/i;
+const MAX_SOURCE_SCAN_DEPTH = 8; // Scan nested src/app/api/** files for @intent annotations
+const MAX_SOURCE_FILES = 300;
+
+// Matches either full-line comments OR inline trailing comments with @intent/@constraint/@contract/@ruled-out
+const LINE_COMMENT_INTENT_REGEX =
+  /^\s*(?:\/\/|\/\*+|\*|#|--|<!--)\s*(@intent|@constraint|@contract|@ruled-out)(?:\s*[:\-]\s*|\s+)(.+)$/i;
+const INLINE_COMMENT_INTENT_REGEX =
+  /(?:\/\/|\/\*|#|--|<!--)\s*(@intent|@constraint|@contract|@ruled-out)\s*[:\-]\s*(.+)$/i;
 
 function parseArgs(argv) {
   const args = argv.slice(2);
@@ -192,8 +200,8 @@ function printUsage() {
 ${ANSI.bold}${ANSI.cyan}BATON${ANSI.reset} — Living Context & Architecture CLI
 
 ${ANSI.bold}Usage:${ANSI.reset}
-  npx baton join [repo-path] [options]
   npm run join -- [repo-path] [options]
+  node ./cli/baton.mjs join [repo-path] [options]
 
 ${ANSI.bold}Options:${ANSI.reset}
   --url <url>        Orchestrator Brain URL (default: http://localhost:3000)
@@ -216,8 +224,8 @@ function safeGit(cmd, cwd) {
   }
 }
 
-function walkDirectory(rootDir, currentDir, depth, treeOut, sourceFilesOut) {
-  if (depth > MAX_TREE_DEPTH) return;
+function walkRepository(rootDir, currentDir, depth, treeOut, sourceFilesOut) {
+  if (depth > MAX_SOURCE_SCAN_DEPTH) return;
   let entries;
   try {
     entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -233,36 +241,57 @@ function walkDirectory(rootDir, currentDir, depth, treeOut, sourceFilesOut) {
       if (entry.name.startsWith(".") && entry.name !== ".github") continue;
       const fullPath = path.join(currentDir, entry.name);
       const relPath = path.relative(rootDir, fullPath).split(path.sep).join("/");
-      treeOut.push(`${relPath}/`);
-      walkDirectory(rootDir, fullPath, depth + 1, treeOut, sourceFilesOut);
+      if (depth <= MAX_TREE_DEPTH) {
+        treeOut.push(`${relPath}/`);
+      }
+      walkRepository(rootDir, fullPath, depth + 1, treeOut, sourceFilesOut);
     } else if (entry.isFile()) {
       if (IGNORED_FILES.has(entry.name)) continue;
       const ext = path.extname(entry.name).toLowerCase();
       if (BINARY_EXTENSIONS.has(ext)) continue;
       const fullPath = path.join(currentDir, entry.name);
       const relPath = path.relative(rootDir, fullPath).split(path.sep).join("/");
-      treeOut.push(relPath);
-      if (SOURCE_EXTENSIONS.has(ext)) {
+      if (depth <= MAX_TREE_DEPTH) {
+        treeOut.push(relPath);
+      }
+      if (SOURCE_EXTENSIONS.has(ext) && sourceFilesOut.length < MAX_SOURCE_FILES) {
         sourceFilesOut.push({ fullPath, relPath });
       }
     }
   }
 }
 
+function sliceUtf8Bytes(str, maxBytes) {
+  const buf = Buffer.from(str, "utf8");
+  if (buf.length <= maxBytes) return str;
+  const suffix = "\n... [truncated]";
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix, "utf8"));
+  return buf.subarray(0, budget).toString("utf8") + suffix;
+}
+
 function harvestManifestsAndDocs(rootDir) {
   let remainingBytes = MAX_HARVEST_BYTES;
   const manifests = {};
   const docs = [];
+  // Canonical path deduplication prevents harvesting README.md + readme.md twice on macOS/Windows
+  const seenCanonicalPaths = new Set();
 
   const readCapped = (fullPath, maxPerFile) => {
     if (remainingBytes <= 0 || !fs.existsSync(fullPath)) return null;
     try {
       const stat = fs.statSync(fullPath);
       if (!stat.isFile()) return null;
+      const canonical = fs.realpathSync(fullPath).toLowerCase();
+      if (seenCanonicalPaths.has(canonical)) return null;
+      seenCanonicalPaths.add(canonical);
+
       const raw = fs.readFileSync(fullPath, "utf8");
       const cap = Math.min(remainingBytes, maxPerFile);
-      const slice = raw.length > cap ? `${raw.slice(0, cap)}\n... [truncated]` : raw;
-      remainingBytes -= Buffer.byteLength(slice, "utf8");
+      const slice = sliceUtf8Bytes(raw, cap);
+      remainingBytes = Math.max(
+        0,
+        remainingBytes - Buffer.byteLength(slice, "utf8")
+      );
       return slice;
     } catch {
       return null;
@@ -307,7 +336,7 @@ function harvestManifestsAndDocs(rootDir) {
 
 function grepIntentComments(sourceFiles) {
   const comments = [];
-  for (const { fullPath, relPath } of sourceFiles.slice(0, 180)) {
+  for (const { fullPath, relPath } of sourceFiles) {
     let raw;
     try {
       const stat = fs.statSync(fullPath);
@@ -320,14 +349,22 @@ function grepIntentComments(sourceFiles) {
     const lines = raw.split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
-      const match = COMMENT_INTENT_REGEX.exec(line);
+      // Skip obvious code regex literals or JSX documentation snippets
+      if (line.includes("LINE_COMMENT_INTENT_REGEX") || line.includes("INLINE_COMMENT_INTENT_REGEX")) {
+        continue;
+      }
+
+      const match =
+        LINE_COMMENT_INTENT_REGEX.exec(line) ||
+        INLINE_COMMENT_INTENT_REGEX.exec(line);
       if (match) {
         const tag = match[1].toLowerCase();
         const text = match[2]
           .replace(/\*\/\s*$/, "")
           .replace(/-->\s*$/, "")
           .trim();
-        if (text.length >= 6) {
+        // Reject trivial fragments or code punctuation artifacts
+        if (text.length >= 6 && !text.startsWith("</code>") && !text.startsWith(")")) {
           comments.push({
             file: relPath,
             line: idx + 1,
@@ -343,17 +380,18 @@ function grepIntentComments(sourceFiles) {
 }
 
 function extractRecentCommits(rootDir) {
-  const raw = safeGit('git log -n 8 --pretty=format:"%h|%s|%ai"', rootDir);
+  // Use ASCII unit separator (\x1f) so commit messages containing "|" parse losslessly
+  const raw = safeGit('git log -n 8 --pretty=format:"%h%x1f%s%x1f%ai"', rootDir);
   if (!raw) return [];
   return raw
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => {
-      const [hash, message, ...rest] = line.split("|");
+      const [hash, message, date] = line.split("\x1f");
       return {
         hash: (hash || "").trim(),
         message: (message || "").trim(),
-        date: rest.join("|").trim(),
+        date: (date || "").trim(),
       };
     })
     .filter((c) => c.hash && c.message);
@@ -370,10 +408,12 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(
-    `\n${ANSI.bold}${ANSI.cyan}⚡ BATON${ANSI.reset} ${ANSI.dim}Living Context Sync${ANSI.reset}`
-  );
-  console.log(`${ANSI.gray}Target:${ANSI.reset} ${opts.targetDir}`);
+  if (!opts.dryRun) {
+    console.log(
+      `\n${ANSI.bold}${ANSI.cyan}⚡ BATON${ANSI.reset} ${ANSI.dim}Living Context Sync${ANSI.reset}`
+    );
+    console.log(`${ANSI.gray}Target:${ANSI.reset} ${opts.targetDir}`);
+  }
 
   // 1. Identity detection
   const gitUser =
@@ -385,12 +425,12 @@ async function main() {
     safeGit("git rev-parse --abbrev-ref HEAD", opts.targetDir) || "main";
   const repoName = path.basename(opts.targetDir);
 
-  // 2. Skeleton extraction
+  // 2. Skeleton (depth <= 3) + source scan (depth <= 8)
   const directoryTree = [];
   const sourceFiles = [];
-  walkDirectory(opts.targetDir, opts.targetDir, 1, directoryTree, sourceFiles);
+  walkRepository(opts.targetDir, opts.targetDir, 1, directoryTree, sourceFiles);
 
-  // 3. Manifest & Doc harvesting (50KB cap)
+  // 3. Manifest & Doc harvesting (strict 50KB UTF-8 cap + canonical dedupe)
   const { manifests, docs } = harvestManifestsAndDocs(opts.targetDir);
 
   // 4. Intent comment grepping
@@ -414,15 +454,15 @@ async function main() {
   };
 
   const extractMs = Date.now() - startedAt;
-  console.log(
-    `${ANSI.gray}Extracted:${ANSI.reset} ${snapshot.directoryTree.length} paths • ${Object.keys(manifests).length} manifests • ${docs.length} docs • ${intentComments.length} @intent annotations • ${recentCommits.length} commits ${ANSI.dim}(${extractMs}ms)${ANSI.reset}`
-  );
 
   if (opts.dryRun) {
-    console.log(`\n${ANSI.amber}[DRY RUN] IntentSnapshot:${ANSI.reset}`);
     console.log(JSON.stringify(snapshot, null, 2));
     return;
   }
+
+  console.log(
+    `${ANSI.gray}Extracted:${ANSI.reset} ${snapshot.directoryTree.length} paths • ${Object.keys(manifests).length} manifests • ${docs.length} docs • ${intentComments.length} @intent annotations (${sourceFiles.length} source files scanned) • ${recentCommits.length} commits ${ANSI.dim}(${extractMs}ms)${ANSI.reset}`
+  );
 
   // 6. Orchestrator Sync
   const onboardUrl = `${opts.serverUrl}/api/onboard`;
@@ -430,10 +470,11 @@ async function main() {
   try {
     response = await fetch(onboardUrl, {
       method: "POST",
+      signal: AbortSignal.timeout(30_000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(snapshot),
     });
-  } catch (err) {
+  } catch {
     console.error(
       `\n${ANSI.red}${ANSI.bold}✖ Could not reach Baton Orchestrator at ${onboardUrl}${ANSI.reset}`
     );
@@ -443,7 +484,17 @@ async function main() {
     process.exit(1);
   }
 
-  const payload = await response.json();
+  const rawText = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(rawText);
+  } catch {
+    console.error(
+      `\n${ANSI.red}${ANSI.bold}✖ Orchestrator returned non-JSON response (${response.status}):${ANSI.reset} ${rawText.slice(0, 180)}`
+    );
+    process.exit(1);
+  }
+
   if (!response.ok) {
     console.error(
       `\n${ANSI.red}${ANSI.bold}✖ Orchestrator rejected onboard (${response.status}):${ANSI.reset} ${payload.error || "Unknown error"}`
@@ -463,18 +514,20 @@ async function main() {
   const totalMs = Date.now() - startedAt;
 
   const statusColor =
-    node.status === "paused" || node.status === "conflict"
+    node.status === "paused"
       ? ANSI.red
-      : node.status === "pending_review"
+      : node.status === "conflict" || node.status === "pending_review"
         ? ANSI.amber
         : ANSI.cyan;
 
   const statusLabel =
     node.status === "paused"
       ? "CONFLICT DETECTED • AGENT PAUSED"
-      : node.status === "pending_review"
-        ? "PENDING REVIEW (REAL CLI SYNC)"
-        : "SYNCED (REAL CLI SYNC)";
+      : node.status === "conflict"
+        ? "ADVISORY CONFLICT FLAGGED (AGENT RUNNING)"
+        : node.status === "pending_review"
+          ? "PENDING REVIEW (REAL CLI SYNC)"
+          : "SYNCED (REAL CLI SYNC)";
 
   console.log("");
   console.log(
