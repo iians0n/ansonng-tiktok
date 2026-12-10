@@ -207,7 +207,7 @@ function renderFormattingTokens(segment: string, keyPrefix: string): React.React
       out.push(
         <code
           key={`${keyPrefix}-c-${idx++}`}
-          className="px-1.5 py-[1px] rounded bg-black/[0.05] font-mono text-[12px] text-[#111114]"
+          className="px-1.5 py-[1px] rounded bg-black/[0.05] font-mono text-[12px] text-[#111114] break-all"
         >
           {token.slice(1, -1)}
         </code>
