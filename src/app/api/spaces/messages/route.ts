@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   addActivityEvent,
+  detectLlmStatus,
   getGlobalContext,
   listChatMessages,
   listDomainNodes,
@@ -10,7 +11,8 @@ import {
   saveChatMessage,
   savePeerMessage,
 } from "@/lib/db";
-import type { ChatMessage, DomainNode, GlobalContext } from "@/lib/types";
+import { generateGroundedBrainReply } from "@/lib/llm";
+import type { ChatMessage, DomainNode, ExecutionMode } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -47,54 +49,6 @@ function extractMentions(text: string, nodes: DomainNode[]): string[] {
     }
   }
   return found;
-}
-
-function buildBrainResponse(
-  prompt: string,
-  globalContext: GlobalContext,
-  nodes: DomainNode[]
-): string {
-  const lower = prompt.toLowerCase();
-  const syncedCount = nodes.filter(
-    (n) =>
-      n.status !== "rule_update" &&
-      n.ackedContextVersion >= globalContext.contextVersion
-  ).length;
-  const openMsgs = listPeerMessages(50).filter((m) => m.status === "open");
-
-  if (lower.includes("handoff") || lower.includes("release") || lower.includes("brief")) {
-    const summaryLines = nodes.slice(0, 3).map(
-      (n) =>
-        `• **${n.name}** (${n.humanOwner} + ${n.activeAgent}): ${n.currentTask || n.summary}`
-    );
-    return [
-      `Compiled live handoff snapshot at **PM Rules v${globalContext.contextVersion}** (${syncedCount}/${nodes.length} pods ACKed):`,
-      ...summaryLines,
-      `Open the **Context & Handoff** tab anytime to copy a full <30s Human Brief or Agent Context Payload.`,
-    ].join("\n");
-  }
-
-  if (lower.includes("rule") || lower.includes("constraint") || lower.includes("gdpr") || lower.includes("eu")) {
-    const ruleList = globalContext.constraints
-      .slice(0, 4)
-      .map((c) => `• **[${c.severity.toUpperCase()}]** ${c.rule}`)
-      .join("\n");
-    return `Active **PM Global Rules (v${globalContext.contextVersion})** synced across ${syncedCount}/${nodes.length} pods via MCP:\n${ruleList}`;
-  }
-
-  if (lower.includes("contract") || lower.includes("jwt") || lower.includes("schema") || lower.includes("api")) {
-    const contracts = nodes
-      .flatMap((n) =>
-        n.exposedContracts.slice(0, 1).map((c) => `• **${n.name}**: \`${c}\``)
-      )
-      .slice(0, 4);
-    return `Latest verified contracts published by parallel pods over MCP:\n${contracts.join("\n")}`;
-  }
-
-  return `Live Brain status (**PM Rules v${globalContext.contextVersion}**): ${syncedCount}/${nodes.length} pods synced via MCP, ${openMsgs.length} open cross-pod Q&A(s). Active builds: ${nodes
-    .slice(0, 3)
-    .map((n) => `**${n.name}** (${n.activeAgent})`)
-    .join(", ")}. Mention any agent (@Claude Code, @Cursor, @Codex, @Antigravity) to route a live task into their MCP inbox.`;
 }
 
 export async function GET(req: NextRequest) {
@@ -200,20 +154,30 @@ export async function POST(req: NextRequest) {
     };
 
     const autoResponses: Omit<ChatMessage, "replies">[] = [];
+    const llmStatus = detectLlmStatus();
+    const brainMode: ExecutionMode = llmStatus.configured ? "live" : "replay";
 
-    // If a human mentions @Baton Brain or posts in space-brain, Baton Brain responds with live context
+    // If a human mentions @Baton Brain or posts in space-brain, Baton Brain responds grounded in real live SQLite/LLM state
     if (
       authorType === "human" &&
       (msg.spaceId === "space-brain" ||
         mentions.some((m) => m.toLowerCase() === "baton brain"))
     ) {
+      const openMsgs = listPeerMessages(50).filter((m) => m.status === "open");
+      const generated = await generateGroundedBrainReply(
+        text,
+        globalContext,
+        nodes,
+        openMsgs,
+        brainMode
+      );
       autoResponses.push({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
         spaceId: msg.spaceId,
         authorType: "brain",
         authorName: "Baton Brain",
         agentKind: "brain",
-        body: buildBrainResponse(text, globalContext, nodes),
+        body: generated.reply,
         mentions: [],
         mcpTool: "baton_sync_context",
         createdAt: new Date(Date.now() + 50).toISOString(),

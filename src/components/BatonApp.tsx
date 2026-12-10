@@ -230,32 +230,18 @@ export function BatonApp() {
   );
 
   const handleThreadReply = useCallback(
-    async (
-      parentMessageId: string,
-      body: string,
-      asAgent?: { name: string; owner: string }
-    ) => {
+    async (parentMessageId: string, body: string) => {
       const res = await fetch(
         `/api/spaces/messages/${encodeURIComponent(parentMessageId)}/replies`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            asAgent
-              ? {
-                  authorType: "agent",
-                  authorName: asAgent.name,
-                  authorRole: asAgent.owner,
-                  body,
-                  mcpTool: "baton_post_space_message",
-                }
-              : {
-                  authorType: "human",
-                  authorName: currentPersona.name,
-                  authorRole: currentPersona.role,
-                  body,
-                }
-          ),
+          body: JSON.stringify({
+            authorType: "human",
+            authorName: currentPersona.name,
+            authorRole: currentPersona.role,
+            body,
+          }),
         }
       );
       if (!res.ok) return;
@@ -263,6 +249,46 @@ export function BatonApp() {
       await fetchState(false);
     },
     [currentPersona, fetchState]
+  );
+
+  const handleRunAgentResponse = useCallback(
+    async (nodeId: string, parentMessageId: string) => {
+      const res = await fetch("/api/spaces/agent-respond", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodeId, parentMessageId, mode: executionMode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast("red", "Agent response failed", data.error);
+        return;
+      }
+      invalidateHandoffs(nodeId);
+      lastFingerprintRef.current = "";
+      await fetchState(false);
+      setActiveThreadId(parentMessageId);
+      showToast(
+        "blue",
+        `${data.node.activeAgent.replace(/\s*\(MCP\)$/i, "")} responded from ${data.node.name}`,
+        data.traceLabel
+      );
+    },
+    [executionMode, fetchState, invalidateHandoffs, showToast]
+  );
+
+  const handleChangeExecutionMode = useCallback(
+    (mode: ExecutionMode) => {
+      setExecutionMode(mode);
+      invalidateHandoffs();
+      if (mode === "live" && state && !state.llmStatus.configured) {
+        showToast(
+          "amber",
+          "Live API requires an API key",
+          "Add OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY to .env.local, or use Local Synthesis."
+        );
+      }
+    },
+    [invalidateHandoffs, showToast, state]
   );
 
   const mutatePmRules = useCallback(
@@ -429,6 +455,39 @@ export function BatonApp() {
     },
     [fetchState, invalidateHandoffs, showToast]
   );
+
+  const handleShareHandoffInSpace = useCallback(async () => {
+    if (!state || state.nodes.length === 0) return;
+    const targetPod =
+      state.nodes.find((n) => n.id === selectedPodId) || state.nodes[0];
+    const pkg = await handleCompileHandoff(targetPod.id, true);
+    if (!pkg) return;
+
+    const summaryBody = [
+      `**Live Dual-Mode Handoff — ${targetPod.name} (PM Rules v${pkg.contextVersion})**`,
+      `• **Goal:** ${pkg.humanBrief.currentGoal}`,
+      `• **Locked:** ${pkg.humanBrief.whatIsLocked.slice(0, 2).join(" · ")}`,
+      `• **DO NOT REPEAT:** ${pkg.humanBrief.doNotRepeat.slice(0, 2).join(" · ")}`,
+      `• **Next Step:** ${pkg.humanBrief.immediateNextStep}`,
+    ].join("\n");
+
+    await fetch("/api/spaces/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        spaceId: activeSpaceId,
+        authorType: "brain",
+        authorName: "Baton Brain",
+        agentKind: "brain",
+        body: summaryBody,
+        mcpTool: "baton_get_handoff",
+        highlight: "handoff",
+      }),
+    });
+    lastFingerprintRef.current = "";
+    await fetchState(false);
+    showToast("blue", `Shared live handoff for ${targetPod.name}`);
+  }, [activeSpaceId, fetchState, handleCompileHandoff, selectedPodId, showToast, state]);
 
   if (loading || !state) {
     return (
@@ -610,6 +669,8 @@ export function BatonApp() {
                 draftAppendToken={draftAppendToken}
                 onOpenThread={(id) => setActiveThreadId(id)}
                 onSendMessage={handleSendMessage}
+                onRunAgentResponse={handleRunAgentResponse}
+                onShareHandoffInSpace={handleShareHandoffInSpace}
                 onSyncAllPodsViaMcp={handleSyncAllPodsViaMcp}
               />
             ) : (
@@ -619,7 +680,9 @@ export function BatonApp() {
                 selectedPodId={selectedPodId}
                 onSelectPodId={setSelectedPodId}
                 executionMode={executionMode}
-                onSwitchToReplay={() => setExecutionMode("replay")}
+                llmStatus={state.llmStatus}
+                onChangeMode={handleChangeExecutionMode}
+                onSwitchToReplay={() => handleChangeExecutionMode("replay")}
                 handoffSlots={handoffSlots}
                 onCompileHandoff={handleCompileHandoff}
                 onAddRuledOut={handleAddRuledOut}
@@ -664,9 +727,11 @@ export function BatonApp() {
       {railMode === "spaces" && centerTab === "messages" && activeThreadMessage && (
         <ThreadPane
           message={activeThreadMessage}
+          nodes={state.nodes}
           currentPersona={currentPersona}
           onClose={() => setActiveThreadId(null)}
           onReply={handleThreadReply}
+          onRunAgentResponse={handleRunAgentResponse}
         />
       )}
 

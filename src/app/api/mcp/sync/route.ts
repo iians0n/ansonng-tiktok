@@ -169,7 +169,40 @@ export async function POST(req: NextRequest) {
       });
     });
 
-    const recentSpaceMessages = listChatMessages("space-checkout", 20)
+    const allSpaceMsgs = listChatMessages(undefined, 80);
+    const shortAgentLower = updatedNode.activeAgent
+      .replace(/\s*\(MCP\)$/i, "")
+      .toLowerCase();
+    const unreadSpaceMentions = allSpaceMsgs
+      .filter((m) => {
+        if (m.nodeId === updatedNode.id) return false;
+        const mentionsMe =
+          m.mentions.some(
+            (men) =>
+              shortAgentLower.includes(men.toLowerCase()) ||
+              men.toLowerCase().includes(shortAgentLower) ||
+              men.toLowerCase() === updatedNode.name.toLowerCase()
+          ) || m.body.toLowerCase().includes(`@${shortAgentLower}`);
+        if (!mentionsMe) return false;
+        const alreadyReplied = m.replies.some(
+          (r) =>
+            r.nodeId === updatedNode.id ||
+            r.authorName.toLowerCase() === shortAgentLower
+        );
+        return !alreadyReplied;
+      })
+      .slice(-8)
+      .map((m) => ({
+        messageId: m.id,
+        spaceId: m.spaceId,
+        from: m.authorName,
+        body: m.body,
+        createdAt: m.createdAt,
+        replyHint: `Call baton_post_space_message({ parentMessageId: "${m.id}", authorName: "${updatedNode.activeAgent.replace(/\s*\(MCP\)$/i, "")}", humanOwner: "${updatedNode.humanOwner}", nodeId: "${updatedNode.id}", body: "..." })`,
+      }));
+
+    const recentSpaceMessages = allSpaceMsgs
+      .filter((m) => m.spaceId === "space-checkout")
       .slice(-8)
       .map((m) => ({
         id: m.id,
@@ -186,6 +219,7 @@ export async function POST(req: NextRequest) {
       syncedRuleVersion: globalContext.contextVersion,
       ackedNewRules: hadPendingRules,
       inboxMessages,
+      unreadSpaceMentions,
       peerAnswers,
       ruleBroadcasts,
       recentSpaceMessages,

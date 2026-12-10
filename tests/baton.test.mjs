@@ -235,6 +235,27 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
     const savedMsg = state.chatMessages.find((m) => m.id === msgRes.json.message.id);
     assert.ok(savedMsg);
     assert.equal(savedMsg.replies.length, 1);
+
+    // 4. Mention @Claude Code in Space -> POST /api/spaces/agent-respond produces a real codebase/contract-grounded answer
+    const askAuth = await apiPost("/api/spaces/messages", {
+      spaceId: "space-checkout",
+      authorType: "human",
+      authorName: "Priya Nair",
+      body: "@Claude Code Which files own JWT issuance and what claims are exposed?",
+    });
+    assert.equal(askAuth.status, 200);
+
+    const agentResp = await apiPost("/api/spaces/agent-respond", {
+      nodeId: "auth-service",
+      parentMessageId: askAuth.json.message.id,
+      mode: "replay",
+    });
+    assert.equal(agentResp.status, 200);
+    assert.ok(
+      agentResp.json.text.includes("jwt-issuer.ts") &&
+        agentResp.json.text.includes("tenant_region"),
+      "Agent response must cite real pod files and exposed contracts from SQLite, never canned strings"
+    );
   });
 
   test("Malformed JSON returns 400 across all POST routes and unconfigured Live API returns 400 without faking", async () => {
@@ -401,7 +422,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.ok(fs.existsSync(path.join(repoDir, ".cursor", "rules", "baton.mdc")));
       assert.ok(fs.existsSync(path.join(repoDir, ".baton", "SKILL.md")));
 
-      // Verify pod registered in Brain with extracted @contract
+      // Verify pod registered in Brain with extracted @contract AND announced live in Space chat
       const slug = path.basename(repoDir).toLowerCase();
       const { json } = await apiGet("/api/state");
       const pod = json.nodes.find((n) => n.id === slug);
@@ -409,6 +430,12 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.equal(pod.status, "active");
       assert.ok(
         pod.exposedContracts.some((c) => c.includes("POST /v1/invoices"))
+      );
+      assert.ok(
+        json.chatMessages.some(
+          (m) => m.nodeId === slug && m.mcpTool === "baton_init"
+        ),
+        "baton init must announce newly connected local repo live into Space chat"
       );
     } finally {
       fs.rmSync(repoDir, { recursive: true, force: true });
@@ -640,6 +667,55 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.ok(handoffText.includes("PM Rules: `v5`"));
       assert.ok(handoffText.includes("X-Tenant-Region"));
       assert.ok(handoffText.includes("browser sessionStorage"));
+
+      // 10. Real bidirectional Web Space <-> Stdio MCP loop:
+      // Human mentions @Claude Code in Space -> MCP baton_sync_context receives unreadSpaceMentions -> MCP baton_post_space_message replies directly into that exact thread!
+      const mentionMsg = await apiPost("/api/spaces/messages", {
+        spaceId: "space-checkout",
+        authorType: "human",
+        authorName: "Priya Nair",
+        body: "@Claude Code Please verify JWKS overlap window from local repo.",
+      });
+      assert.equal(mentionMsg.status, 200);
+      const mentionId = mentionMsg.json.message.id;
+
+      sendRpc({
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "baton_sync_context",
+          arguments: { nodeId: "auth-service" },
+        },
+      });
+      const authSync = await waitForId(12);
+      assert.ok(
+        authSync.result.content[0].text.includes(mentionId),
+        "MCP baton_sync_context must deliver unread Space @mention messageId to local agent"
+      );
+
+      sendRpc({
+        jsonrpc: "2.0",
+        id: 13,
+        method: "tools/call",
+        params: {
+          name: "baton_post_space_message",
+          arguments: {
+            parentMessageId: mentionId,
+            authorName: "Claude Code",
+            humanOwner: "Maya Lin",
+            nodeId: "auth-service",
+            body: "Verified via local MCP: 24-hour RS256 JWKS key overlap active in jwt-issuer.ts.",
+          },
+        },
+      });
+      const postRes = await waitForId(13);
+      assert.ok(postRes.result.content[0].text.includes("POSTED_THREAD_REPLY"));
+
+      const finalState = (await apiGet("/api/state")).json;
+      const threadMsg = finalState.chatMessages.find((m) => m.id === mentionId);
+      assert.equal(threadMsg.replies.length, 1);
+      assert.ok(threadMsg.replies[0].body.includes("24-hour RS256 JWKS"));
     } finally {
       mcpProc.kill("SIGTERM");
     }

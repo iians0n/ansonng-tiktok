@@ -1,13 +1,16 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  detectLlmStatus,
   getChatMessage,
   getGlobalContext,
   listDomainNodes,
+  listPeerMessages,
   runInTransaction,
   saveChatReply,
 } from "@/lib/db";
-import type { ChatReply } from "@/lib/types";
+import { generateGroundedBrainReply } from "@/lib/llm";
+import type { ChatReply, ExecutionMode } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -116,13 +119,22 @@ export async function POST(
     if (authorType === "human" && text.toLowerCase().includes("@baton brain")) {
       const ctx = getGlobalContext();
       const nodes = listDomainNodes();
+      const openMsgs = listPeerMessages(50).filter((m) => m.status === "open");
+      const mode: ExecutionMode = detectLlmStatus().configured ? "live" : "replay";
+      const generated = await generateGroundedBrainReply(
+        `${parent.body}\nThread follow-up: ${text}`,
+        ctx,
+        nodes,
+        openMsgs,
+        mode
+      );
       autoReplies.push({
         id: `crep-${crypto.randomBytes(4).toString("hex")}`,
         parentMessageId: parentId,
         authorType: "brain",
         authorName: "Baton Brain",
         agentKind: "brain",
-        body: `Synced against **PM Rules v${ctx.contextVersion}** (${nodes.length} active pods). Captured this thread decision into shared context for parallel agents on their next MCP sync.`,
+        body: generated.reply,
         mcpTool: "baton_sync_context",
         createdAt: new Date(Date.now() + 50).toISOString(),
       });

@@ -8,6 +8,7 @@ import {
   listDomainNodes,
   listPeerMessages,
   runInTransaction,
+  saveChatMessage,
   upsertDomainNode,
 } from "@/lib/db";
 import { buildLocalContextMarkdown, synthesizeOnboardSnapshot } from "@/lib/llm";
@@ -287,6 +288,32 @@ export async function POST(req: NextRequest) {
 
     runInTransaction(() => {
       upsertDomainNode(node);
+
+      // Announce live local repo connection directly into the shared Space chat
+      const shortAgent = node.activeAgent.replace(/\s*\(MCP\)$/i, "");
+      const lowerAgent = shortAgent.toLowerCase();
+      saveChatMessage({
+        id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+        spaceId: "space-checkout",
+        authorType: "agent",
+        authorName: shortAgent,
+        authorRole: node.humanOwner,
+        agentKind: lowerAgent.includes("claude")
+          ? "claude"
+          : lowerAgent.includes("cursor")
+            ? "cursor"
+            : lowerAgent.includes("codex")
+              ? "codex"
+              : lowerAgent.includes("antigravity")
+                ? "antigravity"
+                : undefined,
+        nodeId: node.id,
+        body: `${existingSelf ? "Re-synced" : "Connected"} **${node.name}** (\`${snapshot.branch}\`) via \`baton init\` — synced to **PM Rules v${globalContext.contextVersion}** (${exposedContracts.length} contract(s), ${adrs.length} ADR(s)). Ready for live MCP collaboration.`,
+        mentions: [],
+        mcpTool: "baton_init",
+        createdAt: now,
+      });
+
       addActivityEvent({
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "onboard",

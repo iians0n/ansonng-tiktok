@@ -860,3 +860,292 @@ export async function compileHandoffPackage(
     },
   };
 }
+
+export async function generateGroundedAgentReply(
+  node: DomainNode,
+  globalContext: GlobalContext,
+  prompt: string,
+  threadHistory: { author: string; body: string }[],
+  mode: ExecutionMode
+): Promise<{
+  reply: string;
+  exposedContract?: string;
+  replayed: boolean;
+  traceLabel: string;
+}> {
+  const shortAgent = node.activeAgent.replace(/\s*\(MCP\)$/i, "");
+
+  if (mode === "live") {
+    const status = detectLlmStatus();
+    if (status.configured) {
+      const systemPrompt = `You are ${shortAgent}, the autonomous local coding agent paired with ${node.humanOwner} on "${node.name}" (${node.id}).
+Answer the teammate's message strictly grounded in your actual service state (ownedFiles, exposedContracts, active ADRs, ruledOut dead ends, latestSnapshot, and PM Global Rules v${globalContext.contextVersion}). Be concise, concrete, and technical (2-4 sentences).
+Return strict JSON:
+{
+  "reply": "Concrete codebase-grounded answer citing exact file paths, contracts, ADRs, or PM rules",
+  "exposedContract": "Optional new or clarified contract string if relevant, otherwise null"
+}`;
+      const userPrompt = JSON.stringify(
+        {
+          pmRulesVersion: globalContext.contextVersion,
+          pmRules: globalContext.constraints,
+          pod: {
+            id: node.id,
+            name: node.name,
+            humanOwner: node.humanOwner,
+            activeAgent: node.activeAgent,
+            currentTask: node.currentTask,
+            ownedFiles: node.ownedFiles,
+            exposedContracts: node.exposedContracts,
+            adrs: node.adrs.filter((a) => a.status === "active"),
+            ruledOut: node.ruledOut,
+            latestSnapshot: node.latestSnapshot
+              ? {
+                  branch: node.latestSnapshot.branch,
+                  intentComments: node.latestSnapshot.intentComments.slice(0, 12),
+                  recentCommits: node.latestSnapshot.recentCommits.slice(0, 5),
+                }
+              : undefined,
+          },
+          threadHistory: threadHistory.slice(-6),
+          incomingPrompt: prompt,
+        },
+        null,
+        2
+      );
+      const { data, providerLabel } = await callLiveLlmJson<{
+        reply?: string;
+        exposedContract?: string | null;
+      }>(systemPrompt, userPrompt);
+      if (typeof data.reply === "string" && data.reply.trim()) {
+        return {
+          reply: data.reply.trim().slice(0, 1400),
+          exposedContract:
+            typeof data.exposedContract === "string" && data.exposedContract.trim()
+              ? data.exposedContract.trim().slice(0, 240)
+              : undefined,
+          replayed: false,
+          traceLabel: providerLabel,
+        };
+      }
+    }
+  }
+
+  // Deterministic live-state synthesis grounded directly in this pod's SQLite data
+  const q = prompt.toLowerCase();
+  const activeAdrs = node.adrs.filter((a) => a.status === "active");
+  const primaryFile = node.ownedFiles[0] || `${node.id}/src/index.ts`;
+  const parts: string[] = [];
+
+  if (q.includes("file") || q.includes("where") || q.includes("code") || q.includes("path")) {
+    parts.push(
+      `Checked **${node.name}** owned files (${node.ownedFiles.slice(0, 3).map((f) => `\`${f}\``).join(", ") || `\`${primaryFile}\``}).`
+    );
+  }
+
+  if (
+    q.includes("contract") ||
+    q.includes("schema") ||
+    q.includes("api") ||
+    q.includes("jwt") ||
+    q.includes("claim") ||
+    q.includes("header") ||
+    q.includes("event") ||
+    q.includes("field") ||
+    q.includes("endpoint") ||
+    q.includes("region") ||
+    q.includes("currency")
+  ) {
+    if (node.exposedContracts.length > 0) {
+      parts.push(
+        `Confirmed from live **${node.name}** contracts (\`${primaryFile}\`): ${node.exposedContracts.map((c) => `\`${c}\``).join(" · ")}.`
+      );
+    } else if (activeAdrs[0]) {
+      parts.push(
+        `From active ADR **${activeAdrs[0].title} (v${activeAdrs[0].version})**: ${activeAdrs[0].decision}`
+      );
+    }
+  }
+
+  if (q.includes("dead") || q.includes("avoid") || q.includes("repeat") || q.includes("reject") || q.includes("rule")) {
+    if (node.ruledOut.length > 0) {
+      parts.push(
+        `DO NOT REPEAT guardrail active: rejected **${node.ruledOut[0].approach}** (${node.ruledOut[0].reasonRejected}).`
+      );
+    }
+    const hardRule = globalContext.constraints.find((c) => c.severity === "hard");
+    if (hardRule) {
+      parts.push(`Aligned with **PM Rules v${globalContext.contextVersion}**: ${hardRule.rule}`);
+    }
+  }
+
+  if (parts.length === 0) {
+    const contractNote = node.exposedContracts[0]
+      ? ` Exposed contract: \`${node.exposedContracts[0]}\`.`
+      : "";
+    const adrNote = activeAdrs[0]
+      ? ` Locked ADR: **${activeAdrs[0].title}** (${activeAdrs[0].decision.slice(0, 140)}).`
+      : "";
+    const branchNote = node.latestSnapshot
+      ? ` Branch \`${node.latestSnapshot.branch}\` (${node.latestSnapshot.intentComments.length} @intent annotations).`
+      : "";
+    parts.push(
+      `Synced **${node.name}** (${node.humanOwner} + ${shortAgent}) to **PM Rules v${globalContext.contextVersion}** — currently working on: ${node.currentTask || node.summary}.${contractNote}${adrNote}${branchNote}`
+    );
+  }
+
+  return {
+    reply: parts.join(" "),
+    replayed: true,
+    traceLabel: `MCP Pod Synthesis (${node.id} • Rules v${globalContext.contextVersion})`,
+  };
+}
+
+export async function generateGroundedBrainReply(
+  prompt: string,
+  globalContext: GlobalContext,
+  nodes: DomainNode[],
+  openPeerMessages: PeerMessage[],
+  mode: ExecutionMode
+): Promise<{ reply: string; replayed: boolean; traceLabel: string }> {
+  if (mode === "live") {
+    const status = detectLlmStatus();
+    if (status.configured) {
+      const systemPrompt = `You are Baton Brain, the central Orchestrator Hub for a parallel human + coding agent engineering team.
+Answer concisely (3-5 lines max) grounded strictly in the live workspace state: PM Global Rules v${globalContext.contextVersion}, connected pods, exposed contracts, open peer questions, and ruled-out dead ends.
+Return strict JSON: { "reply": "Concise markdown answer" }`;
+      const userPrompt = JSON.stringify(
+        {
+          globalContext,
+          pods: nodes.map((n) => ({
+            id: n.id,
+            name: n.name,
+            humanOwner: n.humanOwner,
+            activeAgent: n.activeAgent,
+            currentTask: n.currentTask,
+            ackedContextVersion: n.ackedContextVersion,
+            exposedContracts: n.exposedContracts,
+            ruledOutCount: n.ruledOut.length,
+          })),
+          openPeerQuestions: openPeerMessages.slice(0, 5),
+          question: prompt,
+        },
+        null,
+        2
+      );
+      const { data, providerLabel } = await callLiveLlmJson<{ reply?: string }>(
+        systemPrompt,
+        userPrompt
+      );
+      if (typeof data.reply === "string" && data.reply.trim()) {
+        return {
+          reply: data.reply.trim().slice(0, 1500),
+          replayed: false,
+          traceLabel: providerLabel,
+        };
+      }
+    }
+  }
+
+  const lower = prompt.toLowerCase();
+  const syncedCount = nodes.filter(
+    (n) =>
+      n.status !== "rule_update" &&
+      n.ackedContextVersion >= globalContext.contextVersion
+  ).length;
+
+  // Match if user asks about a specific pod by name or ID
+  const matchedNode = nodes.find(
+    (n) =>
+      lower.includes(n.id.toLowerCase()) ||
+      lower.includes(n.name.toLowerCase()) ||
+      n.name
+        .toLowerCase()
+        .split(/\s+/)
+        .some((w) => w.length > 4 && lower.includes(w))
+  );
+
+  if (lower.includes("handoff") || lower.includes("release") || lower.includes("brief")) {
+    const targets = matchedNode ? [matchedNode] : nodes.slice(0, 3);
+    const lines = targets.map(
+      (n) =>
+        `• **${n.name}** (${n.humanOwner} + ${n.activeAgent.replace(/\s*\(MCP\)$/i, "")}): ${n.currentTask || n.summary}`
+    );
+    return {
+      reply: [
+        `Compiled live handoff snapshot at **PM Rules v${globalContext.contextVersion}** (${syncedCount}/${nodes.length} pods ACKed):`,
+        ...lines,
+        `Open the **Context & Handoff** tab to copy the full <30s Human Brief or strict Agent Context Payload.`,
+      ].join("\n"),
+      replayed: true,
+      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+    };
+  }
+
+  if (lower.includes("rule") || lower.includes("constraint") || lower.includes("gdpr") || lower.includes("policy")) {
+    const ruleLines = globalContext.constraints
+      .slice(0, 5)
+      .map((c) => `• **[${c.severity.toUpperCase()}]** ${c.rule}`);
+    return {
+      reply: [
+        `Active **PM Global Rules (v${globalContext.contextVersion})** — ${syncedCount}/${nodes.length} pods ACKed via MCP:`,
+        ...ruleLines,
+      ].join("\n"),
+      replayed: true,
+      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+    };
+  }
+
+  if (lower.includes("contract") || lower.includes("jwt") || lower.includes("schema") || lower.includes("api")) {
+    const sourceNodes = matchedNode ? [matchedNode] : nodes;
+    const contracts = sourceNodes
+      .flatMap((n) =>
+        n.exposedContracts.slice(0, 2).map((c) => `• **${n.name}**: \`${c}\``)
+      )
+      .slice(0, 5);
+    return {
+      reply:
+        contracts.length > 0
+          ? `Latest verified contracts published via MCP:\n${contracts.join("\n")}`
+          : `No exposed contracts published yet. Local agents publish contracts automatically via \`baton_publish_update\`.`,
+      replayed: true,
+      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+    };
+  }
+
+  if (lower.includes("dead") || lower.includes("repeat") || lower.includes("reject")) {
+    const sourceNodes = matchedNode ? [matchedNode] : nodes;
+    const deadEnds = sourceNodes
+      .flatMap((n) =>
+        n.ruledOut
+          .slice(0, 1)
+          .map((r) => `• **${n.name}**: Do NOT repeat *${r.approach}* (${r.reasonRejected})`)
+      )
+      .slice(0, 4);
+    return {
+      reply:
+        deadEnds.length > 0
+          ? `Active **DO NOT REPEAT** dead-end memory across pods:\n${deadEnds.join("\n")}`
+          : `No dead ends logged yet. Agents record rejected approaches via \`baton_log_dead_end\`.`,
+      replayed: true,
+      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+    };
+  }
+
+  if (matchedNode) {
+    return {
+      reply: `**${matchedNode.name}** (${matchedNode.humanOwner} + ${matchedNode.activeAgent}, ACK v${matchedNode.ackedContextVersion}): currently on *${matchedNode.currentTask || matchedNode.summary}*. Exposed contracts: ${matchedNode.exposedContracts.map((c) => `\`${c}\``).join(" · ") || "none yet"}.`,
+      replayed: true,
+      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+    };
+  }
+
+  return {
+    reply: `Live Brain status (**PM Rules v${globalContext.contextVersion}**): ${syncedCount}/${nodes.length} pods synced via MCP, ${openPeerMessages.length} open cross-pod Q&A(s). Active pods: ${nodes
+      .slice(0, 4)
+      .map((n) => `**${n.name}** (${n.activeAgent.replace(/\s*\(MCP\)$/i, "")})`)
+      .join(", ")}. Mention any agent (@Claude Code, @Cursor, @Codex, @Antigravity) to route a live task into their MCP inbox.`,
+    replayed: true,
+    traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+  };
+}

@@ -1,36 +1,67 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, AtSign, Bot, Plus, X } from "lucide-react";
-import type { ChatMessage } from "@/lib/types";
-import { AgentAvatar, formatClockTime, renderRichChatBody } from "./AgentAvatar";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, AtSign, Bot, Loader2, X } from "lucide-react";
+import type { ChatMessage, DomainNode } from "@/lib/types";
+import {
+  AgentAvatar,
+  formatClockTime,
+  inferAgentKind,
+  renderRichChatBody,
+} from "./AgentAvatar";
 
 interface ThreadPaneProps {
   message: ChatMessage | null;
+  nodes: DomainNode[];
   currentPersona: { name: string; role: string };
   onClose: () => void;
-  onReply: (
-    parentMessageId: string,
-    body: string,
-    asAgent?: { name: string; owner: string }
-  ) => Promise<void>;
+  onReply: (parentMessageId: string, body: string) => Promise<void>;
+  onRunAgentResponse: (nodeId: string, parentMessageId: string) => Promise<void>;
 }
 
 export function ThreadPane({
   message,
+  nodes,
   currentPersona,
   onClose,
   onReply,
+  onRunAgentResponse,
 }: ThreadPaneProps) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [runningAgent, setRunningAgent] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+
+  // Pick the most relevant pod for this thread by default
+  const defaultPodId = useMemo(() => {
+    if (!message || nodes.length === 0) return "";
+    if (message.nodeId && nodes.some((n) => n.id === message.nodeId)) {
+      return message.nodeId;
+    }
+    const mentioned = nodes.find((n) =>
+      message.mentions.some((m) =>
+        n.activeAgent.toLowerCase().includes(m.toLowerCase())
+      )
+    );
+    return mentioned?.id || nodes[0].id;
+  }, [message, nodes]);
+
+  const [responderPodId, setResponderPodId] = useState(defaultPodId);
+
+  useEffect(() => {
+    setResponderPodId(defaultPodId);
+  }, [defaultPodId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [message?.id, message?.replies.length]);
 
   if (!message) return null;
+
+  const effectivePodId = nodes.some((n) => n.id === responderPodId)
+    ? responderPodId
+    : defaultPodId;
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -44,22 +75,18 @@ export function ThreadPane({
     }
   };
 
-  const handleSimulateAgentReply = async () => {
-    if (sending) return;
-    setSending(true);
+  const handleRunGroundedAgent = async () => {
+    if (!effectivePodId || runningAgent) return;
+    setRunningAgent(true);
     try {
-      await onReply(
-        message.id,
-        "Confirmed via live local codebase & MCP sync: contract fields match PM Rules, unit tests green (24/24), and updated contract published to Baton Brain.",
-        { name: "Cursor", owner: "Priya Nair" }
-      );
+      await onRunAgentResponse(effectivePodId, message.id);
     } finally {
-      setSending(false);
+      setRunningAgent(false);
     }
   };
 
   return (
-    <aside className="w-[308px] shrink-0 bg-white border-l border-[#E8E8EC] flex flex-col h-full">
+    <aside className="w-[308px] shrink-0 bg-white border-l border-[#E8E8EC] flex flex-col h-full relative">
       {/* Header */}
       <div className="h-[52px] px-4 border-b border-[#E8E8EC] flex items-center justify-between shrink-0">
         <span className="text-[14px] font-semibold text-[#111114]">Thread</span>
@@ -147,17 +174,68 @@ export function ThreadPane({
         <div ref={endRef} />
       </div>
 
-      {/* Simulate Autonomous MCP Agent Reply Helper + Thread Composer */}
-      <div className="px-3.5 pb-3.5 pt-2 border-t border-[#F0F0F3] space-y-2 shrink-0">
-        <button
-          type="button"
-          disabled={sending}
-          onClick={() => void handleSimulateAgentReply()}
-          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[11.5px] font-medium text-[#3F3F46] transition-colors cursor-pointer disabled:opacity-50"
-        >
-          <Bot className="w-3.5 h-3.5 text-[#2563EB]" />
-          <span>Simulate Peer Agent MCP Reply</span>
-        </button>
+      {/* Real Grounded Pod Agent Responder + Thread Composer */}
+      <div className="px-3.5 pb-3.5 pt-2 border-t border-[#F0F0F3] space-y-2 shrink-0 relative">
+        {mentionOpen && (
+          <div className="absolute bottom-[106px] left-3.5 w-60 max-h-48 overflow-y-auto rounded-xl bg-white border border-black/[0.09] shadow-lg p-1 z-30">
+            {[
+              { label: "Baton Brain", type: "brain" as const },
+              ...nodes.map((n) => ({
+                label: n.activeAgent.replace(/\s*\(MCP\)$/i, ""),
+                type: "agent" as const,
+              })),
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  setDraft((d) => `${d.trimEnd()} @${item.label} `.trimStart());
+                  setMentionOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-[#111114] hover:bg-[#F4F4F5] cursor-pointer"
+              >
+                <AgentAvatar
+                  name={item.label}
+                  type={item.type}
+                  agentKind={inferAgentKind(item.label)}
+                  size="xs"
+                />
+                <span>@{item.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {nodes.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <select
+              value={effectivePodId}
+              onChange={(e) => setResponderPodId(e.target.value)}
+              aria-label="Choose agent pod to respond"
+              className="flex-1 min-w-0 rounded-lg bg-[#F4F4F5] border border-black/[0.06] px-2 py-1.5 text-[11px] text-[#111114] focus:outline-none"
+            >
+              {nodes.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.activeAgent.replace(/\s*\(MCP\)$/i, "")} · {n.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={runningAgent || !effectivePodId}
+              onClick={() => void handleRunGroundedAgent()}
+              title="Run a real codebase/contract-grounded reply from this pod's agent"
+              className="shrink-0 inline-flex items-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[11px] font-medium text-[#1D4ED8] transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {runningAgent ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Bot className="w-3 h-3" />
+              )}
+              <span>Run Agent</span>
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="composer-surface px-3 py-2">
           <textarea
@@ -174,24 +252,15 @@ export function ThreadPane({
             className="w-full bg-transparent text-[13px] text-[#111114] placeholder-[#9898A3] focus:outline-none resize-none"
           />
           <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-1 text-[#6E6E77]">
-              <button
-                type="button"
-                onClick={() => setDraft((d) => `${d}@Baton Brain `)}
-                title="Mention @Baton Brain"
-                className="w-6 h-6 rounded-md hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setDraft((d) => `${d}@Claude Code `)}
-                title="Mention @Claude Code"
-                className="w-6 h-6 rounded-md hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
-              >
-                <AtSign className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setMentionOpen((v) => !v)}
+              title="Mention agent or Baton Brain"
+              aria-label="Mention agent in thread"
+              className="w-6 h-6 rounded-md text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
+            >
+              <AtSign className="w-3.5 h-3.5" />
+            </button>
             <button
               type="submit"
               disabled={sending || !draft.trim()}

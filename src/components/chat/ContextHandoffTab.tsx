@@ -21,6 +21,7 @@ import type {
   ExecutionMode,
   GlobalContext,
   HandoffPackage,
+  LlmStatus,
 } from "@/lib/types";
 import type { HandoffSlot } from "../NodeContextDrawer";
 import { AgentAvatar, inferAgentKind, renderRichChatBody } from "./AgentAvatar";
@@ -31,6 +32,8 @@ interface ContextHandoffTabProps {
   selectedPodId: string;
   onSelectPodId: (id: string) => void;
   executionMode: ExecutionMode;
+  llmStatus: LlmStatus;
+  onChangeMode: (mode: ExecutionMode) => void;
   onSwitchToReplay: () => void;
   handoffSlots: Record<string, HandoffSlot>;
   onCompileHandoff: (
@@ -52,6 +55,8 @@ export function ContextHandoffTab({
   selectedPodId,
   onSelectPodId,
   executionMode,
+  llmStatus,
+  onChangeMode,
   onSwitchToReplay,
   handoffSlots,
   onCompileHandoff,
@@ -276,7 +281,40 @@ export function ContextHandoffTab({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Honest Live API / Offline Execution Mode Toggle */}
+              <div
+                className="flex items-center bg-[#F4F4F5] p-0.5 rounded-lg text-[11px] font-medium"
+                title={
+                  llmStatus.configured
+                    ? `Live LLM configured: ${llmStatus.provider}/${llmStatus.model}`
+                    : "No API key set in .env.local — Local Synthesis runs offline with zero setup"
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeMode("live")}
+                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                    executionMode === "live"
+                      ? "bg-white text-[#1D4ED8] shadow-2xs"
+                      : "text-[#6E6E77] hover:text-[#111114]"
+                  }`}
+                >
+                  Live API{!llmStatus.configured ? " ⚠" : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMode("replay")}
+                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                    executionMode === "replay"
+                      ? "bg-white text-[#111114] shadow-2xs"
+                      : "text-[#6E6E77] hover:text-[#111114]"
+                  }`}
+                >
+                  Local Synthesis
+                </button>
+              </div>
+
               <button
                 type="button"
                 disabled={handoffSlot.status === "loading"}

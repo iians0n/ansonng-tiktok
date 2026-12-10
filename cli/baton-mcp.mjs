@@ -338,6 +338,7 @@ async function executeTool(serverUrl, name, args = {}) {
         body: m.body,
         actionHint: `Reply via baton_reply_peer({ messageId: "${m.id}", reply: "..." })`,
       })),
+      unreadSpaceMentions: data.unreadSpaceMentions || [],
       answersToYourQuestions: data.peerAnswers.map((m) => ({
         messageId: m.id,
         toNodeId: m.toNodeId,
