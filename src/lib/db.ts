@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { buildGraphEdges, generateMermaidDiagram } from "./mermaid";
+import { detectLocalRuntimeStatus } from "./repo-reader";
 import {
   createSeedChatMessages,
   createSeedEvents,
@@ -57,6 +58,7 @@ function initSchema(db: Database.Database): void {
       status TEXT NOT NULL,
       human_owner TEXT NOT NULL,
       active_agent TEXT NOT NULL,
+      repo_path TEXT,
       current_task TEXT NOT NULL DEFAULT '',
       exposed_contracts_json TEXT NOT NULL DEFAULT '[]',
       owned_files_json TEXT NOT NULL,
@@ -168,6 +170,9 @@ function initSchema(db: Database.Database): void {
   }
   if (!colNames.has("last_mcp_sync_at")) {
     db.exec("ALTER TABLE domain_nodes ADD COLUMN last_mcp_sync_at TEXT");
+  }
+  if (!colNames.has("repo_path")) {
+    db.exec("ALTER TABLE domain_nodes ADD COLUMN repo_path TEXT");
   }
 }
 
@@ -499,6 +504,7 @@ interface RawNodeRow {
   status: string;
   human_owner: string;
   active_agent: string;
+  repo_path: string | null;
   current_task: string;
   exposed_contracts_json: string;
   owned_files_json: string;
@@ -536,6 +542,7 @@ function hydrateNode(row: RawNodeRow): DomainNode {
     status: normalizeNodeStatus(row.status),
     humanOwner: row.human_owner,
     activeAgent: row.active_agent,
+    repoPath: row.repo_path || undefined,
     currentTask: row.current_task || "",
     exposedContracts: JSON.parse(row.exposed_contracts_json || "[]"),
     ownedFiles: JSON.parse(row.owned_files_json || "[]"),
@@ -573,17 +580,18 @@ export function upsertDomainNode(node: DomainNode): void {
   const db = getDb();
   db.prepare(
     `INSERT INTO domain_nodes (
-      id, name, summary, status, human_owner, active_agent,
+      id, name, summary, status, human_owner, active_agent, repo_path,
       current_task, exposed_contracts_json, owned_files_json,
       dependencies_json, adrs_json, ruled_out_json, latest_snapshot_json,
       data_source, acked_context_version, last_mcp_sync_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       summary = excluded.summary,
       status = excluded.status,
       human_owner = excluded.human_owner,
       active_agent = excluded.active_agent,
+      repo_path = COALESCE(excluded.repo_path, domain_nodes.repo_path),
       current_task = excluded.current_task,
       exposed_contracts_json = excluded.exposed_contracts_json,
       owned_files_json = excluded.owned_files_json,
@@ -602,6 +610,7 @@ export function upsertDomainNode(node: DomainNode): void {
     node.status,
     node.humanOwner,
     node.activeAgent,
+    node.repoPath || null,
     node.currentTask || "",
     JSON.stringify(node.exposedContracts || []),
     JSON.stringify(node.ownedFiles || []),
@@ -998,6 +1007,7 @@ export function getWorkspaceState(): WorkspaceStateResponse {
   const mermaidDiagram = generateMermaidDiagram(globalContext, nodes, messages);
   const recentEvents = listActivityEvents(60);
   const llmStatus = detectLlmStatus();
+  const runtimeStatus = detectLocalRuntimeStatus();
 
   return {
     globalContext,
@@ -1009,5 +1019,6 @@ export function getWorkspaceState(): WorkspaceStateResponse {
     mermaidDiagram,
     recentEvents,
     llmStatus,
+    runtimeStatus,
   };
 }

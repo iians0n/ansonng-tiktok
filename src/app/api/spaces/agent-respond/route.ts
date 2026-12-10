@@ -44,6 +44,7 @@ export async function POST(req: NextRequest) {
       spaceId?: unknown;
       prompt?: unknown;
       mode?: unknown;
+      useLocalCli?: unknown;
     };
     try {
       body = (await req.json()) as typeof body;
@@ -120,7 +121,8 @@ export async function POST(req: NextRequest) {
       globalContext,
       promptText,
       history,
-      mode
+      mode,
+      Boolean(body.useLocalCli)
     );
 
     const now = new Date().toISOString();

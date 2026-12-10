@@ -35,8 +35,9 @@ function extractMentions(text: string, nodes: DomainNode[]): string[] {
     "Cursor",
     "Codex",
     "Antigravity",
-    ...nodes.map((n) => n.humanOwner),
     ...nodes.map((n) => n.name),
+    ...nodes.map((n) => n.id),
+    ...nodes.map((n) => n.humanOwner),
   ];
   const found: string[] = [];
   const lower = text.toLowerCase();
@@ -184,19 +185,28 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Also route @agent mentions into that pod's MCP peer inbox so real local agents receive it on next baton_sync_context!
-    const mentionedAgentNodes =
+    // Also route @agent / @pod mentions into that pod's MCP peer inbox so real local agents receive it on next baton_sync_context!
+    const exactPodMatches =
       authorType === "human"
         ? nodes.filter((n) =>
             mentions.some((m) => {
               const ml = m.toLowerCase();
-              return (
-                n.activeAgent.toLowerCase().includes(ml) ||
-                n.name.toLowerCase() === ml
-              );
+              return n.name.toLowerCase() === ml || n.id.toLowerCase() === ml;
             })
           )
         : [];
+
+    const mentionedAgentNodes =
+      exactPodMatches.length > 0
+        ? exactPodMatches
+        : authorType === "human"
+          ? nodes.filter((n) =>
+              mentions.some((m) => {
+                const ml = m.toLowerCase();
+                return n.activeAgent.toLowerCase().includes(ml);
+              })
+            )
+          : [];
 
     runInTransaction(() => {
       saveChatMessage(msg);
@@ -240,6 +250,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       message: { ...msg, replies: [] },
       autoResponses: autoResponses.map((a) => ({ ...a, replies: [] })),
+      mentionedNodeIds: mentionedAgentNodes.map((n) => n.id),
     });
   } catch (err) {
     const message =

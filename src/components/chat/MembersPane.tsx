@@ -185,6 +185,14 @@ export function MembersPane({
                         /\s*\(MCP\)$/i,
                         ""
                       );
+                      const sharedAgentCount = nodes.filter(
+                        (x) =>
+                          x.activeAgent
+                            .replace(/\s*\(MCP\)$/i, "")
+                            .toLowerCase() === shortAgent.toLowerCase()
+                      ).length;
+                      const mentionLabel =
+                        sharedAgentCount > 1 ? node.name : shortAgent;
                       const needsSync =
                         node.status === "rule_update" ||
                         node.ackedContextVersion < globalContext.contextVersion;
@@ -197,8 +205,8 @@ export function MembersPane({
                           <div className="flex items-center justify-between gap-1.5">
                             <button
                               type="button"
-                              onClick={() => onMentionInChat(shortAgent)}
-                              title={`Click to @mention ${shortAgent} in chat`}
+                              onClick={() => onMentionInChat(mentionLabel)}
+                              title={`Click to @mention ${mentionLabel} in chat`}
                               className="flex items-center gap-2 min-w-0 text-left cursor-pointer flex-1"
                             >
                               <AgentAvatar
@@ -218,8 +226,18 @@ export function MembersPane({
                                     }`}
                                   />
                                 </div>
-                                <div className="text-[10.5px] text-[#6E6E77] truncate">
-                                  {node.name} · v{node.ackedContextVersion}
+                                <div className="flex items-center gap-1 text-[10.5px] text-[#6E6E77] truncate">
+                                  <span className="truncate">
+                                    {node.name} · v{node.ackedContextVersion}
+                                  </span>
+                                  {node.repoPath && (
+                                    <span
+                                      title={`Connected on disk: ${node.repoPath}`}
+                                      className="px-1 py-[0.5px] rounded bg-[#ECFDF5] text-[#047857] font-mono text-[9.5px] shrink-0"
+                                    >
+                                      disk
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </button>

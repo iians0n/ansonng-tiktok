@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { detectLlmStatus } from "./db";
+import { detectLocalRuntimeStatus, searchLiveRepoCode } from "./repo-reader";
+
+const execFileAsync = promisify(execFile);
 import type {
   ADR,
   DomainNode,
@@ -861,12 +866,78 @@ export async function compileHandoffPackage(
   };
 }
 
+export async function runRealLocalCliAgent(
+  node: DomainNode,
+  globalContext: GlobalContext,
+  prompt: string,
+  threadHistory: { author: string; body: string }[]
+): Promise<{ reply: string; traceLabel: string } | null> {
+  const runtime = detectLocalRuntimeStatus();
+  const agentLower = node.activeAgent.toLowerCase();
+  const cwd =
+    node.repoPath && fs.existsSync(node.repoPath) ? node.repoPath : process.cwd();
+
+  let bin: string | null = null;
+  let args: string[] = [];
+  let label = "";
+
+  const composedPrompt = [
+    `You are ${node.activeAgent} working with ${node.humanOwner} on "${node.name}" (${node.id}) in ${cwd}.`,
+    `PM Global Rules v${globalContext.contextVersion}: ${globalContext.constraints.map((c) => `[${c.severity.toUpperCase()}] ${c.rule}`).join(" | ")}`,
+    threadHistory.length > 0
+      ? `Recent thread:\n${threadHistory.slice(-4).map((t) => `- ${t.author}: ${t.body}`).join("\n")}`
+      : "",
+    `Teammate question: ${prompt}`,
+    `Answer concisely in 2-4 plain sentences citing exact files, symbols, or contracts you verify in this repo.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  if (agentLower.includes("claude") && runtime.claudePath) {
+    bin = runtime.claudePath;
+    args = ["-p", composedPrompt, "--output-format", "text"];
+    label = "REAL LOCAL CLI • claude";
+  } else if (agentLower.includes("codex") && runtime.codexPath) {
+    bin = runtime.codexPath;
+    args = ["exec", composedPrompt];
+    label = "REAL LOCAL CLI • codex";
+  } else if (runtime.geminiPath) {
+    bin = runtime.geminiPath;
+    args = ["-p", composedPrompt];
+    label = "REAL LOCAL CLI • gemini";
+  } else if (runtime.claudePath) {
+    bin = runtime.claudePath;
+    args = ["-p", composedPrompt, "--output-format", "text"];
+    label = "REAL LOCAL CLI • claude";
+  }
+
+  if (!bin) return null;
+
+  try {
+    const { stdout } = await execFileAsync(bin, args, {
+      cwd,
+      timeout: 35_000,
+      maxBuffer: 512 * 1024,
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    const cleaned = String(stdout || "").trim();
+    if (!cleaned || cleaned.length < 4) return null;
+    return {
+      reply: cleaned.slice(0, 1400),
+      traceLabel: label,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function generateGroundedAgentReply(
   node: DomainNode,
   globalContext: GlobalContext,
   prompt: string,
   threadHistory: { author: string; body: string }[],
-  mode: ExecutionMode
+  mode: ExecutionMode,
+  useLocalCli = false
 ): Promise<{
   reply: string;
   exposedContract?: string;
@@ -874,15 +945,34 @@ export async function generateGroundedAgentReply(
   traceLabel: string;
 }> {
   const shortAgent = node.activeAgent.replace(/\s*\(MCP\)$/i, "");
+  const liveDisk = node.repoPath
+    ? searchLiveRepoCode(node.repoPath, prompt, 5)
+    : null;
+
+  if (useLocalCli) {
+    const cliResult = await runRealLocalCliAgent(
+      node,
+      globalContext,
+      prompt,
+      threadHistory
+    );
+    if (cliResult) {
+      return {
+        reply: cliResult.reply,
+        replayed: false,
+        traceLabel: cliResult.traceLabel,
+      };
+    }
+  }
 
   if (mode === "live") {
     const status = detectLlmStatus();
     if (status.configured) {
       const systemPrompt = `You are ${shortAgent}, the autonomous local coding agent paired with ${node.humanOwner} on "${node.name}" (${node.id}).
-Answer the teammate's message strictly grounded in your actual service state (ownedFiles, exposedContracts, active ADRs, ruledOut dead ends, latestSnapshot, and PM Global Rules v${globalContext.contextVersion}). Be concise, concrete, and technical (2-4 sentences).
+Answer the teammate's message strictly grounded in your actual live repo files on disk (liveDiskMatches), exposedContracts, active ADRs, ruledOut dead ends, and PM Global Rules v${globalContext.contextVersion}. Be concise, concrete, and technical (2-4 sentences).
 Return strict JSON:
 {
-  "reply": "Concrete codebase-grounded answer citing exact file paths, contracts, ADRs, or PM rules",
+  "reply": "Concrete codebase-grounded answer citing exact file:line matches, contracts, ADRs, or PM rules",
   "exposedContract": "Optional new or clarified contract string if relevant, otherwise null"
 }`;
       const userPrompt = JSON.stringify(
@@ -892,6 +982,7 @@ Return strict JSON:
           pod: {
             id: node.id,
             name: node.name,
+            repoPath: node.repoPath,
             humanOwner: node.humanOwner,
             activeAgent: node.activeAgent,
             currentTask: node.currentTask,
@@ -899,13 +990,7 @@ Return strict JSON:
             exposedContracts: node.exposedContracts,
             adrs: node.adrs.filter((a) => a.status === "active"),
             ruledOut: node.ruledOut,
-            latestSnapshot: node.latestSnapshot
-              ? {
-                  branch: node.latestSnapshot.branch,
-                  intentComments: node.latestSnapshot.intentComments.slice(0, 12),
-                  recentCommits: node.latestSnapshot.recentCommits.slice(0, 5),
-                }
-              : undefined,
+            liveDiskScan: liveDisk,
           },
           threadHistory: threadHistory.slice(-6),
           incomingPrompt: prompt,
@@ -929,6 +1014,22 @@ Return strict JSON:
         };
       }
     }
+  }
+
+  // Real live-disk inspection when repoPath is connected on disk!
+  if (liveDisk && liveDisk.matches.length > 0) {
+    const cited = liveDisk.matches
+      .slice(0, 3)
+      .map((m) => `\`${m.file}:${m.line}\` → \`${m.snippet}\``)
+      .join("\n• ");
+    const dirtyNote = liveDisk.gitStatusShort
+      ? ` Uncommitted changes: \`${liveDisk.gitStatusShort}\`.`
+      : "";
+    return {
+      reply: `Verified directly on disk in **${node.name}** (branch \`${liveDisk.branch}\`, ${liveDisk.fileCount} files scanned, synced to **PM Rules v${globalContext.contextVersion}**):\n• ${cited}${dirtyNote}`,
+      replayed: false,
+      traceLabel: `LIVE DISK SCAN (${node.repoPath})`,
+    };
   }
 
   // Deterministic live-state synthesis grounded directly in this pod's SQLite data

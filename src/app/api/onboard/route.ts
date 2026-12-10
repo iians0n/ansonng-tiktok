@@ -138,6 +138,10 @@ export async function POST(req: NextRequest) {
 
     const snapshot: IntentSnapshot = {
       repoName: parsed.repoName.trim().slice(0, 120),
+      repoPath:
+        typeof parsed.repoPath === "string" && parsed.repoPath.trim()
+          ? parsed.repoPath.trim().slice(0, 400)
+          : undefined,
       owner:
         typeof parsed.owner === "string" && parsed.owner.trim()
           ? parsed.owner.trim().slice(0, 80)
@@ -254,6 +258,7 @@ export async function POST(req: NextRequest) {
       status: "active",
       humanOwner: snapshot.owner,
       activeAgent: snapshot.activeAgent || "Claude Code (MCP)",
+      repoPath: snapshot.repoPath || existingSelf?.repoPath,
       currentTask: existingSelf?.currentTask || result.currentTask,
       exposedContracts,
       ownedFiles: result.ownedFiles,

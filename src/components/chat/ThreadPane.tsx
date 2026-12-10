@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, AtSign, Bot, Loader2, X } from "lucide-react";
+import { ArrowUp, AtSign, Bot, Loader2, Terminal, X } from "lucide-react";
 import type { ChatMessage, DomainNode } from "@/lib/types";
 import {
   AgentAvatar,
@@ -14,6 +14,9 @@ interface ThreadPaneProps {
   message: ChatMessage | null;
   nodes: DomainNode[];
   currentPersona: { name: string; role: string };
+  useLocalCli: boolean;
+  onToggleUseLocalCli: () => void;
+  hasLocalCli: boolean;
   onClose: () => void;
   onReply: (parentMessageId: string, body: string) => Promise<void>;
   onRunAgentResponse: (nodeId: string, parentMessageId: string) => Promise<void>;
@@ -23,6 +26,9 @@ export function ThreadPane({
   message,
   nodes,
   currentPersona,
+  useLocalCli,
+  onToggleUseLocalCli,
+  hasLocalCli,
   onClose,
   onReply,
   onRunAgentResponse,
@@ -39,7 +45,19 @@ export function ThreadPane({
     if (message.nodeId && nodes.some((n) => n.id === message.nodeId)) {
       return message.nodeId;
     }
-    const mentioned = nodes.find((n) =>
+    const exactPod = nodes.find((n) =>
+      message.mentions.some(
+        (m) =>
+          n.name.toLowerCase() === m.toLowerCase() ||
+          n.id.toLowerCase() === m.toLowerCase()
+      )
+    );
+    if (exactPod) return exactPod.id;
+
+    const sorted = [...nodes].sort(
+      (a, b) => Number(Boolean(b.repoPath)) - Number(Boolean(a.repoPath))
+    );
+    const mentioned = sorted.find((n) =>
       message.mentions.some((m) =>
         n.activeAgent.toLowerCase().includes(m.toLowerCase())
       )
@@ -207,7 +225,7 @@ export function ThreadPane({
         )}
 
         {nodes.length > 0 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <select
               value={effectivePodId}
               onChange={(e) => setResponderPodId(e.target.value)}
@@ -217,14 +235,38 @@ export function ThreadPane({
               {nodes.map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.activeAgent.replace(/\s*\(MCP\)$/i, "")} · {n.name}
+                  {n.repoPath ? " [disk]" : ""}
                 </option>
               ))}
             </select>
+            {hasLocalCli && (
+              <button
+                type="button"
+                onClick={onToggleUseLocalCli}
+                title={
+                  useLocalCli
+                    ? "Real Local CLI ON (claude / codex / gemini)"
+                    : "Click to run real local claude / codex / gemini CLI"
+                }
+                className={`shrink-0 inline-flex items-center gap-0.5 py-1.5 px-1.5 rounded-lg border text-[10.5px] font-mono cursor-pointer transition-colors ${
+                  useLocalCli
+                    ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
+                    : "bg-[#F4F4F5] border-black/[0.06] text-[#6E6E77] hover:text-[#111114]"
+                }`}
+              >
+                <Terminal className="w-3 h-3" />
+                <span>CLI</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={runningAgent || !effectivePodId}
               onClick={() => void handleRunGroundedAgent()}
-              title="Run a real codebase/contract-grounded reply from this pod's agent"
+              title={
+                useLocalCli
+                  ? "Run real local claude / codex / gemini CLI inside this pod's repo"
+                  : "Run a live codebase/contract-grounded reply from this pod's agent"
+              }
               className="shrink-0 inline-flex items-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[11px] font-medium text-[#1D4ED8] transition-colors cursor-pointer disabled:opacity-50"
             >
               {runningAgent ? (
@@ -232,7 +274,7 @@ export function ThreadPane({
               ) : (
                 <Bot className="w-3 h-3" />
               )}
-              <span>Run Agent</span>
+              <span>Run</span>
             </button>
           </div>
         )}

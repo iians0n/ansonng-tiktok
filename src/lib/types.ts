@@ -22,6 +22,7 @@ export interface GlobalContext {
 
 export interface IntentSnapshot {
   repoName: string;
+  repoPath?: string;
   owner: string;
   branch: string;
   directoryTree: string[];
@@ -130,6 +131,7 @@ export interface DomainNode {
   status: NodeStatus;
   humanOwner: string;
   activeAgent: string;
+  repoPath?: string;
   currentTask: string;
   exposedContracts: string[];
   ownedFiles: string[];
@@ -206,6 +208,15 @@ export interface LlmStatus {
   model: string | null;
 }
 
+export interface LocalRuntimeStatus {
+  claudeCli: boolean;
+  codexCli: boolean;
+  geminiCli: boolean;
+  claudePath?: string;
+  codexPath?: string;
+  geminiPath?: string;
+}
+
 export interface WorkspaceStateResponse {
   globalContext: GlobalContext;
   nodes: DomainNode[];
@@ -216,6 +227,7 @@ export interface WorkspaceStateResponse {
   mermaidDiagram: string;
   recentEvents: ActivityEvent[];
   llmStatus: LlmStatus;
+  runtimeStatus: LocalRuntimeStatus;
 }
 
 export interface OnboardSynthesisResult {

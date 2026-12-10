@@ -1,11 +1,36 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, Cpu, Sparkles, Terminal, X } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Cpu,
+  FolderGit2,
+  FolderOpen,
+  Loader2,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
+import type { DomainNode, LocalRuntimeStatus } from "@/lib/types";
+
+interface ConnectedRepoResult {
+  node: DomainNode;
+  repoPath: string;
+  installedFiles: string[];
+  harvestedFiles: number;
+  intentCount: number;
+}
 
 interface CliQuickstartModalProps {
   open: boolean;
   onClose: () => void;
+  runtimeStatus?: LocalRuntimeStatus;
+  onReposConnected: (
+    nodes: DomainNode[],
+    openInspectorForNodeId?: string
+  ) => Promise<void>;
 }
 
 const MCP_TOOLS = [
@@ -52,7 +77,22 @@ const MCP_CONFIG_SNIPPET = `{
   }
 }`;
 
-export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
+export function CliQuickstartModal({
+  open,
+  onClose,
+  runtimeStatus,
+  onReposConnected,
+}: CliQuickstartModalProps) {
+  const [tab, setTab] = useState<"connect" | "terminal">("connect");
+  const [repoPath, setRepoPath] = useState("");
+  const [owner, setOwner] = useState("");
+  const [activeAgent, setActiveAgent] = useState("Claude Code");
+  const [connectingDemo, setConnectingDemo] = useState(false);
+  const [connectingFolder, setConnectingFolder] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [connectedResults, setConnectedResults] = useState<
+    ConnectedRepoResult[]
+  >([]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -75,6 +115,71 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
       .catch(() => {});
   };
 
+  const handleCreateDemoRepos = async () => {
+    setErrorMsg(null);
+    setConnectingDemo(true);
+    try {
+      const res = await fetch("/api/repos/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ createDemo: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Failed to create demo repositories.");
+        return;
+      }
+      const results = (data.connected || []) as ConnectedRepoResult[];
+      setConnectedResults(results);
+      await onReposConnected(results.map((r) => r.node));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Network error connecting demo repos."
+      );
+    } finally {
+      setConnectingDemo(false);
+    }
+  };
+
+  const handleConnectFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repoPath.trim()) return;
+    setErrorMsg(null);
+    setConnectingFolder(true);
+    try {
+      const res = await fetch("/api/repos/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repoPath: repoPath.trim(),
+          owner: owner.trim() || undefined,
+          activeAgent,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Could not connect that folder.");
+        return;
+      }
+      const results = (data.connected || []) as ConnectedRepoResult[];
+      setConnectedResults(results);
+      setRepoPath("");
+      await onReposConnected(results.map((r) => r.node));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Network error connecting folder."
+      );
+    } finally {
+      setConnectingFolder(false);
+    }
+  };
+
+  const detectedClis = [
+    { name: "claude", active: Boolean(runtimeStatus?.claudeCli) },
+    { name: "codex", active: Boolean(runtimeStatus?.codexCli) },
+    { name: "gemini", active: Boolean(runtimeStatus?.geminiCli) },
+  ];
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
@@ -87,125 +192,402 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
         className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white border border-black/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.16)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-[#E8E8EC] bg-[#FAFAFB] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-[#EFF6FF] border border-[#DBEAFE] flex items-center justify-center text-[#2563EB]">
-              <Cpu className="w-4.5 h-4.5" />
-            </span>
-            <div>
-              <h2 className="text-[14.5px] font-semibold text-[#111114]">
-                Effortless Local Agent Onboarding (Autonomous MCP)
-              </h2>
-              <p className="text-[11.5px] text-[#6E6E77]">
-                Run <code className="font-mono text-[#111114]">baton init .</code>{" "}
-                once — Claude Code, Cursor, Codex &amp; Antigravity join this
-                Space automatically.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="p-1.5 rounded-lg text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-5 overflow-y-auto">
-          {/* Step 1: One-command setup */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
-              <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>1. Run once inside any local repository</span>
-            </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 font-mono text-xs text-white">
-              <span className="truncate">
-                baton init . --agent &quot;Claude Code&quot;
+        {/* Header */}
+        <div className="px-5 pt-4 pb-3 border-b border-[#E8E8EC] bg-[#FAFAFB] space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-[#EFF6FF] border border-[#DBEAFE] flex items-center justify-center text-[#2563EB]">
+                <Cpu className="w-4.5 h-4.5" />
               </span>
+              <div>
+                <h2 className="text-[14.5px] font-semibold text-[#111114]">
+                  Connect Real Local Repositories &amp; Agents
+                </h2>
+                <p className="text-[11.5px] text-[#6E6E77]">
+                  Scan real code on disk, auto-write{" "}
+                  <code className="font-mono text-[#111114]">.mcp.json</code>{" "}
+                  &amp; Baton Skill files, and enable live disk-grounded replies.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="p-1.5 rounded-lg text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Tabs */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 bg-[#EFEFF2] p-0.5 rounded-xl text-xs font-medium">
               <button
                 type="button"
-                onClick={() =>
-                  copyText("init", 'baton init . --agent "Claude Code"')
-                }
-                aria-label="Copy baton init command"
-                className="shrink-0 p-1 rounded hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
+                onClick={() => setTab("connect")}
+                className={`px-3 py-1.5 rounded-[10px] transition-colors cursor-pointer ${
+                  tab === "connect"
+                    ? "bg-white text-[#111114] shadow-2xs"
+                    : "text-[#6E6E77] hover:text-[#111114]"
+                }`}
               >
-                {copiedKey === "init" ? (
-                  <Check className="w-3.5 h-3.5 text-[#34D399]" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
+                Connect Folder (1-Click)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("terminal")}
+                className={`px-3 py-1.5 rounded-[10px] transition-colors cursor-pointer ${
+                  tab === "terminal"
+                    ? "bg-white text-[#111114] shadow-2xs"
+                    : "text-[#6E6E77] hover:text-[#111114]"
+                }`}
+              >
+                Terminal &amp; MCP Setup
               </button>
             </div>
-            <p className="text-xs text-[#6E6E77] leading-relaxed">
-              Automatically wires{" "}
-              <code className="font-mono text-[#111114]">.mcp.json</code> &amp;{" "}
-              <code className="font-mono text-[#111114]">.cursor/mcp.json</code>{" "}
-              and injects the Autonomous Baton Agent Skill into{" "}
-              <code className="font-mono text-[#111114]">CLAUDE.md</code>,{" "}
-              <code className="font-mono text-[#111114]">AGENTS.md</code>,{" "}
-              <code className="font-mono text-[#111114]">
-                .cursor/rules/baton.mdc
-              </code>
-              , and{" "}
-              <code className="font-mono text-[#111114]">.baton/SKILL.md</code>.
-              No further CLI commands required.
-            </p>
-          </div>
 
-          {/* 8 Autonomous MCP Tools */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
-              <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
-              <span>2. Your agent uses 8 autonomous MCP tools automatically</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {MCP_TOOLS.map((tool) => (
-                <div
-                  key={tool.name}
-                  className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] p-3"
+            {/* Detected Real Local CLIs */}
+            <div className="hidden sm:flex items-center gap-1 text-[10.5px] font-mono text-[#6E6E77]">
+              <span>Local CLIs:</span>
+              {detectedClis.map((cli) => (
+                <span
+                  key={cli.name}
+                  className={`px-1.5 py-0.5 rounded-md border ${
+                    cli.active
+                      ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
+                      : "bg-[#F4F4F5] border-black/[0.06] text-[#9898A3]"
+                  }`}
                 >
-                  <div className="font-mono text-[11.5px] font-semibold text-[#1D4ED8] mb-0.5">
-                    {tool.name}
-                  </div>
-                  <p className="text-[11px] text-[#52525B] leading-relaxed">
-                    {tool.desc}
-                  </p>
-                </div>
+                  {cli.name}
+                </span>
               ))}
             </div>
           </div>
+        </div>
 
-          {/* Auto-generated MCP JSON */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#52525B]">
-                Auto-generated .mcp.json
-              </span>
-              <button
-                type="button"
-                onClick={() => copyText("json", MCP_CONFIG_SNIPPET)}
-                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#2563EB] hover:underline cursor-pointer"
+        <div className="p-5 space-y-5 overflow-y-auto">
+          {tab === "connect" ? (
+            <>
+              {/* 1-Click Real Parallel Demo Repos */}
+              <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+                      <FolderGit2 className="w-4 h-4" />
+                      <span>
+                        Instant Live Proof — Create &amp; Connect 2 Real Git
+                        Repos
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#1E3A8A]/80 leading-relaxed">
+                      Creates two real local TypeScript repositories on disk (
+                      <code className="font-mono text-[#1E40AF]">
+                        /tmp/baton-demo/session-vault
+                      </code>{" "}
+                      &amp;{" "}
+                      <code className="font-mono text-[#1E40AF]">
+                        checkout-notifier
+                      </code>
+                      ), writes{" "}
+                      <code className="font-mono text-[#1E40AF]">
+                        .mcp.json
+                      </code>{" "}
+                      +{" "}
+                      <code className="font-mono text-[#1E40AF]">
+                        CLAUDE.md
+                      </code>
+                      , and connects both live so you can inspect files and ask
+                      their agents about real code immediately.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={connectingDemo || connectingFolder}
+                  onClick={() => void handleCreateDemoRepos()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {connectingDemo ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-[#60A5FA]" />
+                  )}
+                  <span>
+                    {connectingDemo
+                      ? "Creating & wiring repos on disk…"
+                      : "Create & Connect 2 Real Parallel Demo Repos"}
+                  </span>
+                </button>
+              </div>
+
+              {/* Connect Any Existing Folder on Disk */}
+              <form
+                onSubmit={handleConnectFolder}
+                className="rounded-2xl bg-[#F7F7F8] border border-black/[0.07] p-4 space-y-3"
               >
-                {copiedKey === "json" ? (
-                  <>
-                    <Check className="w-3 h-3" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3" />
-                    <span>Copy JSON</span>
-                  </>
-                )}
-              </button>
-            </div>
-            <pre className="rounded-xl bg-[#F7F7F8] border border-black/[0.08] p-3 text-[11px] font-mono text-[#18181B] overflow-x-auto">
-              {MCP_CONFIG_SNIPPET}
-            </pre>
-          </div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+                  <FolderOpen className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Connect any existing local folder on this machine</span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#52525B] mb-1">
+                      Absolute Folder Path
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={repoPath}
+                      onChange={(e) => setRepoPath(e.target.value)}
+                      placeholder="/Users/you/projects/payments-api"
+                      className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs font-mono text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#52525B] mb-1">
+                        Human Owner (optional — defaults to git user)
+                      </label>
+                      <input
+                        type="text"
+                        value={owner}
+                        onChange={(e) => setOwner(e.target.value)}
+                        placeholder="Maya Lin"
+                        className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#52525B] mb-1">
+                        Paired Local Coding Agent
+                      </label>
+                      <select
+                        value={activeAgent}
+                        onChange={(e) => setActiveAgent(e.target.value)}
+                        className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                      >
+                        <option value="Claude Code">Claude Code</option>
+                        <option value="Cursor">Cursor</option>
+                        <option value="Codex">Codex</option>
+                        <option value="Antigravity">Antigravity</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={
+                    connectingFolder || connectingDemo || !repoPath.trim()
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {connectingFolder ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Cpu className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {connectingFolder
+                      ? "Scanning & wiring MCP…"
+                      : "Scan Folder, Wire MCP & Connect"}
+                  </span>
+                </button>
+              </form>
+
+              {errorMsg && (
+                <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2.5 text-xs text-[#9F1239]">
+                  {errorMsg}
+                </div>
+              )}
+
+              {/* Real Disk Wiring Confirmation */}
+              {connectedResults.length > 0 && (
+                <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#047857]">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      Connected {connectedResults.length} real{" "}
+                      {connectedResults.length === 1
+                        ? "repository"
+                        : "repositories"}{" "}
+                      on disk &amp; wired MCP!
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {connectedResults.map((res) => (
+                      <div
+                        key={res.node.id}
+                        className="rounded-xl bg-white border border-[#A7F3D0]/70 p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-semibold text-[#111114]">
+                              {res.node.name}
+                            </span>
+                            <span className="ml-2 text-[11px] text-[#52525B]">
+                              {res.node.humanOwner} · {res.node.activeAgent}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onReposConnected([res.node], res.node.id);
+                              onClose();
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-[11px] font-medium cursor-pointer"
+                          >
+                            Inspect Files →
+                          </button>
+                        </div>
+                        <div className="text-[11px] font-mono text-[#52525B] truncate">
+                          {res.repoPath}
+                        </div>
+                        <div className="text-[10.5px] text-[#047857]">
+                          Written on disk: {res.installedFiles.join(", ")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium cursor-pointer"
+                    >
+                      Done — Open Space Chat
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Step 1: One-command setup */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+                  <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>1. One-time MCP + Skill wiring inside any repo</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 font-mono text-xs text-white">
+                  <span className="truncate">
+                    baton init . --agent &quot;Claude Code&quot;
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText("init", 'baton init . --agent "Claude Code"')
+                    }
+                    aria-label="Copy baton init command"
+                    className="shrink-0 p-1 rounded hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
+                  >
+                    {copiedKey === "init" ? (
+                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Step 2: Live Local Bridge Daemon */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#059669]" />
+                  <span>
+                    2. Optional: Live local daemon bridge (auto-syncs rules &amp;
+                    replies from disk)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 font-mono text-xs text-white">
+                  <span className="truncate">baton connect . --live-cli</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText("connect", "baton connect . --live-cli")
+                    }
+                    aria-label="Copy baton connect command"
+                    className="shrink-0 p-1 rounded hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
+                  >
+                    {copiedKey === "connect" ? (
+                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-[#6E6E77] leading-relaxed">
+                  Keeps <code className="font-mono text-[#111114]">CLAUDE.md</code>,{" "}
+                  <code className="font-mono text-[#111114]">AGENTS.md</code>, and{" "}
+                  <code className="font-mono text-[#111114]">
+                    .cursor/rules/baton.mdc
+                  </code>{" "}
+                  auto-updated whenever PM rules bump, and answers{" "}
+                  <code className="font-mono text-[#111114]">@mentions</code>{" "}
+                  directly from local files or your installed{" "}
+                  <code className="font-mono text-[#111114]">claude</code> /{" "}
+                  <code className="font-mono text-[#111114]">codex</code> /{" "}
+                  <code className="font-mono text-[#111114]">gemini</code> CLI.
+                </p>
+              </div>
+
+              {/* 8 Autonomous MCP Tools */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
+                  <span>3. 8 Autonomous MCP tools exposed to your coding agent</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {MCP_TOOLS.map((tool) => (
+                    <div
+                      key={tool.name}
+                      className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] p-3"
+                    >
+                      <div className="font-mono text-[11.5px] font-semibold text-[#1D4ED8] mb-0.5">
+                        {tool.name}
+                      </div>
+                      <p className="text-[11px] text-[#52525B] leading-relaxed">
+                        {tool.desc}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Auto-generated MCP JSON */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#52525B]">
+                    Auto-generated .mcp.json
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyText("json", MCP_CONFIG_SNIPPET)}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#2563EB] hover:underline cursor-pointer"
+                  >
+                    {copiedKey === "json" ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy JSON</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="rounded-xl bg-[#F7F7F8] border border-black/[0.08] p-3 text-[11px] font-mono text-[#18181B] overflow-x-auto">
+                  {MCP_CONFIG_SNIPPET}
+                </pre>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

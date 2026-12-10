@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  FolderGit2,
   Loader2,
   Plus,
   RefreshCw,
@@ -47,6 +48,8 @@ interface ContextHandoffTabProps {
   ) => Promise<void>;
   onOpenPmRulesModal: () => void;
   onSyncAllPodsViaMcp: () => Promise<void>;
+  onRescanRepo: (node: DomainNode) => Promise<void>;
+  onOpenConnectModal: () => void;
 }
 
 export function ContextHandoffTab({
@@ -63,6 +66,8 @@ export function ContextHandoffTab({
   onAddRuledOut,
   onOpenPmRulesModal,
   onSyncAllPodsViaMcp,
+  onRescanRepo,
+  onOpenConnectModal,
 }: ContextHandoffTabProps) {
   const [handoffFormat, setHandoffFormat] = useState<"human" | "agent">("human");
   const [copied, setCopied] = useState(false);
@@ -71,6 +76,17 @@ export function ContextHandoffTab({
   const [reason, setReason] = useState("");
   const [savingDeadEnd, setSavingDeadEnd] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [repoFiles, setRepoFiles] = useState<string[]>([]);
+  const [loadingFiles, setLoadingFiles] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState<{
+    path: string;
+    content: string;
+    bytes: number;
+    truncated: boolean;
+  } | null>(null);
+  const [loadingFileContent, setLoadingFileContent] = useState(false);
+  const [rescanning, setRescanning] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -91,6 +107,80 @@ export function ContextHandoffTab({
       void onCompileHandoff(activeNode.id, false);
     }
   }, [activeNode, handoffSlot.status, onCompileHandoff]);
+
+  // Load real live files from disk when the selected pod is bound to a local folder
+  useEffect(() => {
+    let cancelled = false;
+    setSelectedFile(null);
+    setFileContent(null);
+    if (!activeNode?.repoPath) {
+      setRepoFiles([]);
+      return;
+    }
+    setLoadingFiles(true);
+    fetch(`/api/repos/files?nodeId=${encodeURIComponent(activeNode.id)}`, {
+      cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        setRepoFiles(Array.isArray(data?.files) ? data.files : []);
+      })
+      .catch(() => {
+        if (!cancelled) setRepoFiles([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFiles(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeNode?.id, activeNode?.repoPath]);
+
+  const handleOpenDiskFile = async (relPath: string) => {
+    if (!activeNode) return;
+    setSelectedFile(relPath);
+    setLoadingFileContent(true);
+    try {
+      const res = await fetch(
+        `/api/repos/files?nodeId=${encodeURIComponent(activeNode.id)}&path=${encodeURIComponent(relPath)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const f = data.file || data;
+        setFileContent({
+          path: f.path,
+          content: f.content,
+          bytes: typeof f.bytes === "number" ? f.bytes : f.content?.length || 0,
+          truncated: Boolean(f.truncated),
+        });
+      }
+    } finally {
+      setLoadingFileContent(false);
+    }
+  };
+
+  const handleRescan = async () => {
+    if (!activeNode?.repoPath || rescanning) return;
+    setRescanning(true);
+    try {
+      await onRescanRepo(activeNode);
+      const res = await fetch(
+        `/api/repos/files?nodeId=${encodeURIComponent(activeNode.id)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setRepoFiles(Array.isArray(data?.files) ? data.files : []);
+      }
+      if (selectedFile) {
+        await handleOpenDiskFile(selectedFile);
+      }
+    } finally {
+      setRescanning(false);
+    }
+  };
 
   const pendingPods = nodes.filter(
     (n) =>
@@ -248,11 +338,112 @@ export function ContextHandoffTab({
                       size="xs"
                     />
                     <span>{n.name}</span>
+                    {n.repoPath && (
+                      <span
+                        title={`Live disk repo: ${n.repoPath}`}
+                        className="w-1.5 h-1.5 rounded-full bg-[#10B981]"
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {/* Real Local Filesystem Repo Inspector when bound to disk */}
+          {activeNode.repoPath ? (
+            <div className="rounded-xl bg-[#F7F7F8] border border-black/[0.07] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10.5px] font-semibold text-[#047857] shrink-0">
+                    <FolderGit2 className="w-3 h-3" />
+                    <span>Live Disk Repo</span>
+                  </span>
+                  <code className="text-[11px] font-mono text-[#52525B] truncate">
+                    {activeNode.repoPath}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  disabled={rescanning}
+                  onClick={() => void handleRescan()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-[#EFEFF2] border border-black/[0.08] text-[11px] font-medium text-[#111114] cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${rescanning ? "animate-spin" : ""}`}
+                  />
+                  <span>Rescan Disk</span>
+                </button>
+              </div>
+
+              {loadingFiles ? (
+                <div className="text-[11px] text-[#6E6E77] flex items-center gap-1.5">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Listing files from disk…</span>
+                </div>
+              ) : repoFiles.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {repoFiles.slice(0, 24).map((rel) => {
+                    const active = selectedFile === rel;
+                    return (
+                      <button
+                        key={rel}
+                        type="button"
+                        onClick={() => void handleOpenDiskFile(rel)}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[#18181B] border-[#18181B] text-white"
+                            : "bg-white border-black/[0.08] text-[#27272A] hover:border-[#2563EB]/50 hover:text-[#1D4ED8]"
+                        }`}
+                      >
+                        {rel}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-[11px] text-[#6E6E77]">
+                  No readable text files detected in this folder.
+                </div>
+              )}
+
+              {loadingFileContent && (
+                <div className="text-[11px] text-[#6E6E77] flex items-center gap-1.5 pt-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Reading {selectedFile} directly from disk…</span>
+                </div>
+              )}
+
+              {fileContent && !loadingFileContent && (
+                <div className="rounded-xl bg-white border border-black/[0.08] overflow-hidden">
+                  <div className="px-3 py-1.5 border-b border-[#F0F0F3] bg-[#FAFAFB] flex items-center justify-between text-[11px] font-mono text-[#52525B]">
+                    <span>{fileContent.path}</span>
+                    <span>
+                      {fileContent.bytes} bytes · live from disk
+                      {fileContent.truncated ? " (truncated)" : ""}
+                    </span>
+                  </div>
+                  <pre className="p-3 text-[11px] font-mono text-[#18181B] whitespace-pre-wrap break-words max-h-64 overflow-y-auto leading-relaxed">
+                    {fileContent.content}
+                  </pre>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#FAFAFB] border border-dashed border-black/[0.1] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E6E77]">
+              <span>
+                This pod is running from workspace metadata. Connect a real
+                local folder on disk to browse files &amp; run live code scans.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenConnectModal}
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#F4F4F5] border border-black/[0.09] text-[11px] font-medium text-[#111114] cursor-pointer"
+              >
+                Connect Local Folder
+              </button>
+            </div>
+          )}
 
           {/* Selected Pod Info + Format Switch */}
           <div className="flex flex-wrap items-center justify-between gap-3">

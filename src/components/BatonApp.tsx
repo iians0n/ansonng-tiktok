@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  DomainNode,
   ExecutionMode,
   HandoffPackage,
   WorkspaceStateResponse,
@@ -60,6 +61,9 @@ export function BatonApp() {
   } | null>(null);
 
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("replay");
+  const [autoReplyAgents, setAutoReplyAgents] = useState(true);
+  const [useLocalCli, setUseLocalCli] = useState(false);
+  const [autoRespondingPods, setAutoRespondingPods] = useState<string[]>([]);
   const [pmRulesModalOpen, setPmRulesModalOpen] = useState(false);
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
@@ -225,8 +229,80 @@ export function BatonApp() {
       }
       lastFingerprintRef.current = "";
       await fetchState(false);
+
+      const mentionedIds: string[] = Array.isArray(data.mentionedNodeIds)
+        ? data.mentionedNodeIds
+        : [];
+      const parentMessageId: string | undefined = data.message?.id;
+
+      if (autoReplyAgents && parentMessageId && mentionedIds.length > 0 && state) {
+        const matchedPods = mentionedIds
+          .map((id) => state.nodes.find((n) => n.id === id))
+          .filter((n): n is DomainNode => Boolean(n))
+          .sort(
+            (a, b) => Number(Boolean(b.repoPath)) - Number(Boolean(a.repoPath))
+          );
+
+        const bodyLower = body.toLowerCase();
+        const explicitlyNamedPods = matchedPods.filter(
+          (n) =>
+            bodyLower.includes(`@${n.name.toLowerCase()}`) ||
+            bodyLower.includes(`@${n.id.toLowerCase()}`)
+        );
+        const targetPods =
+          explicitlyNamedPods.length > 0
+            ? explicitlyNamedPods.slice(0, 2)
+            : matchedPods.slice(0, 1);
+
+        if (targetPods.length > 0) {
+          setAutoRespondingPods(
+            targetPods.map(
+              (p) =>
+                `${p.activeAgent.replace(/\s*\(MCP\)$/i, "")} (${p.name})`
+            )
+          );
+          try {
+            for (const pod of targetPods) {
+              const agentRes = await fetch("/api/spaces/agent-respond", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  nodeId: pod.id,
+                  parentMessageId,
+                  mode: executionMode,
+                  useLocalCli,
+                }),
+              });
+              const agentData = await agentRes.json();
+              if (agentRes.ok) {
+                invalidateHandoffs(pod.id);
+                lastFingerprintRef.current = "";
+                await fetchState(false);
+                setActiveThreadId(parentMessageId);
+                showToast(
+                  "blue",
+                  `${pod.activeAgent.replace(/\s*\(MCP\)$/i, "")} responded from ${pod.name}`,
+                  agentData.traceLabel
+                );
+              }
+            }
+          } finally {
+            setAutoRespondingPods([]);
+          }
+        }
+      }
     },
-    [activeSpaceId, currentPersona, fetchState, showToast]
+    [
+      activeSpaceId,
+      autoReplyAgents,
+      currentPersona,
+      executionMode,
+      fetchState,
+      invalidateHandoffs,
+      showToast,
+      state,
+      useLocalCli,
+    ]
   );
 
   const handleThreadReply = useCallback(
@@ -256,7 +332,12 @@ export function BatonApp() {
       const res = await fetch("/api/spaces/agent-respond", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId, parentMessageId, mode: executionMode }),
+        body: JSON.stringify({
+          nodeId,
+          parentMessageId,
+          mode: executionMode,
+          useLocalCli,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -273,7 +354,56 @@ export function BatonApp() {
         data.traceLabel
       );
     },
-    [executionMode, fetchState, invalidateHandoffs, showToast]
+    [executionMode, fetchState, invalidateHandoffs, showToast, useLocalCli]
+  );
+
+  const handleReposConnected = useCallback(
+    async (connectedNodes: DomainNode[], openInspectorForNodeId?: string) => {
+      invalidateHandoffs();
+      lastFingerprintRef.current = "";
+      await fetchState(false);
+      if (openInspectorForNodeId) {
+        setSelectedPodId(openInspectorForNodeId);
+        setRailMode("spaces");
+        setCenterTab("context");
+      } else if (connectedNodes.length > 0) {
+        setSelectedPodId(connectedNodes[0].id);
+        setRailMode("spaces");
+        setActiveSpaceId("space-checkout");
+        setCenterTab("messages");
+        showToast(
+          "blue",
+          `Connected ${connectedNodes.length} real repo${connectedNodes.length === 1 ? "" : "s"} on disk`,
+          `MCP + Skill files written. Mention @${connectedNodes[0].name} to query live local code.`
+        );
+      }
+    },
+    [fetchState, invalidateHandoffs, showToast]
+  );
+
+  const handleRescanRepo = useCallback(
+    async (node: DomainNode) => {
+      if (!node.repoPath) return;
+      const res = await fetch("/api/repos/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repoPath: node.repoPath,
+          owner: node.humanOwner,
+          activeAgent: node.activeAgent,
+        }),
+      });
+      if (!res.ok) return;
+      invalidateHandoffs(node.id);
+      lastFingerprintRef.current = "";
+      await fetchState(false);
+      showToast(
+        "blue",
+        `Rescanned ${node.name} from disk`,
+        "Updated manifests, @intent annotations, and local MCP skill files."
+      );
+    },
+    [fetchState, invalidateHandoffs, showToast]
   );
 
   const handleChangeExecutionMode = useCallback(
@@ -509,6 +639,11 @@ export function BatonApp() {
     ? state.chatMessages.find((m) => m.id === activeThreadId) || null
     : null;
   const totalMembersCount = 1 + state.nodes.length * 2;
+  const hasLocalCli = Boolean(
+    state.runtimeStatus?.claudeCli ||
+      state.runtimeStatus?.codexCli ||
+      state.runtimeStatus?.geminiCli
+  );
 
   return (
     <div className="h-screen w-screen flex bg-white text-[#111114] overflow-hidden">
@@ -667,6 +802,12 @@ export function BatonApp() {
                 currentPersona={currentPersona}
                 activeThreadId={activeThreadId}
                 draftAppendToken={draftAppendToken}
+                autoReplyAgents={autoReplyAgents}
+                onToggleAutoReply={() => setAutoReplyAgents((v) => !v)}
+                autoRespondingPods={autoRespondingPods}
+                useLocalCli={useLocalCli}
+                onToggleUseLocalCli={() => setUseLocalCli((v) => !v)}
+                hasLocalCli={hasLocalCli}
                 onOpenThread={(id) => setActiveThreadId(id)}
                 onSendMessage={handleSendMessage}
                 onRunAgentResponse={handleRunAgentResponse}
@@ -688,6 +829,8 @@ export function BatonApp() {
                 onAddRuledOut={handleAddRuledOut}
                 onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
                 onSyncAllPodsViaMcp={handleSyncAllPodsViaMcp}
+                onRescanRepo={handleRescanRepo}
+                onOpenConnectModal={() => setMcpModalOpen(true)}
               />
             )}
           </>
@@ -729,6 +872,9 @@ export function BatonApp() {
           message={activeThreadMessage}
           nodes={state.nodes}
           currentPersona={currentPersona}
+          useLocalCli={useLocalCli}
+          onToggleUseLocalCli={() => setUseLocalCli((v) => !v)}
+          hasLocalCli={hasLocalCli}
           onClose={() => setActiveThreadId(null)}
           onReply={handleThreadReply}
           onRunAgentResponse={handleRunAgentResponse}
@@ -784,11 +930,13 @@ export function BatonApp() {
       <CliQuickstartModal
         open={mcpModalOpen}
         onClose={() => setMcpModalOpen(false)}
+        runtimeStatus={state.runtimeStatus}
+        onReposConnected={handleReposConnected}
       />
 
       {/* Subtle Fluid Functionalism Toast */}
       {toast && (
-        <div className="fixed top-3 right-4 z-50 max-w-xs rounded-2xl bg-white border border-black/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.12)] px-3.5 py-2.5 flex items-start gap-2.5">
+        <div className="fixed bottom-4 right-4 z-50 max-w-xs rounded-2xl bg-white border border-black/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.12)] px-3.5 py-2.5 flex items-start gap-2.5">
           {toast.tone === "amber" ? (
             <Info className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
           ) : (

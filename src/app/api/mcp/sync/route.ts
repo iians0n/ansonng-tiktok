@@ -173,21 +173,30 @@ export async function POST(req: NextRequest) {
     const shortAgentLower = updatedNode.activeAgent
       .replace(/\s*\(MCP\)$/i, "")
       .toLowerCase();
+    const nodeNameLower = updatedNode.name.toLowerCase();
+    const nodeIdLower = updatedNode.id.toLowerCase();
     const unreadSpaceMentions = allSpaceMsgs
       .filter((m) => {
         if (m.nodeId === updatedNode.id) return false;
+        const bodyLower = m.body.toLowerCase();
         const mentionsMe =
-          m.mentions.some(
-            (men) =>
-              shortAgentLower.includes(men.toLowerCase()) ||
-              men.toLowerCase().includes(shortAgentLower) ||
-              men.toLowerCase() === updatedNode.name.toLowerCase()
-          ) || m.body.toLowerCase().includes(`@${shortAgentLower}`);
+          m.mentions.some((men) => {
+            const ml = men.toLowerCase();
+            return (
+              ml === nodeNameLower ||
+              ml === nodeIdLower ||
+              shortAgentLower.includes(ml) ||
+              ml.includes(shortAgentLower)
+            );
+          }) ||
+          bodyLower.includes(`@${shortAgentLower}`) ||
+          bodyLower.includes(`@${nodeNameLower}`) ||
+          bodyLower.includes(`@${nodeIdLower}`);
         if (!mentionsMe) return false;
         const alreadyReplied = m.replies.some(
           (r) =>
             r.nodeId === updatedNode.id ||
-            r.authorName.toLowerCase() === shortAgentLower
+            (!r.nodeId && r.authorName.toLowerCase() === shortAgentLower)
         );
         return !alreadyReplied;
       })

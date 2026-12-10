@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Shield,
   Sparkles,
+  Terminal,
   Zap,
 } from "lucide-react";
 import type { ChatMessage, DomainNode, GlobalContext, Space } from "@/lib/types";
@@ -28,6 +29,12 @@ interface SpaceChatViewProps {
   currentPersona: { name: string; role: string };
   activeThreadId: string | null;
   draftAppendToken?: { id: number; mention: string } | null;
+  autoReplyAgents: boolean;
+  onToggleAutoReply: () => void;
+  autoRespondingPods: string[];
+  useLocalCli: boolean;
+  onToggleUseLocalCli: () => void;
+  hasLocalCli: boolean;
   onOpenThread: (messageId: string) => void;
   onSendMessage: (body: string) => Promise<void>;
   onRunAgentResponse: (nodeId: string, parentMessageId: string) => Promise<void>;
@@ -43,6 +50,12 @@ export function SpaceChatView({
   currentPersona,
   activeThreadId,
   draftAppendToken,
+  autoReplyAgents,
+  onToggleAutoReply,
+  autoRespondingPods,
+  useLocalCli,
+  onToggleUseLocalCli,
+  hasLocalCli,
   onOpenThread,
   onSendMessage,
   onRunAgentResponse,
@@ -79,9 +92,21 @@ export function SpaceChatView({
       sub: "Orchestrator Hub · Rules & Handoffs",
       type: "brain" as const,
     },
+    ...nodes
+      .filter((n) => Boolean(n.repoPath))
+      .map((n) => ({
+        label: n.name,
+        sub: `${n.activeAgent.replace(/\s*\(MCP\)$/i, "")} · Live Disk Repo`,
+        type: "agent" as const,
+      })),
     ...nodes.map((n) => ({
       label: n.activeAgent.replace(/\s*\(MCP\)$/i, ""),
       sub: `${n.humanOwner} · ${n.name}`,
+      type: "agent" as const,
+    })),
+    ...nodes.map((n) => ({
+      label: n.name,
+      sub: `${n.humanOwner} · ${n.activeAgent.replace(/\s*\(MCP\)$/i, "")}`,
       type: "agent" as const,
     })),
     ...nodes.map((n) => ({
@@ -142,20 +167,40 @@ export function SpaceChatView({
 
   const findPendingMentionedPod = (msg: ChatMessage): DomainNode | null => {
     if (msg.authorType !== "human" || msg.mentions.length === 0) return null;
-    for (const mention of msg.mentions) {
-      if (mention.toLowerCase() === "baton brain") continue;
-      const pod = nodes.find((n) => {
+    const nonBrain = msg.mentions.filter(
+      (m) => m.toLowerCase() !== "baton brain"
+    );
+    if (nonBrain.length === 0) return null;
+
+    // 1. Prioritize exact pod name / id match
+    for (const mention of nonBrain) {
+      const ml = mention.toLowerCase();
+      const exactPod = nodes.find(
+        (n) => n.name.toLowerCase() === ml || n.id.toLowerCase() === ml
+      );
+      if (exactPod) {
+        const alreadyReplied = msg.replies.some((r) => r.nodeId === exactPod.id);
+        if (!alreadyReplied) return exactPod;
+      }
+    }
+
+    // 2. Fallback to agent label match (preferring disk-bound pod if multiple share an agent)
+    const sorted = [...nodes].sort(
+      (a, b) => Number(Boolean(b.repoPath)) - Number(Boolean(a.repoPath))
+    );
+    for (const mention of nonBrain) {
+      const ml = mention.toLowerCase();
+      const pod = sorted.find((n) => {
         const short = n.activeAgent.replace(/\s*\(MCP\)$/i, "").toLowerCase();
-        return (
-          short.includes(mention.toLowerCase()) ||
-          mention.toLowerCase().includes(short) ||
-          n.name.toLowerCase() === mention.toLowerCase()
-        );
+        return short.includes(ml) || ml.includes(short);
       });
       if (!pod) continue;
-      const short = pod.activeAgent.replace(/\s*\(MCP\)$/i, "").toLowerCase();
       const alreadyReplied = msg.replies.some(
-        (r) => r.nodeId === pod.id || r.authorName.toLowerCase() === short
+        (r) =>
+          r.nodeId === pod.id ||
+          (!r.nodeId &&
+            r.authorName.toLowerCase() ===
+              pod.activeAgent.replace(/\s*\(MCP\)$/i, "").toLowerCase())
       );
       if (!alreadyReplied) return pod;
     }
@@ -357,6 +402,21 @@ export function SpaceChatView({
             );
           })
         )}
+        {autoRespondingPods.length > 0 && (
+          <div className="flex items-center gap-2.5 max-w-3xl pl-11">
+            <div className="inline-flex items-center gap-2 rounded-2xl bg-[#F4F4F5] border border-black/[0.06] px-3.5 py-2 text-xs text-[#52525B]">
+              <Loader2 className="w-3.5 h-3.5 text-[#2563EB] animate-spin" />
+              <span>
+                <strong className="text-[#111114]">
+                  {autoRespondingPods.join(", ")}
+                </strong>{" "}
+                {useLocalCli
+                  ? "running real local CLI & syncing MCP…"
+                  : "scanning local files & syncing MCP…"}
+              </span>
+            </div>
+          </div>
+        )}
         <div ref={scrollEndRef} />
       </div>
 
@@ -462,8 +522,8 @@ export function SpaceChatView({
             className="w-full bg-transparent text-[13.5px] text-[#111114] placeholder-[#9898A3] focus:outline-none resize-none leading-relaxed"
           />
 
-          <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between pt-1 gap-2">
+            <div className="flex items-center gap-1 flex-wrap">
               <button
                 type="button"
                 onClick={() => {
@@ -488,13 +548,55 @@ export function SpaceChatView({
               >
                 <AtSign className="w-4 h-4" />
               </button>
+
+              <button
+                type="button"
+                onClick={onToggleAutoReply}
+                title={
+                  autoReplyAgents
+                    ? "Auto-reply ON: @mentioned agents immediately inspect local disk files & reply in thread. Click to pause for external MCP / baton connect daemon."
+                    : "Auto-reply OFF: @mentions stay queued in MCP inbox until Run Agent Now or external MCP / baton connect replies."
+                }
+                className={`ml-1 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  autoReplyAgents
+                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
+                    : "bg-[#F4F4F5] border-black/[0.06] text-[#6E6E77] hover:text-[#111114]"
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    autoReplyAgents ? "bg-[#2563EB]" : "bg-[#9898A3]"
+                  }`}
+                />
+                <span>Auto-reply @agents</span>
+              </button>
+
+              {hasLocalCli && (
+                <button
+                  type="button"
+                  onClick={onToggleUseLocalCli}
+                  title={
+                    useLocalCli
+                      ? "Real Local CLI ON: invokes installed claude / codex / gemini binary inside the repo."
+                      : "Real Local CLI OFF (Fast): uses live disk code scan + configured API key. Click to run real local claude / codex / gemini CLI."
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer ${
+                    useLocalCli
+                      ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
+                      : "bg-[#F4F4F5] border-black/[0.06] text-[#6E6E77] hover:text-[#111114]"
+                  }`}
+                >
+                  <Terminal className="w-3 h-3" />
+                  <span>Local CLI{useLocalCli ? " ON" : ""}</span>
+                </button>
+              )}
             </div>
 
             <button
               type="submit"
               disabled={sending || !draft.trim()}
               aria-label="Send message"
-              className="w-7 h-7 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+              className="w-7 h-7 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
             >
               <ArrowUp className="w-4 h-4" />
             </button>

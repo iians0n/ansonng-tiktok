@@ -720,4 +720,119 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       mcpProc.kill("SIGTERM");
     }
   });
+
+  test("Real local disk repos: 1-click connect, safe file reading + path-traversal blocking, live disk edit code scanning, and baton connect --once daemon", async () => {
+    await apiPost("/api/reset", { seedProfile: "real_repos" });
+
+    // 1. 1-click create & connect 2 real Git repos on disk
+    const connectRes = await apiPost("/api/repos/connect", { createDemo: true });
+    assert.equal(connectRes.status, 200);
+    assert.equal(connectRes.json.connected.length, 2);
+
+    const sessionVault = connectRes.json.connected.find(
+      (c) => c.node.id === "session-vault"
+    );
+    assert.ok(sessionVault, "session-vault must be connected");
+    assert.ok(sessionVault.repoPath.endsWith("/session-vault"));
+    assert.ok(fs.existsSync(path.join(sessionVault.repoPath, ".mcp.json")));
+    assert.ok(fs.existsSync(path.join(sessionVault.repoPath, "CLAUDE.md")));
+    assert.ok(
+      fs.existsSync(path.join(sessionVault.repoPath, ".baton", "SKILL.md"))
+    );
+
+    // 2. Live file listing & reading + strict path-traversal rejection
+    const listRes = await apiGet("/api/repos/files?nodeId=session-vault");
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.json.connectedOnDisk, true);
+    assert.ok(listRes.json.files.includes("src/sessions/store.ts"));
+
+    const fileRes = await apiGet(
+      "/api/repos/files?nodeId=session-vault&path=src/sessions/store.ts"
+    );
+    assert.equal(fileRes.status, 200);
+    assert.ok(fileRes.json.file.content.includes("getSessionRegion"));
+
+    const traversalRes = await apiGet(
+      "/api/repos/files?nodeId=session-vault&path=../../etc/passwd"
+    );
+    assert.equal(
+      traversalRes.status,
+      404,
+      "Path traversal outside repoPath MUST be rejected"
+    );
+
+    // 3. Edit real file on disk -> prove agent-respond scans LIVE edited disk code (never stale cache)
+    const storeFile = path.join(
+      sessionVault.repoPath,
+      "src",
+      "sessions",
+      "store.ts"
+    );
+    const originalStore = fs.readFileSync(storeFile, "utf8");
+    try {
+      fs.writeFileSync(
+        storeFile,
+        `${originalStore}\nexport const MAX_SESSION_TTL = 7200;\n`,
+        "utf8"
+      );
+
+      const askMsg = await apiPost("/api/spaces/messages", {
+        spaceId: "space-checkout",
+        authorType: "human",
+        authorName: "Priya Nair",
+        body: "@Session Vault What value is MAX_SESSION_TTL in store.ts right now?",
+      });
+      assert.equal(askMsg.status, 200);
+      assert.deepEqual(askMsg.json.mentionedNodeIds, ["session-vault"]);
+
+      // 4. PM bumps a rule -> run `baton connect <repoDir> --url <BASE_URL> --once`
+      //    Proves daemon auto-updates CLAUDE.md on disk to v5 AND answers the live Space @mention from edited disk code!
+      const ruleBump = await apiPost("/api/admin/rules", {
+        action: "add",
+        rule: "Session TTL must never exceed 7200s across EU pods.",
+        severity: "hard",
+        adminName: "Alex (PM)",
+      });
+      assert.equal(ruleBump.status, 200);
+      assert.equal(ruleBump.json.globalContext.contextVersion, 5);
+
+      const bridgeOut = execFileSync(
+        process.execPath,
+        [
+          CLI_PATH,
+          "connect",
+          sessionVault.repoPath,
+          "--url",
+          BASE_URL,
+          "--once",
+        ],
+        { encoding: "utf8" }
+      );
+      assert.ok(bridgeOut.includes("Synced PM Rules v5 onto disk"));
+      assert.ok(bridgeOut.includes("Replied in thread"));
+
+      const updatedClaudeMd = fs.readFileSync(
+        path.join(sessionVault.repoPath, "CLAUDE.md"),
+        "utf8"
+      );
+      assert.ok(
+        updatedClaudeMd.includes("Session TTL must never exceed 7200s"),
+        "baton connect must automatically rewrite local CLAUDE.md with new PM rules"
+      );
+
+      const stateAfter = (await apiGet("/api/state")).json;
+      const answeredThread = stateAfter.chatMessages.find(
+        (m) => m.id === askMsg.json.message.id
+      );
+      assert.ok(answeredThread);
+      assert.equal(answeredThread.replies.length, 1);
+      assert.ok(
+        answeredThread.replies[0].body.includes("src/sessions/store.ts") &&
+          answeredThread.replies[0].body.includes("MAX_SESSION_TTL = 7200"),
+        `Expected live disk match citing edited MAX_SESSION_TTL = 7200, got: ${answeredThread.replies[0].body}`
+      );
+    } finally {
+      fs.writeFileSync(storeFile, originalStore, "utf8");
+    }
+  });
 });

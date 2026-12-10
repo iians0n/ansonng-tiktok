@@ -170,6 +170,7 @@ const INLINE_COMMENT_INTENT_REGEX =
 const KNOWN_COMMANDS = new Set([
   "init",
   "join",
+  "connect",
   "status",
   "handoff",
   "dead-end",
@@ -187,8 +188,12 @@ ${ANSI.bold}One-Time Zero-Friction Setup:${ANSI.reset}
   ${ANSI.cyan}baton init${ANSI.reset} [repo-path]          Connect repo to Brain, wire .mcp.json + .cursor/mcp.json, & install Agent Skill
   ${ANSI.dim}                                 (Alias: \`baton join\`. After init, agents call MCP tools autonomously — zero CLI commands needed!)${ANSI.reset}
 
+${ANSI.bold}Live Local Agent Bridge Daemon:${ANSI.reset}
+  ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Stay connected to Baton Brain: auto-sync local skill files when PM rules change,
+  ${ANSI.dim}                                 and auto-answer @mentions & peer questions from live disk code (add --live-cli to run claude/codex/gemini).${ANSI.reset}
+
 ${ANSI.bold}Optional Utilities:${ANSI.reset}
-  ${ANSI.cyan}baton mcp${ANSI.reset}                       Start autonomous 7-tool stdio MCP server for Claude/Cursor/Codex/Antigravity
+  ${ANSI.cyan}baton mcp${ANSI.reset}                       Start autonomous 8-tool stdio MCP server for Claude/Cursor/Codex/Antigravity
   ${ANSI.cyan}baton mcp-config${ANSI.reset}                Print ready-to-paste MCP client configuration JSON
   ${ANSI.cyan}baton status${ANSI.reset} [repo-path]        Inspect pod rule sync version, open peer questions & parallel pods
   ${ANSI.cyan}baton handoff${ANSI.reset} [nodeId]          Compile Dual-Mode Handoff (--human | --agent | --copy | --write)
@@ -200,6 +205,9 @@ ${ANSI.bold}Common Options:${ANSI.reset}
   --agent <name>       Active coding agent label (default: "Claude Code (MCP)")
   --owner <name>       Override git user.name
   --mode <mode>        auto | replay | live
+  --live-cli           (connect) Invoke real installed local CLI (claude / codex / gemini) to answer @mentions
+  --once               (connect) Run a single sync + inbox reply cycle and exit
+  --interval <ms>      (connect) Polling interval in milliseconds (default: 2000)
   --no-agent-files     Skip writing CLAUDE.md / AGENTS.md / .cursor/rules/baton.mdc & MCP configs
   --dry-run            (init) Print extracted IntentSnapshot JSON without syncing
 `);
@@ -233,6 +241,9 @@ function parseCli(argv) {
     author: null,
     dryRun: false,
     noAgentFiles: false,
+    liveCli: false,
+    once: false,
+    intervalMs: 2000,
     human: false,
     agentFormat: false,
     copy: false,
@@ -252,6 +263,13 @@ function parseCli(argv) {
       opts.mode = "live";
     } else if (arg === "--replay") {
       opts.mode = "replay";
+    } else if (arg === "--live-cli") {
+      opts.liveCli = true;
+    } else if (arg === "--once") {
+      opts.once = true;
+    } else if (arg === "--interval" && rest[i + 1]) {
+      const parsed = Number.parseInt(rest[++i], 10);
+      if (Number.isFinite(parsed) && parsed >= 500) opts.intervalMs = parsed;
     } else if (arg === "--agent" && command === "handoff") {
       opts.agentFormat = true;
     } else if (arg === "--agent" && rest[i + 1]) {
@@ -809,6 +827,7 @@ async function runInit(opts) {
 
   const snapshot = {
     repoName,
+    repoPath: targetDir,
     owner,
     branch,
     directoryTree: directoryTree.slice(0, 180),
@@ -876,8 +895,204 @@ async function runInit(opts) {
     `${ANSI.bold}You are done — zero more CLI commands required!${ANSI.reset}`
   );
   console.log(
-    `${ANSI.dim}Open Claude Code, Cursor, Codex, or Antigravity in this repo. Your agent now has the Baton MCP server + autonomous skill and will automatically sync PM rules, talk to parallel peer pods, and update the Brain in real time.${ANSI.reset}\n`
+    `${ANSI.dim}Open Claude Code, Cursor, Codex, or Antigravity in this repo. Your agent now has the Baton MCP server + autonomous skill and will automatically sync PM rules, talk to parallel peer pods, and update the Brain in real time.${ANSI.reset}`
   );
+  console.log(
+    `${ANSI.dim}Tip: Run \`baton connect .\` (or \`baton connect . --live-cli\`) to keep this repo live-synced and auto-reply to @mentions in Baton Spaces.${ANSI.reset}\n`
+  );
+  return { node: data.node, serverUrl, targetDir };
+}
+
+/* =========================================================================
+   COMMAND: baton connect (live local bridge daemon)
+   ========================================================================= */
+async function runConnect(opts) {
+  let { targetDir, localState, serverUrl, nodeId } = resolveTargetAndServer(opts);
+  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+    console.error(`${ANSI.red}✗ Target directory not found:${ANSI.reset} ${targetDir}`);
+    process.exit(1);
+  }
+
+  // Ensure repo is initialized & registered on the target Baton server
+  if (!localState || !localState.nodeId) {
+    console.log(
+      `${ANSI.dim}No .baton/state.json found — running one-time \`baton init\` first...${ANSI.reset}\n`
+    );
+    const initResult = await runInit(opts);
+    if (initResult?.node?.id) {
+      nodeId = initResult.node.id;
+      localState = readLocalState(targetDir);
+    }
+  } else {
+    // Check if the pod exists on the server (e.g. after workspace reset); re-init automatically if 404
+    try {
+      const probe = await fetch(
+        `${serverUrl}/api/context/${encodeURIComponent(nodeId)}`,
+        { signal: AbortSignal.timeout(8_000) }
+      );
+      if (probe.status === 404) {
+        console.log(
+          `${ANSI.amber}↻ Pod '${nodeId}' not yet on ${serverUrl} — re-registering via \`baton init\`...${ANSI.reset}\n`
+        );
+        const initResult = await runInit(opts);
+        if (initResult?.node?.id) {
+          nodeId = initResult.node.id;
+          localState = readLocalState(targetDir);
+        }
+      }
+    } catch {
+      console.error(
+        `${ANSI.red}✗ Could not reach Baton Brain at ${serverUrl}.${ANSI.reset}\n  Start the server first: ${ANSI.cyan}npm run dev${ANSI.reset}`
+      );
+      process.exit(1);
+    }
+  }
+
+  let lastSyncedRuleVersion = localState?.contextVersion ?? 0;
+  const handledMentions = new Set();
+  const handledQuestions = new Set();
+  let stopped = false;
+
+  console.log(
+    `${ANSI.bold}${ANSI.cyan}⚡ Baton Live Bridge Connected${ANSI.reset} — ${ANSI.white}${nodeId}${ANSI.reset}`
+  );
+  console.log(
+    `   ${ANSI.gray}Repo on Disk:${ANSI.reset} ${targetDir}`
+  );
+  console.log(
+    `   ${ANSI.gray}Brain URL:${ANSI.reset}    ${serverUrl}`
+  );
+  console.log(
+    `   ${ANSI.gray}Runner Mode:${ANSI.reset}  ${
+      opts.liveCli
+        ? `${ANSI.green}Real Local CLI (claude / codex / gemini)${ANSI.reset}`
+        : `${ANSI.cyan}Live Local Disk Code Scan + Configured LLM${ANSI.reset}`
+    }`
+  );
+  if (!opts.once) {
+    console.log(
+      `   ${ANSI.dim}Watching for PM rule updates, Space @mentions, and peer questions every ${opts.intervalMs}ms (Ctrl+C to stop)...${ANSI.reset}\n`
+    );
+  }
+
+  const runCycle = async () => {
+    const syncRes = await fetchJsonOrExit(`${serverUrl}/api/mcp/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId }),
+    });
+
+    const latestVersion = syncRes.syncedRuleVersion ?? syncRes.globalContext?.contextVersion ?? 0;
+    if (syncRes.ackedNewRules || latestVersion !== lastSyncedRuleVersion) {
+      const { installedFiles } = installLocalSkillAndMcp(targetDir, {
+        node: syncRes.node,
+        globalContext: syncRes.globalContext,
+        localContextMarkdown: syncRes.localContextMarkdown,
+        serverUrl,
+        syncAgentFiles: !opts.noAgentFiles,
+      });
+      lastSyncedRuleVersion = latestVersion;
+      console.log(
+        `${ANSI.green}↻ Synced PM Rules v${latestVersion} onto disk${ANSI.reset} ${ANSI.dim}(${installedFiles.join(", ")})${ANSI.reset}`
+      );
+    }
+
+    const unreadMentions = Array.isArray(syncRes.unreadSpaceMentions)
+      ? syncRes.unreadSpaceMentions
+      : [];
+    let answeredCount = 0;
+
+    for (const mention of unreadMentions) {
+      if (handledMentions.has(mention.messageId)) continue;
+      handledMentions.add(mention.messageId);
+      console.log(
+        `${ANSI.cyan}← Space @mention from ${mention.from}:${ANSI.reset} "${mention.body.slice(0, 120)}"`
+      );
+      const replyRes = await fetchJsonOrExit(
+        `${serverUrl}/api/spaces/agent-respond`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nodeId,
+            parentMessageId: mention.messageId,
+            prompt: mention.body,
+            useLocalCli: opts.liveCli,
+          }),
+        }
+      );
+      answeredCount++;
+      console.log(
+        `${ANSI.green}→ Replied in thread${ANSI.reset} ${ANSI.dim}(${replyRes.traceLabel || "live"})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
+      );
+    }
+
+    // Handle direct peer-to-peer questions (not already triggered by a Space mention)
+    const directQuestions = (
+      Array.isArray(syncRes.inboxMessages) ? syncRes.inboxMessages : []
+    ).filter(
+      (m) =>
+        m.kind === "question" &&
+        m.toNodeId === nodeId &&
+        m.status === "open" &&
+        !String(m.subject || "").startsWith("Mentioned in Space:") &&
+        !handledQuestions.has(m.id)
+    );
+
+    for (const q of directQuestions) {
+      handledQuestions.add(q.id);
+      console.log(
+        `${ANSI.purple}← Peer question from ${q.fromPodLabel}:${ANSI.reset} "${q.subject}"`
+      );
+      const replyRes = await fetchJsonOrExit(
+        `${serverUrl}/api/spaces/agent-respond`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nodeId,
+            prompt: `${q.subject}\n${q.body}`,
+            useLocalCli: opts.liveCli,
+          }),
+        }
+      );
+      answeredCount++;
+      console.log(
+        `${ANSI.green}→ Answered peer question${ANSI.reset} ${ANSI.dim}(${replyRes.traceLabel || "live"})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
+      );
+    }
+
+    if (opts.once) {
+      console.log(
+        `${ANSI.green}✓ Single sync cycle complete${ANSI.reset} — Rules v${latestVersion} · ${answeredCount} message(s) answered.\n`
+      );
+    }
+  };
+
+  if (opts.once) {
+    await runCycle();
+    return;
+  }
+
+  const onStop = () => {
+    stopped = true;
+    console.log(`\n${ANSI.dim}Baton Live Bridge stopped.${ANSI.reset}`);
+    process.exit(0);
+  };
+  process.on("SIGINT", onStop);
+  process.on("SIGTERM", onStop);
+
+  while (!stopped) {
+    try {
+      await runCycle();
+    } catch (err) {
+      console.error(
+        `${ANSI.amber}⚠ Bridge sync retry:${ANSI.reset}`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, opts.intervalMs));
+  }
 }
 
 /* =========================================================================
@@ -1054,6 +1269,9 @@ async function main() {
     case "init":
     case "join":
       await runInit(opts);
+      break;
+    case "connect":
+      await runConnect(opts);
       break;
     case "status":
       await runStatus(opts);
