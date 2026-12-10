@@ -13,15 +13,21 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import {
-  AlertOctagon,
-  AlertTriangle,
   Check,
   Copy,
   Database,
   LayoutGrid,
+  MessageSquare,
+  Radio,
+  RefreshCw,
   Terminal,
 } from "lucide-react";
-import type { DomainNode, GlobalContext, GraphEdge } from "@/lib/types";
+import type {
+  DomainNode,
+  GlobalContext,
+  GraphEdge,
+  PeerMessage,
+} from "@/lib/types";
 import {
   OrchestratorBrainNode,
   type OrchestratorBrainData,
@@ -36,11 +42,14 @@ interface DynamicGraphViewProps {
   globalContext: GlobalContext;
   domainNodes: DomainNode[];
   graphEdges: GraphEdge[];
+  messages: PeerMessage[];
   selectedNodeId: string | null;
   onSelectNode: (
     nodeId: string,
-    initialTab?: "overview" | "handoff" | "snapshot"
+    initialTab?: "overview" | "comms" | "handoff"
   ) => void;
+  onOpenRelay: () => void;
+  onSyncAllPodsViaMcp: () => Promise<void>;
   onResetToSeeded: () => void;
 }
 
@@ -77,30 +86,34 @@ function getDefaultPosition(
   if (nodeId === "orchestrator-brain") {
     return { x: 0, y: 0 };
   }
-  const brainCenter = { x: 150, y: 105 };
-  const radiusX = totalCount <= 4 ? 410 : totalCount <= 6 ? 450 : 510;
-  const radiusY = totalCount <= 4 ? 275 : totalCount <= 6 ? 305 : 345;
+  const brainCenter = { x: 154, y: 108 };
+  const radiusX = totalCount <= 4 ? 430 : totalCount <= 6 ? 470 : 530;
+  const radiusY = totalCount <= 4 ? 285 : totalCount <= 6 ? 315 : 355;
   const angle = (index / Math.max(totalCount, 1)) * Math.PI * 2 - Math.PI / 2;
   const cx = brainCenter.x + Math.cos(angle) * radiusX;
   const cy = brainCenter.y + Math.sin(angle) * radiusY;
-  return { x: Math.round(cx - 136), y: Math.round(cy - 93) };
+  return { x: Math.round(cx - 141), y: Math.round(cy - 98) };
 }
 
 function getNodeCenter(nodeId: string, pos: { x: number; y: number }) {
   return nodeId === "orchestrator-brain"
-    ? { x: pos.x + 150, y: pos.y + 105 }
-    : { x: pos.x + 136, y: pos.y + 93 };
+    ? { x: pos.x + 154, y: pos.y + 108 }
+    : { x: pos.x + 141, y: pos.y + 98 };
 }
 
 export function DynamicGraphView({
   globalContext,
   domainNodes,
   graphEdges,
+  messages,
   selectedNodeId,
   onSelectNode,
+  onOpenRelay,
+  onSyncAllPodsViaMcp,
   onResetToSeeded,
 }: DynamicGraphViewProps) {
   const [copiedCli, setCopiedCli] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
   const [hasCustomLayout, setHasCustomLayout] = useState(false);
   const draggedPositionsRef = useRef<Map<string, { x: number; y: number }>>(
     new Map()
@@ -113,13 +126,22 @@ export function DynamicGraphView({
     };
   }, []);
 
-  const syncedCount = domainNodes.filter((n) => n.status === "synced").length;
-  const pausedNodes = domainNodes.filter((n) => n.status === "paused");
-  const softConflictNodes = domainNodes.filter((n) => n.status === "conflict");
-  const impactedNodes = [...pausedNodes, ...softConflictNodes];
-  const pendingCount = domainNodes.filter(
-    (n) => n.status === "pending_review"
-  ).length;
+  const openQuestions = useMemo(
+    () => messages.filter((m) => m.status === "open"),
+    [messages]
+  );
+
+  const pendingRuleNodes = useMemo(
+    () =>
+      domainNodes.filter(
+        (n) =>
+          n.status === "rule_update" ||
+          n.ackedContextVersion < globalContext.contextVersion
+      ),
+    [domainNodes, globalContext.contextVersion]
+  );
+
+  const syncedCount = domainNodes.length - pendingRuleNodes.length;
 
   const buildNodes = useCallback((): Node[] => {
     const count = domainNodes.length;
@@ -137,9 +159,8 @@ export function DynamicGraphView({
           globalContext,
           totalNodes: count,
           syncedCount,
-          pausedCount: pausedNodes.length,
-          softConflictCount: softConflictNodes.length,
-          pendingCount,
+          pendingRuleCount: pendingRuleNodes.length,
+          openQuestionsCount: openQuestions.length,
           selected: selectedNodeId === "orchestrator-brain",
         } satisfies OrchestratorBrainData,
       },
@@ -149,6 +170,9 @@ export function DynamicGraphView({
       const pos =
         draggedPositionsRef.current.get(dNode.id) ||
         getDefaultPosition(dNode.id, index, count);
+      const openPeerCount = openQuestions.filter(
+        (m) => m.toNodeId === dNode.id || m.fromNodeId === dNode.id
+      ).length;
 
       nodes.push({
         id: dNode.id,
@@ -157,14 +181,10 @@ export function DynamicGraphView({
         draggable: true,
         data: {
           domainNode: dNode,
+          latestRuleVersion: globalContext.contextVersion,
+          openPeerCount,
           selected: selectedNodeId === dNode.id,
-          onQuickHandoff: (id: string) =>
-            onSelectNode(
-              id,
-              dNode.status === "paused" || dNode.status === "conflict"
-                ? "overview"
-                : "handoff"
-            ),
+          onQuickAction: (id, tab) => onSelectNode(id, tab),
         } satisfies DomainServiceNodeData,
       });
     });
@@ -175,15 +195,13 @@ export function DynamicGraphView({
     domainNodes,
     selectedNodeId,
     syncedCount,
-    pausedNodes.length,
-    softConflictNodes.length,
-    pendingCount,
+    pendingRuleNodes.length,
+    openQuestions,
     onSelectNode,
   ]);
 
   const [flowNodes, setFlowNodes] = useState<Node[]>(() => buildNodes());
 
-  // Sync server data & selection into React Flow nodes while preserving dragged positions
   useEffect(() => {
     const validIds = new Set([
       "orchestrator-brain",
@@ -228,7 +246,8 @@ export function DynamicGraphView({
     for (const n of flowNodes) {
       centerMap.set(n.id, getNodeCenter(n.id, n.position));
     }
-    const fallbackCenter = { x: 150, y: 105 };
+    const fallbackCenter = { x: 154, y: 108 };
+    const brainCenter = centerMap.get("orchestrator-brain") || fallbackCenter;
 
     return graphEdges.map((edge) => {
       const sPos = centerMap.get(edge.source) || fallbackCenter;
@@ -243,18 +262,21 @@ export function DynamicGraphView({
         targetHandle,
         type: "batonEdge",
         zIndex:
-          edge.status === "paused"
+          edge.status === "peer_open"
             ? 25
-            : edge.status === "conflict"
+            : edge.status === "rule_update"
               ? 20
-              : edge.kind === "orchestrator"
-                ? 10
-                : 5,
+              : edge.kind === "peer_message"
+                ? 15
+                : edge.kind === "orchestrator"
+                  ? 10
+                  : 5,
         data: {
           kind: edge.kind,
           status: edge.status,
           direction: edge.direction,
           label: edge.label,
+          brainCenter,
         } satisfies BatonEdgeData,
       };
     });
@@ -262,7 +284,7 @@ export function DynamicGraphView({
 
   const handleCopyCli = () => {
     navigator.clipboard
-      ?.writeText("npm run join -- ./path/to/your-repo")
+      ?.writeText("baton init .")
       .then(() => {
         setCopiedCli(true);
         if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
@@ -271,6 +293,15 @@ export function DynamicGraphView({
       .catch(() => {
         // clipboard unavailable
       });
+  };
+
+  const handleTriggerSyncAll = async () => {
+    setSyncingAll(true);
+    try {
+      await onSyncAllPodsViaMcp();
+    } finally {
+      setSyncingAll(false);
+    }
   };
 
   return (
@@ -283,7 +314,7 @@ export function DynamicGraphView({
         onNodesChange={onNodesChange}
         onNodeClick={(_, node) => onSelectNode(node.id, "overview")}
         fitView
-        fitViewOptions={{ padding: 0.28, maxZoom: 1.0 }}
+        fitViewOptions={{ padding: 0.34, maxZoom: 0.96 }}
         minZoom={0.35}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
@@ -303,84 +334,83 @@ export function DynamicGraphView({
             if (node.id === "orchestrator-brain") return "#25F4EE";
             const d = (node.data as unknown as DomainServiceNodeData)?.domainNode;
             if (!d) return "#2F2F2F";
-            if (d.status === "paused") return "#FE2C55";
-            if (d.status === "conflict" || d.status === "pending_review")
+            if (
+              d.status === "rule_update" ||
+              d.ackedContextVersion < globalContext.contextVersion
+            ) {
               return "#F59E0B";
+            }
+            if (d.status === "needs_input") return "#A855F7";
             return "#25F4EE";
           }}
           maskColor="rgba(1, 1, 1, 0.72)"
         />
       </ReactFlow>
 
-      {/* Active Blast-Radius / Advisory Conflict HUD (Slim Top-Center Banner) */}
-      {impactedNodes.length > 0 && (
-        <div
-          className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[82vw] rounded-xl backdrop-blur-md border px-3.5 py-2 flex flex-wrap items-center gap-2.5 ${
-            pausedNodes.length > 0
-              ? "bg-[#1a0b0e]/95 border-[#FE2C55]/65 shadow-[0_8px_28px_rgba(254,44,85,0.3)]"
-              : "bg-[#1f1709]/95 border-[#F59E0B]/65 shadow-[0_8px_28px_rgba(245,158,11,0.22)]"
-          }`}
-        >
-          <div
-            className={`flex items-center gap-1.5 text-[11.5px] font-mono font-bold whitespace-nowrap ${
-              pausedNodes.length > 0 ? "text-[#FE2C55]" : "text-[#F59E0B]"
-            }`}
-          >
-            {pausedNodes.length > 0 ? (
-              <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            )}
+      {/* Live Top-Center HUD: PM Rule Broadcast Sync OR Open Peer Q&A */}
+      {pendingRuleNodes.length > 0 ? (
+        <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 max-w-[90vw] rounded-full backdrop-blur-md border bg-[#1f1709]/95 border-[#F59E0B]/65 shadow-[0_8px_28px_rgba(245,158,11,0.22)] px-3.5 py-1.5 flex items-center gap-2.5 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#F59E0B] shrink-0">
+            <Radio className="w-3.5 h-3.5 shrink-0" />
             <span>
-              {pausedNodes.length > 0
-                ? `BLAST RADIUS: ${pausedNodes.length}/${domainNodes.length} AUTO-PAUSED`
-                : `SOFT CONFLICTS: ${softConflictNodes.length}/${domainNodes.length} FLAGGED`}
+              PM RULES v{globalContext.contextVersion} BROADCAST —{" "}
+              {pendingRuleNodes.length}/{domainNodes.length} AWAITING MCP SYNC
             </span>
           </div>
-          <span
-            className={`h-3.5 w-px hidden sm:inline ${
-              pausedNodes.length > 0 ? "bg-[#FE2C55]/35" : "bg-[#F59E0B]/35"
-            }`}
-          />
-          <div className="flex flex-wrap items-center gap-1.5">
-            {impactedNodes.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => onSelectNode(n.id, "overview")}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold text-white border transition-colors cursor-pointer ${
-                  n.status === "paused"
-                    ? "bg-[#FE2C55]/20 hover:bg-[#FE2C55]/35 border-[#FE2C55]/50"
-                    : "bg-[#F59E0B]/20 hover:bg-[#F59E0B]/35 border-[#F59E0B]/50"
-                }`}
-              >
-                Reconcile {n.name} →
-              </button>
-            ))}
-          </div>
+          <span className="h-3.5 w-px bg-[#F59E0B]/35 shrink-0 hidden sm:inline" />
+          <button
+            type="button"
+            disabled={syncingAll}
+            onClick={() => void handleTriggerSyncAll()}
+            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F59E0B] hover:bg-[#fbbf24] text-black text-[11px] font-mono font-bold cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${syncingAll ? "animate-spin" : ""}`} />
+            <span>Simulate Autonomous MCP Sync (ACK All)</span>
+          </button>
         </div>
-      )}
+      ) : openQuestions.length > 0 ? (
+        <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 max-w-[90vw] rounded-full backdrop-blur-md border bg-[#190f24]/95 border-[#A855F7]/60 shadow-[0_8px_28px_rgba(168,85,247,0.24)] px-3.5 py-1.5 flex items-center gap-2.5 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#D8B4FE] shrink-0">
+            <MessageSquare className="w-3.5 h-3.5 shrink-0 text-[#A855F7]" />
+            <span>
+              {openQuestions.length} OPEN PEER Q&amp;A
+            </span>
+          </div>
+          <span className="h-3.5 w-px bg-[#A855F7]/35 shrink-0 hidden sm:inline" />
+          <span className="text-[11px] text-[#E9D5FF] truncate max-w-[260px] md:max-w-[340px]">
+            {openQuestions[0].subject.replace(/`/g, "")}
+          </span>
+          <button
+            type="button"
+            onClick={onOpenRelay}
+            className="shrink-0 px-2.5 py-0.5 rounded-full bg-[#A855F7]/25 hover:bg-[#A855F7]/40 border border-[#A855F7]/60 text-[11px] font-mono font-bold text-white cursor-pointer"
+          >
+            Open Agent Relay →
+          </button>
+        </div>
+      ) : null}
 
       {/* Empty Clean-Slate Onboarding Overlay */}
       {domainNodes.length === 0 && (
         <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-20 w-[460px] max-w-[92vw] rounded-2xl bg-[#121212]/95 border border-[#2F2F2F] p-5 shadow-2xl backdrop-blur-md">
           <div className="flex items-center gap-2 text-sm font-semibold text-white mb-1.5">
             <Terminal className="w-4 h-4 text-[#25F4EE]" />
-            <span>Clean Slate — Ready for Real CLI Onboarding</span>
+            <span>Clean Slate — Wire Any Repo in One Command</span>
           </div>
           <p className="text-xs text-[#A3A3A3] leading-relaxed mb-3">
-            Run this command from the Baton directory pointing at any local
-            repository. A live node will materialize around the Brain within 2
-            seconds.
+            Run <code className="font-mono text-[#25F4EE]">baton init .</code>{" "}
+            inside any repository to auto-wire{" "}
+            <code className="font-mono">.mcp.json</code> and install the
+            autonomous Baton Agent Skill. No further CLI commands needed.
           </p>
           <div className="flex items-center justify-between gap-2 rounded-lg bg-[#080808] border border-[#2F2F2F] px-3 py-2 font-mono text-xs text-[#25F4EE] mb-3">
-            <span className="truncate">npm run join -- ./path/to/your-repo</span>
+            <span className="truncate">baton init .</span>
             <button
               type="button"
               onClick={handleCopyCli}
               className="shrink-0 p-1 rounded hover:bg-[#222222] text-[#A3A3A3] hover:text-white cursor-pointer"
               title="Copy command"
-              aria-label="Copy CLI join command"
+              aria-label="Copy baton init command"
             >
               {copiedCli ? (
                 <Check className="w-3.5 h-3.5 text-[#25F4EE]" />
@@ -395,24 +425,24 @@ export function DynamicGraphView({
             className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#222222] hover:bg-[#2c2c2c] border border-[#2F2F2F] text-xs font-medium text-white transition-colors cursor-pointer"
           >
             <Database className="w-3.5 h-3.5 text-[#25F4EE]" />
-            <span>Or Load 5-Service Seeded Baseline</span>
+            <span>Or Load 5-Pod Parallel Baseline</span>
           </button>
         </div>
       )}
 
-      {/* Compact Telemetry Legend + Optional Reset Layout Button (Bottom-Center) */}
+      {/* Bottom Legend */}
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-4 px-3.5 py-1.5 rounded-full bg-[#121212]/90 border border-[#2F2F2F] backdrop-blur-md text-[11px] font-mono text-[#A3A3A3]">
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="w-2 h-2 rounded-full bg-[#25F4EE]" />
-          <span>Synced (Inward)</span>
+          <span>MCP Synced</span>
         </span>
         <span className="flex items-center gap-1.5 whitespace-nowrap">
-          <span className="w-2 h-2 rounded-full bg-[#FE2C55]" />
-          <span>Paused (Hard Blast)</span>
+          <span className="w-2 h-2 rounded-full bg-[#A855F7]" />
+          <span>Peer Agent Q&A</span>
         </span>
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
-          <span>Review / Soft Conflict</span>
+          <span>PM Rule Broadcast</span>
         </span>
         {hasCustomLayout && (
           <>

@@ -4,12 +4,14 @@ import React, { useState } from "react";
 import {
   Activity,
   Ban,
+  Bot,
   CheckCircle2,
-  PauseOctagon,
+  Cpu,
+  MessageSquare,
   RotateCcw,
+  Shield,
   Sparkles,
   Terminal,
-  Zap,
 } from "lucide-react";
 import type { ActivityEvent, ActivityEventType, DomainNode } from "@/lib/types";
 
@@ -21,21 +23,22 @@ interface ActivityLedgerViewProps {
 
 type FilterKey =
   | "all"
-  | "onboard"
-  | "conflicts"
-  | "reconciled"
+  | "peer_comms"
+  | "mcp"
+  | "rules"
   | "handoff"
   | "dead_ends";
 
 const EVENT_ICON: Record<ActivityEventType, React.ReactNode> = {
   onboard: <Terminal className="w-4 h-4 text-[#25F4EE]" />,
-  conflict_injected: <Zap className="w-4 h-4 text-[#FE2C55]" />,
-  agent_paused: <PauseOctagon className="w-4 h-4 text-[#FE2C55]" />,
-  reconciled: <CheckCircle2 className="w-4 h-4 text-[#25F4EE]" />,
+  mcp_sync: <Cpu className="w-4 h-4 text-[#25F4EE]" />,
+  agent_update: <Bot className="w-4 h-4 text-[#25F4EE]" />,
+  peer_question: <MessageSquare className="w-4 h-4 text-[#A855F7]" />,
+  peer_reply: <CheckCircle2 className="w-4 h-4 text-[#25F4EE]" />,
+  rule_updated: <Shield className="w-4 h-4 text-[#F59E0B]" />,
   handoff_compiled: <Sparkles className="w-4 h-4 text-[#25F4EE]" />,
   workspace_reset: <RotateCcw className="w-4 h-4 text-[#A3A3A3]" />,
-  node_approved: <CheckCircle2 className="w-4 h-4 text-[#25F4EE]" />,
-  ruled_out_added: <Ban className="w-4 h-4 text-[#F59E0B]" />,
+  ruled_out_added: <Ban className="w-4 h-4 text-[#FE2C55]" />,
 };
 
 export function ActivityLedgerView({
@@ -48,11 +51,13 @@ export function ActivityLedgerView({
 
   const filteredEvents = events.filter((e) => {
     if (filter === "all") return true;
-    if (filter === "onboard")
-      return e.type === "onboard" || e.type === "node_approved";
-    if (filter === "conflicts")
-      return e.type === "conflict_injected" || e.type === "agent_paused";
-    if (filter === "reconciled") return e.type === "reconciled";
+    if (filter === "peer_comms")
+      return e.type === "peer_question" || e.type === "peer_reply";
+    if (filter === "mcp")
+      return (
+        e.type === "mcp_sync" || e.type === "agent_update" || e.type === "onboard"
+      );
+    if (filter === "rules") return e.type === "rule_updated";
     if (filter === "handoff") return e.type === "handoff_compiled";
     if (filter === "dead_ends") return e.type === "ruled_out_added";
     return true;
@@ -64,11 +69,11 @@ export function ActivityLedgerView({
         <div>
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
             <Activity className="w-4 h-4 text-[#25F4EE]" />
-            <span>Governance & Decision Activity Ledger</span>
+            <span>Autonomous MCP & Multi-Pod Activity Ledger</span>
           </h2>
           <p className="text-[11.5px] text-[#A3A3A3] mt-0.5">
-            Immutable audit trail of CLI onboards, blast-radius auto-pauses,
-            human re-alignment approvals, dead ends, and compiled handoffs.
+            Real-time audit log of MCP context syncs, agent updates, cross-pod
+            peer Q&As, PM global rule broadcasts, dead ends, and handoffs.
           </p>
         </div>
 
@@ -76,9 +81,9 @@ export function ActivityLedgerView({
           {(
             [
               { key: "all", label: "All" },
-              { key: "onboard", label: "CLI Onboards" },
-              { key: "conflicts", label: "Conflicts & Pauses" },
-              { key: "reconciled", label: "Reconciliations" },
+              { key: "peer_comms", label: "Peer Comms" },
+              { key: "mcp", label: "MCP Sync & Updates" },
+              { key: "rules", label: "PM Rules" },
               { key: "handoff", label: "Handoffs" },
               { key: "dead_ends", label: "Dead Ends" },
             ] as const
@@ -107,27 +112,33 @@ export function ActivityLedgerView({
             </div>
           ) : (
             filteredEvents.map((evt) => {
-              const isAlert =
-                evt.type === "conflict_injected" || evt.type === "agent_paused";
+              const isRule = evt.type === "rule_updated";
+              const isPeer = evt.type === "peer_question";
 
               return (
                 <div
                   key={evt.id}
                   className={`rounded-xl border p-4 transition-colors ${
-                    isAlert
-                      ? "bg-[#1a0d10] border-[#FE2C55]/45"
-                      : "bg-[#121212] border-[#2F2F2F]"
+                    isRule
+                      ? "bg-[#1a150b] border-[#F59E0B]/45"
+                      : isPeer
+                        ? "bg-[#16101f] border-[#A855F7]/45"
+                        : "bg-[#121212] border-[#2F2F2F]"
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <div
                       className={`w-8 h-8 rounded-lg shrink-0 flex items-center justify-center border ${
-                        isAlert
-                          ? "bg-[#FE2C55]/15 border-[#FE2C55]/40"
-                          : "bg-[#1c1c1c] border-[#2F2F2F]"
+                        isRule
+                          ? "bg-[#F59E0B]/15 border-[#F59E0B]/40"
+                          : isPeer
+                            ? "bg-[#A855F7]/15 border-[#A855F7]/40"
+                            : "bg-[#1c1c1c] border-[#2F2F2F]"
                       }`}
                     >
-                      {EVENT_ICON[evt.type]}
+                      {EVENT_ICON[evt.type] || (
+                        <Activity className="w-4 h-4 text-[#25F4EE]" />
+                      )}
                     </div>
 
                     <div className="flex-1 min-w-0">
@@ -140,7 +151,7 @@ export function ActivityLedgerView({
                             <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40">
                               {evt.detail.includes("LOCAL DETERMINISTIC")
                                 ? "[OFFLINE SYNTHESIS]"
-                                : "[REPLAYED REAL RUN]"}
+                                : "[REPLAYED RUN]"}
                             </span>
                           )}
                           <span className="text-[10.5px] font-mono text-[#737373]">
@@ -150,16 +161,13 @@ export function ActivityLedgerView({
                       </div>
 
                       <p className="text-xs text-[#b8b8b8] leading-relaxed mb-2.5">
-                        {evt.replayed
-                          ? evt.detail
-                              .replace(/\[REPLAYED REAL RUN\]\s*•?\s*/g, "")
-                              .trim()
-                          : evt.detail}
+                        {evt.detail}
                       </p>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-mono text-[#737373]">
-                          Actor: <span className="text-[#d4d4d4]">{evt.actor}</span>
+                          Actor:{" "}
+                          <span className="text-[#d4d4d4]">{evt.actor}</span>
                         </span>
 
                         {evt.nodeIds.length > 0 && (

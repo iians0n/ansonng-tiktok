@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 /**
- * Baton Stdio MCP Server (`baton mcp` / `node ./cli/baton-mcp.mjs`)
+ * Baton Autonomous Stdio MCP Server (`baton mcp` / `node ./cli/baton-mcp.mjs`)
  * Zero-dependency Model Context Protocol server (JSON-RPC 2.0 over stdio)
- * allowing Claude Code, Cursor, Codex, and Antigravity to autonomously query
- * the Baton Orchestrator Brain before writing code.
+ * giving Claude Code, Cursor, Codex, and Antigravity full autonomous access
+ * to the Baton Orchestrator Brain:
+ *   1. baton_sync_context   — Pull latest PM rules (auto-ACK) & peer inbox/answers before building
+ *   2. baton_publish_update — Auto-update the Brain in real time with tasks, ADRs & exposed contracts
+ *   3. baton_ask_peer       — Ask a live question directly to another parallel human-agent pod
+ *   4. baton_reply_peer     — Answer another pod's question from live codebase truth
+ *   5. baton_list_pods      — Discover all parallel pods, current tasks, contracts & open Q&As
+ *   6. baton_log_dead_end   — Persist a ruled-out approach so no agent or human repeats it
+ *   7. baton_get_handoff    — Compile a Dual-Mode Handoff (Human Brief + Agent Context Payload)
  */
 
 import fs from "node:fs";
@@ -11,7 +18,7 @@ import { pathToFileURL } from "node:url";
 
 const SERVER_INFO = {
   name: "baton-orchestrator",
-  version: "2.0.0",
+  version: "3.0.0",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -28,26 +35,30 @@ function parseServerUrl(argv) {
 
 const TOOLS = [
   {
-    name: "baton_list_services",
+    name: "baton_sync_context",
     description:
-      "List all services registered in the Baton Orchestrator Brain, including global constraints, context version, status (SYNCED/PAUSED/CONFLICT/PENDING_REVIEW), owners, and active agents.",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "baton_get_context",
-    description:
-      "Fetch the live architectural context for a service node: global constraints, active/conflicted Living ADRs, DO NOT REPEAT dead ends, adjacent service contracts, and rendered Markdown context.",
+      "ALWAYS call this tool FIRST before writing or editing code, and periodically while building. Pulls the latest PM/Admin Global Rules (automatically acknowledging the latest version), returns unread questions and answers from parallel peer agents, lists peer pod contracts, and provides your live local context Markdown.",
     inputSchema: {
       type: "object",
       properties: {
         nodeId: {
           type: "string",
           description:
-            "Service node ID or slug (e.g. 'auth-service', 'session-vault', 'checkout-engine').",
+            "Your pod's node ID (from .baton/state.json or baton_list_pods, e.g. 'auth-service', 'checkout-engine').",
+        },
+        currentTask: {
+          type: "string",
+          description:
+            "Optional 1-line summary of what you are actively working on right now so parallel peers can see it live.",
+        },
+        activeAgent: {
+          type: "string",
+          description:
+            "Optional coding agent label (e.g. 'Claude Code (MCP)', 'Cursor Composer (MCP)').",
+        },
+        humanOwner: {
+          type: "string",
+          description: "Optional human engineer name paired with this agent.",
         },
       },
       required: ["nodeId"],
@@ -55,15 +66,62 @@ const TOOLS = [
     },
   },
   {
-    name: "baton_check_status",
+    name: "baton_publish_update",
     description:
-      "Pre-edit architectural safety check. Returns whether a service node is currently PAUSED by a blast-radius requirement shift, whether upstream dependencies are paused, and any active conflicts blocking code edits.",
+      "Call autonomously in real time as you build whenever you start a subtask, make an architectural decision (ADR), or expose/update an API or event contract. Keeps the Orchestrator Brain and all parallel human-agent pods continuously updated with zero human CLI commands.",
     inputSchema: {
       type: "object",
       properties: {
         nodeId: {
           type: "string",
-          description: "Service node ID to verify before editing files.",
+          description: "Your pod's node ID.",
+        },
+        currentTask: {
+          type: "string",
+          description: "Updated 1-line description of what this pod is currently building.",
+        },
+        summary: {
+          type: "string",
+          description: "Optional updated 1-sentence service boundary summary.",
+        },
+        exposedContract: {
+          type: "string",
+          description:
+            "Optional API endpoint, JWT claim, or event schema contract published for parallel peer pods.",
+        },
+        newAdr: {
+          type: "object",
+          description: "Optional Living ADR locked during implementation.",
+          properties: {
+            title: { type: "string" },
+            decision: { type: "string" },
+            rationale: { type: "string" },
+            constraints: {
+              type: "array",
+              items: { type: "string" },
+            },
+          },
+          required: ["title", "decision"],
+          additionalProperties: false,
+        },
+        ownedFiles: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional newly created or owned key file paths.",
+        },
+        dependencies: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional peer node IDs this pod depends on.",
+        },
+        broadcastNote: {
+          type: "string",
+          description:
+            "Optional short notice broadcast to the Agent Relay for all parallel pods.",
+        },
+        author: {
+          type: "string",
+          description: "Optional actor label (defaults to your pod's active agent).",
         },
       },
       required: ["nodeId"],
@@ -71,23 +129,72 @@ const TOOLS = [
     },
   },
   {
-    name: "baton_get_handoff",
+    name: "baton_ask_peer",
     description:
-      "Compile a Dual-Mode Handoff package (Human Brief + strict Agent Context Payload with file boundaries and DO NOT REPEAT dead-end guardrails) for a service node.",
+      "Ask a live question directly to another human-agent pod working in parallel (e.g. asking Auth Service for an exact JWT claim or Checkout Engine for a Kafka event payload). Never guess cross-service contracts — ask the owning pod through Baton.",
     inputSchema: {
       type: "object",
       properties: {
-        nodeId: {
+        fromNodeId: {
           type: "string",
-          description: "Service node ID to compile a handoff for.",
+          description: "Your own pod's node ID.",
         },
-        mode: {
+        toNodeId: {
           type: "string",
-          enum: ["replay", "live"],
-          description: "Execution mode (defaults to 'replay').",
+          description:
+            "Target parallel pod's node ID (discoverable via baton_list_pods) or 'all' for a broadcast notice.",
+        },
+        subject: {
+          type: "string",
+          description: "Short question subject (e.g. 'Exact JWT claim name for EU tenant routing?').",
+        },
+        body: {
+          type: "string",
+          description:
+            "Specific contract/schema/implementation details you need from the peer pod.",
         },
       },
-      required: ["nodeId"],
+      required: ["fromNodeId", "toNodeId", "subject", "body"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "baton_reply_peer",
+    description:
+      "Answer an open question from a parallel peer agent using live truth from your codebase so the requesting pod is immediately unblocked on its next MCP sync.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        messageId: {
+          type: "string",
+          description: "The message ID of the open peer question (from baton_sync_context or baton_list_pods).",
+        },
+        reply: {
+          type: "string",
+          description:
+            "Exact, actionable answer grounded in your codebase (field names, types, endpoints, constraints).",
+        },
+        repliedBy: {
+          type: "string",
+          description: "Optional responder label (e.g. 'Claude Code (MCP) • Auth & Identity').",
+        },
+        exposedContract: {
+          type: "string",
+          description:
+            "Optional contract string to simultaneously publish onto your pod's Exposed Contracts list.",
+        },
+      },
+      required: ["messageId", "reply"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "baton_list_pods",
+    description:
+      "Discover all parallel human-agent pods connected to the Baton Orchestrator Brain, including active PM Global Rules, each pod's current task, exposed contracts, rule sync version, and open peer Q&A threads.",
+    inputSchema: {
+      type: "object",
+      properties: {},
       additionalProperties: false,
     },
   },
@@ -100,7 +207,7 @@ const TOOLS = [
       properties: {
         nodeId: {
           type: "string",
-          description: "Service node ID where the approach was ruled out.",
+          description: "Pod node ID where the approach was ruled out.",
         },
         approach: {
           type: "string",
@@ -112,10 +219,31 @@ const TOOLS = [
         },
         author: {
           type: "string",
-          description: "Optional human or agent name logging the dead end.",
+          description: "Optional human or agent label logging the dead end.",
         },
       },
       required: ["nodeId", "approach", "reasonRejected"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "baton_get_handoff",
+    description:
+      "Compile a Dual-Mode Handoff package (<30s Human Takeover Brief + strict Agent Context Payload with PM rules, peer Q&As, file boundaries, and DO NOT REPEAT guardrails).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        nodeId: {
+          type: "string",
+          description: "Pod node ID to compile a handoff for.",
+        },
+        mode: {
+          type: "string",
+          enum: ["replay", "live"],
+          description: "Execution mode (defaults to 'replay').",
+        },
+      },
+      required: ["nodeId"],
       additionalProperties: false,
     },
   },
@@ -131,7 +259,9 @@ async function fetchJson(url, init = {}) {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error(`Non-JSON response (${res.status}) from ${url}: ${text.slice(0, 160)}`);
+    throw new Error(
+      `Non-JSON response (${res.status}) from ${url}: ${text.slice(0, 160)}`
+    );
   }
   if (!res.ok) {
     throw new Error(parsed.error || `HTTP ${res.status} from ${url}`);
@@ -140,89 +270,216 @@ async function fetchJson(url, init = {}) {
 }
 
 async function executeTool(serverUrl, name, args = {}) {
-  if (name === "baton_list_services") {
+  if (name === "baton_sync_context") {
+    const nodeId = String(args.nodeId || "").trim();
+    if (!nodeId) throw new Error("nodeId is required.");
+
+    const data = await fetchJson(`${serverUrl}/api/mcp/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nodeId,
+        currentTask: args.currentTask,
+        activeAgent: args.activeAgent,
+        humanOwner: args.humanOwner,
+      }),
+    });
+
+    const summary = {
+      status: "SYNCED_AND_ACKED",
+      nodeId: data.node.id,
+      pod: `${data.node.humanOwner} + ${data.node.activeAgent}`,
+      pmRuleVersion: data.syncedRuleVersion,
+      ackedNewRules: data.ackedNewRules,
+      pmGlobalRules: data.globalContext.constraints.map(
+        (c) => `[${c.severity.toUpperCase()}] ${c.rule}`
+      ),
+      openPeerInboxQuestions: data.inboxMessages.map((m) => ({
+        messageId: m.id,
+        fromNodeId: m.fromNodeId,
+        fromPod: m.fromPodLabel,
+        subject: m.subject,
+        body: m.body,
+        actionHint: `Reply via baton_reply_peer({ messageId: "${m.id}", reply: "..." })`,
+      })),
+      answersToYourQuestions: data.peerAnswers.map((m) => ({
+        messageId: m.id,
+        toNodeId: m.toNodeId,
+        subject: m.subject,
+        reply: m.reply,
+        repliedBy: m.repliedBy,
+      })),
+      parallelPeerPods: data.peerPods,
+    };
+
+    const output = [
+      JSON.stringify(summary, null, 2),
+      "",
+      "---",
+      data.localContextMarkdown || "",
+    ].join("\n");
+
+    return { content: [{ type: "text", text: output }] };
+  }
+
+  if (name === "baton_publish_update") {
+    const nodeId = String(args.nodeId || "").trim();
+    if (!nodeId) throw new Error("nodeId is required.");
+
+    const data = await fetchJson(`${serverUrl}/api/mcp/publish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nodeId,
+        currentTask: args.currentTask,
+        summary: args.summary,
+        exposedContract: args.exposedContract,
+        newAdr: args.newAdr,
+        ownedFiles: args.ownedFiles,
+        dependencies: args.dependencies,
+        broadcastNote: args.broadcastNote,
+        author: args.author,
+      }),
+    });
+
+    const responseObj = {
+      status: "PUBLISHED_TO_BRAIN",
+      nodeId: data.updatedNode.id,
+      name: data.updatedNode.name,
+      currentTask: data.updatedNode.currentTask,
+      ackedContextVersion: data.updatedNode.ackedContextVersion,
+      exposedContracts: data.updatedNode.exposedContracts,
+      addedAdr: data.addedAdr
+        ? `${data.addedAdr.title} (v${data.addedAdr.version})`
+        : null,
+      broadcastedToPeers: Boolean(data.broadcastMessage),
+      dashboardUrl: `${serverUrl}/dashboard?node=${encodeURIComponent(data.updatedNode.id)}`,
+    };
+
+    return {
+      content: [{ type: "text", text: JSON.stringify(responseObj, null, 2) }],
+    };
+  }
+
+  if (name === "baton_ask_peer") {
+    const fromNodeId = String(args.fromNodeId || "").trim();
+    const toNodeId = String(args.toNodeId || "").trim();
+    const subject = String(args.subject || "").trim();
+    const body = String(args.body || "").trim();
+    if (!fromNodeId || !toNodeId || !subject || !body) {
+      throw new Error("fromNodeId, toNodeId, subject, and body are required.");
+    }
+
+    const data = await fetchJson(`${serverUrl}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fromNodeId,
+        toNodeId,
+        subject,
+        body,
+        kind: toNodeId.toLowerCase() === "all" ? "contract_update" : "question",
+      }),
+    });
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: "SENT_TO_PEER_RELAY",
+              messageId: data.message.id,
+              from: data.message.fromPodLabel,
+              to: data.message.toPodLabel,
+              subject: data.message.subject,
+              nextStep:
+                "The target parallel pod will receive this question on its next baton_sync_context call (or in the live Agent Relay). Call baton_sync_context to pick up their reply.",
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+
+  if (name === "baton_reply_peer") {
+    const messageId = String(args.messageId || "").trim();
+    const reply = String(args.reply || "").trim();
+    if (!messageId || !reply) {
+      throw new Error("messageId and reply are required.");
+    }
+
+    const data = await fetchJson(
+      `${serverUrl}/api/messages/${encodeURIComponent(messageId)}/reply`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reply,
+          repliedBy: args.repliedBy,
+          exposedContract: args.exposedContract,
+        }),
+      }
+    );
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: "ANSWERED",
+              messageId: data.message.id,
+              subject: data.message.subject,
+              reply: data.message.reply,
+              repliedBy: data.message.repliedBy,
+              askingPod: data.message.fromNodeId,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+
+  if (name === "baton_list_pods") {
     const state = await fetchJson(`${serverUrl}/api/state`);
     const summary = {
       projectName: state.globalContext.projectName,
-      contextVersion: state.globalContext.contextVersion,
+      pmRulesVersion: state.globalContext.contextVersion,
       globalGoal: state.globalContext.globalGoal,
-      constraints: state.globalContext.constraints,
-      services: state.nodes.map((n) => ({
+      pmGlobalRules: state.globalContext.constraints,
+      parallelPods: state.nodes.map((n) => ({
         id: n.id,
         name: n.name,
         status: n.status,
         humanOwner: n.humanOwner,
         activeAgent: n.activeAgent,
+        currentTask: n.currentTask,
+        exposedContracts: n.exposedContracts,
         dependencies: n.dependencies,
+        ackedContextVersion: n.ackedContextVersion,
+        needsRuleSync:
+          n.ackedContextVersion < state.globalContext.contextVersion,
         activeAdrs: n.adrs.filter((a) => a.status === "active").length,
-        conflictedAdrs: n.adrs.filter((a) => a.status === "conflicted").length,
         ruledOutCount: n.ruledOut.length,
         dataSource: n.dataSource,
       })),
+      openPeerQuestions: (state.messages || [])
+        .filter((m) => m.status === "open")
+        .map((m) => ({
+          messageId: m.id,
+          fromNodeId: m.fromNodeId,
+          toNodeId: m.toNodeId,
+          subject: m.subject,
+          body: m.body,
+        })),
     };
     return {
       content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
-    };
-  }
-
-  if (name === "baton_get_context") {
-    const nodeId = String(args.nodeId || "").trim();
-    if (!nodeId) throw new Error("nodeId is required.");
-    const data = await fetchJson(
-      `${serverUrl}/api/context/${encodeURIComponent(nodeId)}`
-    );
-    return {
-      content: [{ type: "text", text: data.localContextMarkdown }],
-    };
-  }
-
-  if (name === "baton_check_status") {
-    const nodeId = String(args.nodeId || "").trim();
-    if (!nodeId) throw new Error("nodeId is required.");
-    const data = await fetchJson(
-      `${serverUrl}/api/context/${encodeURIComponent(nodeId)}`
-    );
-    const verdict = {
-      nodeId: data.node.id,
-      name: data.node.name,
-      status: data.node.status,
-      safeToEdit: data.node.status !== "paused",
-      paused: data.paused,
-      contextVersion: data.globalContext.contextVersion,
-      conflictedAdrs: data.conflictedAdrs.map((a) => ({
-        id: a.id,
-        title: a.title,
-        version: a.version,
-        conflictReason: a.conflictReason,
-        proposedResolution: a.proposedResolution,
-      })),
-      upstreamPaused: data.upstreamPaused,
-      ruledOutGuardrails: data.node.ruledOut.map(
-        (r) => `${r.approach} (${r.reasonRejected})`
-      ),
-      dashboardUrl: `${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}`,
-    };
-    return {
-      content: [{ type: "text", text: JSON.stringify(verdict, null, 2) }],
-    };
-  }
-
-  if (name === "baton_get_handoff") {
-    const nodeId = String(args.nodeId || "").trim();
-    if (!nodeId) throw new Error("nodeId is required.");
-    const mode = args.mode === "live" ? "live" : "replay";
-    const pkg = await fetchJson(`${serverUrl}/api/handoff`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId, mode }),
-    });
-    return {
-      content: [
-        {
-          type: "text",
-          text: `${pkg.agentPayload.systemPromptMarkdown}\n\n---\n<!-- Provenance: ${pkg.traceLabel || mode} | Context v${pkg.contextVersion} -->`,
-        },
-      ],
     };
   }
 
@@ -249,6 +506,25 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  if (name === "baton_get_handoff") {
+    const nodeId = String(args.nodeId || "").trim();
+    if (!nodeId) throw new Error("nodeId is required.");
+    const mode = args.mode === "live" ? "live" : "replay";
+    const pkg = await fetchJson(`${serverUrl}/api/handoff`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId, mode }),
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: `${pkg.agentPayload.systemPromptMarkdown}\n\n---\n<!-- Provenance: ${pkg.traceLabel || mode} | PM Rules v${pkg.contextVersion} -->`,
+        },
+      ],
+    };
+  }
+
   throw new Error(`Unknown tool: ${name}`);
 }
 
@@ -263,7 +539,7 @@ export function startMcpServer(argv = process.argv.slice(2)) {
     if (!msg || typeof msg !== "object") return;
     const { id, method, params } = msg;
 
-    // Notifications (no id) require no response
+    // JSON-RPC notifications (no id) require no response
     if (id === undefined || id === null) {
       return;
     }
@@ -343,8 +619,7 @@ export function startMcpServer(argv = process.argv.slice(2)) {
     }
   }
 
-  // Parse newline-delimited JSON-RPC 2.0 (standard MCP stdio transport)
-  // and tolerate optional Content-Length headers for LSP-style clients using exact UTF-8 byte lengths
+  // Standard MCP stdio newline-delimited JSON-RPC 2.0 + optional Content-Length LSP framing (exact UTF-8 byte lengths)
   let byteBuf = Buffer.alloc(0);
   process.stdin.on("data", (chunk) => {
     const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");

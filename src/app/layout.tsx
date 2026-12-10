@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Baton — Living Context & Architecture Hub",
+  title: "Baton — Autonomous MCP Hub for Parallel Human + Agent Teams",
   description:
-    "Living Context & Architecture Hub for Human-Agent Engineering Teams. Track why architecture changed, who/which agent owns it, and what breaks when requirements shift.",
+    "Connect coding agents once via MCP so parallel human-agent pods stay autonomously synced with the Orchestrator Brain, talk to peer agents live across users, follow PM global rules, and hand off losslessly.",
 };
 
 export default function RootLayout({

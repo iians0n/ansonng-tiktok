@@ -6,6 +6,7 @@ import {
   getDomainNode,
   getGlobalContext,
   listDomainNodes,
+  listPeerMessages,
   runInTransaction,
   upsertDomainNode,
 } from "@/lib/db";
@@ -54,9 +55,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!isPlainRecord(parsed) || typeof parsed.repoName !== "string" || !parsed.repoName.trim()) {
+    if (
+      !isPlainRecord(parsed) ||
+      typeof parsed.repoName !== "string" ||
+      !parsed.repoName.trim()
+    ) {
       return NextResponse.json(
-        { error: "Invalid IntentSnapshot: repoName (non-empty string) is required." },
+        {
+          error:
+            "Invalid IntentSnapshot: repoName (non-empty string) is required.",
+        },
         { status: 400 }
       );
     }
@@ -92,7 +100,14 @@ export async function POST(req: NextRequest) {
     const intentComments = Array.isArray(parsed.intentComments)
       ? parsed.intentComments
           .filter(
-            (c): c is { file: string; line: number; tag: string; text: string } =>
+            (
+              c
+            ): c is {
+              file: string;
+              line: number;
+              tag: string;
+              text: string;
+            } =>
               isPlainRecord(c) &&
               typeof c.file === "string" &&
               typeof c.line === "number" &&
@@ -142,7 +157,7 @@ export async function POST(req: NextRequest) {
       activeAgent:
         typeof parsed.activeAgent === "string" && parsed.activeAgent.trim()
           ? parsed.activeAgent.trim().slice(0, 80)
-          : "Claude Code (Local)",
+          : "Claude Code (MCP)",
     };
 
     const globalContext = getGlobalContext();
@@ -166,57 +181,47 @@ export async function POST(req: NextRequest) {
     );
 
     const now = new Date().toISOString();
-    const conflictByTitle = new Map(
-      result.detectedConflicts.map((c) => [c.adrTitle.toLowerCase(), c])
-    );
 
-    // Merge ADRs non-destructively when re-onboarding: preserve reconciled (v>1),
-    // superseded history, and active conflicts instead of wiping governance state!
+    // Non-destructive merge of existing ADRs, exposedContracts, and ruledOut items
     const preservedAdrs: ADR[] = existingSelf
       ? existingSelf.adrs.filter(
-          (a) =>
-            a.status === "conflicted" ||
-            a.status === "superseded" ||
-            a.version > 1
+          (a) => a.status === "superseded" || a.version > 1
         )
       : [];
-
     const preservedTitleSet = new Set(
-      preservedAdrs.map((a) =>
-        a.title.replace(/\s*\(Re-aligned\)$/i, "").toLowerCase()
-      )
+      preservedAdrs.map((a) => a.title.toLowerCase())
     );
 
     const freshAdrs: ADR[] = result.inferredADRs
       .filter((a) => !preservedTitleSet.has(a.title.toLowerCase()))
       .map((a, idx) => {
-        const conflictMatch = conflictByTitle.get(a.title.toLowerCase());
-        const priorUnchanged = existingSelf?.adrs.find(
+        const prior = existingSelf?.adrs.find(
           (prev) =>
             prev.status === "active" &&
-            prev.version === 1 &&
             prev.title.toLowerCase() === a.title.toLowerCase()
         );
         return {
           id:
-            priorUnchanged?.id ||
+            prior?.id ||
             `adr-${nodeId}-${idx + 1}-${crypto.randomBytes(2).toString("hex")}`,
           title: a.title,
           decision: a.decision,
           rationale: a.rationale,
           constraints: Array.isArray(a.constraints) ? a.constraints : [],
-          status: conflictMatch ? "conflicted" : "active",
-          version: a.version || 1,
-          conflictReason: conflictMatch?.conflictReason,
-          proposedResolution: conflictMatch?.proposedResolution,
-          conflictTraceLabel: conflictMatch ? traceLabel : undefined,
-          conflictReplayed: conflictMatch ? replayed : undefined,
+          status: "active",
+          version: prior?.version || a.version || 1,
           updatedAt: now,
         };
       });
 
     const adrs: ADR[] = [...preservedAdrs, ...freshAdrs];
-    const conflicts = adrs.filter((a) => a.status === "conflicted");
+
+    const exposedContracts = Array.from(
+      new Set([
+        ...(existingSelf?.exposedContracts || []),
+        ...result.exposedContracts,
+      ])
+    ).slice(0, 12);
 
     const ruledOut: RuledOutItem[] = [
       ...(existingSelf?.ruledOut || []),
@@ -237,38 +242,38 @@ export async function POST(req: NextRequest) {
         })),
     ];
 
-    // Preserve governance status on re-join: never auto-approve pending_review or clear active conflicts
-    let status: DomainNode["status"];
-    if (conflicts.length > 0) {
-      status =
-        existingSelf?.status === "conflict" && result.detectedConflicts.length === 0
-          ? "conflict"
-          : "paused";
-    } else if (existingSelf) {
-      status =
-        existingSelf.status === "pending_review" ? "pending_review" : "synced";
-    } else {
-      status = "pending_review";
-    }
+    const dependencies = Array.from(
+      new Set([...(existingSelf?.dependencies || []), ...result.dependencies])
+    );
 
     const node: DomainNode = {
       id: nodeId,
       name: result.name,
       summary: result.summary,
-      status,
+      status: "active",
       humanOwner: snapshot.owner,
-      activeAgent: snapshot.activeAgent || "Claude Code (Local)",
+      activeAgent: snapshot.activeAgent || "Claude Code (MCP)",
+      currentTask: existingSelf?.currentTask || result.currentTask,
+      exposedContracts,
       ownedFiles: result.ownedFiles,
-      dependencies: result.dependencies,
+      dependencies,
       adrs,
       ruledOut,
       latestSnapshot: snapshot,
       dataSource: "real_cli",
-      contextVersion: globalContext.contextVersion,
+      ackedContextVersion: globalContext.contextVersion,
+      lastMcpSyncAt: now,
       createdAt: existingSelf?.createdAt || now,
       updatedAt: now,
     };
 
+    const allMessages = listPeerMessages(60);
+    const relatedMessages = allMessages.filter(
+      (m) =>
+        m.toNodeId === node.id ||
+        m.fromNodeId === node.id ||
+        m.toNodeId === "all"
+    );
     const neighbors = otherNodes.filter(
       (n) =>
         node.dependencies.includes(n.id) || n.dependencies.includes(node.id)
@@ -276,7 +281,8 @@ export async function POST(req: NextRequest) {
     const localContextMarkdown = buildLocalContextMarkdown(
       node,
       globalContext,
-      neighbors
+      neighbors.length > 0 ? neighbors : otherNodes,
+      relatedMessages
     );
 
     runInTransaction(() => {
@@ -284,18 +290,10 @@ export async function POST(req: NextRequest) {
       addActivityEvent({
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "onboard",
-        title: `${node.name} ${existingSelf ? "re-synced" : "onboarded"} via CLI (${
-          status === "paused"
-            ? "CONFLICT • PAUSED"
-            : status === "conflict"
-              ? "SOFT CONFLICT"
-              : status === "pending_review"
-                ? "PENDING REVIEW"
-                : "SYNCED"
-        })`,
-        detail: `Captured ${snapshot.directoryTree.length} paths, ${Object.keys(snapshot.manifests).length} manifests, ${snapshot.intentComments.length} intent comments, ${snapshot.recentCommits.length} commits from branch '${snapshot.branch}'. (${traceLabel})`,
+        title: `${node.name} ${existingSelf ? "re-synced" : "connected"} via baton init (MCP Ready)`,
+        detail: `Registered ${node.humanOwner} + ${node.activeAgent} at Rules v${globalContext.contextVersion} (${snapshot.directoryTree.length} paths, ${snapshot.intentComments.length} intent annotations, ${exposedContracts.length} contract(s)). (${traceLabel})`,
         nodeIds: [node.id, ...node.dependencies],
-        actor: `${node.humanOwner} (CLI)`,
+        actor: `${node.humanOwner} (baton init)`,
         executionMode: requestedMode,
         replayed,
         createdAt: now,
@@ -304,7 +302,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       node,
-      conflicts,
       localContextMarkdown,
       executionMode: requestedMode,
       replayed,

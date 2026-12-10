@@ -6,6 +6,7 @@ import {
   getDomainNode,
   getGlobalContext,
   listDomainNodes,
+  listPeerMessages,
   runInTransaction,
   saveCachedHandoff,
 } from "@/lib/db";
@@ -38,14 +39,13 @@ export async function POST(req: NextRequest) {
     const node = getDomainNode(body.nodeId);
     if (!node) {
       return NextResponse.json(
-        { error: `Domain node '${body.nodeId}' not found.` },
+        { error: `Domain pod '${body.nodeId}' not found.` },
         { status: 404 }
       );
     }
 
     const globalContext = getGlobalContext();
 
-    // Serve valid persisted cache if not explicitly forcing a recompile
     if (!force) {
       const cached = getCachedHandoff(node.id);
       if (
@@ -59,16 +59,24 @@ export async function POST(req: NextRequest) {
     }
 
     const allNodes = listDomainNodes();
+    const allMessages = listPeerMessages(80);
     const neighbors = allNodes.filter(
       (n) =>
         n.id !== node.id &&
         (node.dependencies.includes(n.id) || n.dependencies.includes(node.id))
+    );
+    const relatedMessages = allMessages.filter(
+      (m) =>
+        m.fromNodeId === node.id ||
+        m.toNodeId === node.id ||
+        m.toNodeId === "all"
     );
 
     const handoff = await compileHandoffPackage(
       node,
       globalContext,
       neighbors,
+      relatedMessages,
       mode
     );
 
@@ -78,7 +86,7 @@ export async function POST(req: NextRequest) {
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "handoff_compiled",
         title: `Dual-Mode Handoff compiled for ${node.name}`,
-        detail: `Compiled Human Brief & Agent Context Payload at Context v${handoff.contextVersion} (${handoff.agentPayload.forbiddenApproaches.length} DO NOT REPEAT guardrails). (${handoff.traceLabel || mode})`,
+        detail: `Compiled <30s Human Brief & Autonomous MCP Agent Payload at PM Rules v${handoff.contextVersion} (${handoff.agentPayload.forbiddenApproaches.length} DO NOT REPEAT guardrails). (${handoff.traceLabel || mode})`,
         nodeIds: [node.id],
         actor: node.humanOwner,
         executionMode: mode,

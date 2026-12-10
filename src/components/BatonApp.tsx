@@ -14,14 +14,15 @@ import {
   type DrawerTab,
   type HandoffSlot,
 } from "./NodeContextDrawer";
+import { AgentRelayView } from "./AgentRelayView";
 import { MermaidView } from "./MermaidView";
 import { ActivityLedgerView } from "./ActivityLedgerView";
-import { InjectRequirementModal } from "./InjectRequirementModal";
+import { PmAdminRulesModal } from "./PmAdminRulesModal";
 import { CliQuickstartModal } from "./CliQuickstartModal";
 
 interface ToastMessage {
   id: number;
-  tone: "cyan" | "red" | "amber";
+  tone: "cyan" | "purple" | "amber" | "red";
   title: string;
   detail?: string;
 }
@@ -33,8 +34,8 @@ export function BatonApp() {
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("replay");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("overview");
-  const [injectModalOpen, setInjectModalOpen] = useState(false);
-  const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [pmRulesModalOpen, setPmRulesModalOpen] = useState(false);
+  const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [handoffSlots, setHandoffSlots] = useState<Record<string, HandoffSlot>>(
     {}
@@ -42,6 +43,7 @@ export function BatonApp() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const knownNodeIdsRef = useRef<Set<string>>(new Set());
+  const knownMessageIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
   const pollInFlightRef = useRef(false);
   const lastStateFingerprintRef = useRef<string>("");
@@ -54,21 +56,20 @@ export function BatonApp() {
     };
   }, []);
 
-  // Global Escape key handler for modals and slide-over drawer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (injectModalOpen) {
-        setInjectModalOpen(false);
-      } else if (cliModalOpen) {
-        setCliModalOpen(false);
+      if (pmRulesModalOpen) {
+        setPmRulesModalOpen(false);
+      } else if (mcpModalOpen) {
+        setMcpModalOpen(false);
       } else if (selectedNodeId) {
         setSelectedNodeId(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [injectModalOpen, cliModalOpen, selectedNodeId]);
+  }, [pmRulesModalOpen, mcpModalOpen, selectedNodeId]);
 
   const showToast = useCallback(
     (tone: ToastMessage["tone"], title: string, detail?: string) => {
@@ -83,8 +84,8 @@ export function BatonApp() {
   );
 
   const fetchState = useCallback(
-    async (detectNewCliNodes = false) => {
-      if (detectNewCliNodes && pollInFlightRef.current) return;
+    async (detectLiveChanges = false) => {
+      if (detectLiveChanges && pollInFlightRef.current) return;
       pollInFlightRef.current = true;
       try {
         const res = await fetch("/api/state", { cache: "no-store" });
@@ -102,6 +103,7 @@ export function BatonApp() {
         if (!initializedRef.current) {
           initializedRef.current = true;
           knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
+          knownMessageIdsRef.current = new Set(data.messages.map((m) => m.id));
           setExecutionMode(data.llmStatus.configured ? "live" : "replay");
 
           if (typeof window !== "undefined") {
@@ -112,24 +114,32 @@ export function BatonApp() {
               setDrawerTab("overview");
             }
           }
-        } else if (detectNewCliNodes) {
-          const newlyAddedCli = data.nodes.filter(
-            (n) =>
-              n.dataSource === "real_cli" && !knownNodeIdsRef.current.has(n.id)
+        } else if (detectLiveChanges) {
+          const newPods = data.nodes.filter(
+            (n) => !knownNodeIdsRef.current.has(n.id)
+          );
+          const newQuestions = data.messages.filter(
+            (m) => m.status === "open" && !knownMessageIdsRef.current.has(m.id)
           );
           knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
-          if (newlyAddedCli.length > 0) {
-            const first = newlyAddedCli[0];
+          knownMessageIdsRef.current = new Set(data.messages.map((m) => m.id));
+
+          if (newPods.length > 0) {
             showToast(
-              first.status === "paused" ? "red" : "cyan",
-              `CLI Onboarded: ${first.name}`,
-              first.status === "paused"
-                ? "Conflict detected against global constraints — agent auto-paused."
-                : "Materialized on canvas & wrote .baton/CURRENT_CONTEXT.md."
+              "cyan",
+              `New MCP Pod Connected: ${newPods[0].name}`,
+              `${newPods[0].humanOwner} + ${newPods[0].activeAgent} wired autonomously via baton init.`
+            );
+          } else if (newQuestions.length > 0) {
+            showToast(
+              "purple",
+              `Live Peer Question: ${newQuestions[0].subject}`,
+              `${newQuestions[0].fromPodLabel} → ${newQuestions[0].toPodLabel}`
             );
           }
         } else {
           knownNodeIdsRef.current = new Set(data.nodes.map((n) => n.id));
+          knownMessageIdsRef.current = new Set(data.messages.map((m) => m.id));
         }
 
         setState(data);
@@ -172,7 +182,7 @@ export function BatonApp() {
     []
   );
 
-  const handleInspectFromLedger = useCallback((nodeId: string) => {
+  const handleInspectFromSubView = useCallback((nodeId: string) => {
     setActiveView("graph");
     setSelectedNodeId(nodeId);
     setDrawerTab("overview");
@@ -203,16 +213,16 @@ export function BatonApp() {
         showToast(
           "amber",
           "Live API Mode Selected (No Key Detected)",
-          "Set OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY in .env.local, or switch back to Recorded Real Run."
+          "Set OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY in .env.local, or switch back to Recorded Run."
         );
       } else {
         showToast(
           "cyan",
           mode === "live"
             ? `Switched to LIVE API (${state?.llmStatus.provider}/${state?.llmStatus.model})`
-            : "Switched to RECORDED REAL RUN Mode",
+            : "Switched to RECORDED RUN Mode",
           mode === "replay"
-            ? "Replays pre-captured real traces from /data/recorded-run.json with explicit provenance badges."
+            ? "Compiles handoffs deterministically offline with explicit provenance labels."
             : "Calls configured LLM provider in real time with strict JSON schemas."
         );
       }
@@ -220,102 +230,173 @@ export function BatonApp() {
     [invalidateHandoffSlots, state, showToast]
   );
 
-  const handleInjectRequirement = useCallback(
-    async (rule: string, severity: "hard" | "soft") => {
-      const res = await fetch("/api/conflict/inject", {
+  // PM / Admin Rules Mutations
+  const mutatePmRules = useCallback(
+    async (payload: Record<string, unknown>, successTitle: string) => {
+      const res = await fetch("/api/admin/rules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rule, severity, mode: executionMode }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Blast-radius analysis failed.");
+        throw new Error(data.error || "Failed to update PM rules.");
       }
-
       invalidateHandoffSlots();
+      lastStateFingerprintRef.current = "";
       await fetchState(false);
-      setActiveView("graph");
-
-      const affectedCount = (data.affectedNodeIds || []).length;
-      const pausedCount = Number(data.pausedCount || 0);
-
-      if (affectedCount === 0) {
-        showToast(
-          "cyan",
-          `Constraint added (v${data.contextVersion}) — 0 ADR conflicts`,
-          "All active services already comply; no agents were paused."
-        );
-      } else if (pausedCount > 0) {
-        showToast(
-          "red",
-          `Blast Radius: ${pausedCount} service(s) auto-paused`,
-          `${data.traceLabel || ""} — Click any red node to review conflict & approve re-alignment.`.trim()
-        );
-      } else {
-        showToast(
-          "amber",
-          `Soft Constraint: ${affectedCount} service(s) flagged`,
-          `${data.traceLabel || ""} — Agents remain running; click any amber node to review advisory conflict.`.trim()
-        );
-      }
-    },
-    [executionMode, fetchState, invalidateHandoffSlots, showToast]
-  );
-
-  const handleReconcileAdr = useCallback(
-    async (
-      nodeId: string,
-      adrId: string,
-      approve: boolean,
-      customResolution?: string
-    ) => {
-      const res = await fetch("/api/conflict/reconcile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId, adrId, approve, customResolution }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast("red", "Reconciliation failed", data.error);
-        return;
-      }
-
-      invalidateHandoffSlots(nodeId);
-      await fetchState(false);
-
       showToast(
-        approve ? "cyan" : "amber",
-        approve
-          ? `Re-alignment Approved — ${data.updatedNode.name} Resumed`
-          : `Proposal Held — ${data.updatedNode.name} Awaiting Edit`,
-        approve
-          ? "Old ADR superseded, new version promoted, Mermaid architecture updated."
-          : "Edit the proposed resolution directly inside the ADR card before approving."
+        "amber",
+        `${successTitle} → Broadcast Rules v${data.globalContext.contextVersion}`,
+        `All ${data.nodes.length} parallel pod(s) will auto-ACK v${data.globalContext.contextVersion} on their next MCP sync.`
       );
     },
-    [fetchState, showToast]
+    [fetchState, invalidateHandoffSlots, showToast]
   );
 
-  const handleApprovePendingNode = useCallback(
+  const handleAddPmRule = useCallback(
+    async (rule: string, severity: "hard" | "soft", adminName: string) => {
+      await mutatePmRules(
+        { action: "add", rule, severity, adminName },
+        "PM Rule Added"
+      );
+    },
+    [mutatePmRules]
+  );
+
+  const handleUpdatePmRule = useCallback(
+    async (
+      ruleId: string,
+      rule: string,
+      severity: "hard" | "soft",
+      adminName: string
+    ) => {
+      await mutatePmRules(
+        { action: "update", ruleId, rule, severity, adminName },
+        "PM Rule Updated"
+      );
+    },
+    [mutatePmRules]
+  );
+
+  const handleDeletePmRule = useCallback(
+    async (ruleId: string, adminName: string) => {
+      await mutatePmRules(
+        { action: "delete", ruleId, adminName },
+        "PM Rule Retired"
+      );
+    },
+    [mutatePmRules]
+  );
+
+  // Autonomous MCP Sync Simulation (triggers the exact same /api/mcp/sync route MCP agents call)
+  const handleSimulateMcpSync = useCallback(
     async (nodeId: string) => {
-      const res = await fetch("/api/node/approve", {
+      const res = await fetch("/api/mcp/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nodeId }),
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast("red", "Approval failed", data.error);
+        showToast("red", "MCP Sync Failed", data.error);
         return;
       }
+      invalidateHandoffSlots(nodeId);
+      lastStateFingerprintRef.current = "";
       await fetchState(false);
       showToast(
         "cyan",
-        `${data.updatedNode.name} Synced`,
-        "Node promoted from Pending Review into live synced topology."
+        `${data.node.name} Synced via MCP (ACK v${data.syncedRuleVersion})`,
+        `Pulled latest PM Rules & ${data.inboxMessages.length} open peer inbox question(s).`
+      );
+    },
+    [fetchState, invalidateHandoffSlots, showToast]
+  );
+
+  const handleSyncAllPodsViaMcp = useCallback(async () => {
+    if (!state) return;
+    const pending = state.nodes.filter(
+      (n) =>
+        n.status === "rule_update" ||
+        n.ackedContextVersion < state.globalContext.contextVersion
+    );
+    for (const pod of pending) {
+      await fetch("/api/mcp/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodeId: pod.id }),
+      });
+    }
+    invalidateHandoffSlots();
+    lastStateFingerprintRef.current = "";
+    await fetchState(false);
+    showToast(
+      "cyan",
+      `All ${pending.length} Pod(s) Auto-ACKed PM Rules v${state.globalContext.contextVersion}`,
+      "Every connected coding agent is now operating on the updated Brain rules."
+    );
+  }, [fetchState, invalidateHandoffSlots, showToast, state]);
+
+  // Peer Agent Comms (same endpoints MCP baton_ask_peer & baton_reply_peer call)
+  const handleAskPeer = useCallback(
+    async (
+      fromNodeId: string,
+      toNodeId: string,
+      subject: string,
+      body: string
+    ) => {
+      const res = await fetch("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fromNodeId, toNodeId, subject, body }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast("red", "Failed to send peer question", data.error);
+        return;
+      }
+      lastStateFingerprintRef.current = "";
+      await fetchState(false);
+      showToast(
+        "purple",
+        `Peer Question Sent: ${data.message.subject}`,
+        `${data.message.fromPodLabel} → ${data.message.toPodLabel}`
       );
     },
     [fetchState, showToast]
+  );
+
+  const handleReplyPeer = useCallback(
+    async (
+      messageId: string,
+      reply: string,
+      repliedBy?: string,
+      exposedContract?: string
+    ) => {
+      const res = await fetch(
+        `/api/messages/${encodeURIComponent(messageId)}/reply`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reply, repliedBy, exposedContract }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        showToast("red", "Reply failed", data.error);
+        return;
+      }
+      invalidateHandoffSlots();
+      lastStateFingerprintRef.current = "";
+      await fetchState(false);
+      showToast(
+        "cyan",
+        "Peer Question Answered Live",
+        `Asking pod (${data.message.fromNodeId}) will pull this verified answer on its next MCP sync.`
+      );
+    },
+    [fetchState, invalidateHandoffSlots, showToast]
   );
 
   const handleAddRuledOut = useCallback(
@@ -331,11 +412,12 @@ export function BatonApp() {
         return;
       }
       invalidateHandoffSlots(nodeId);
+      lastStateFingerprintRef.current = "";
       await fetchState(false);
       showToast(
         "cyan",
         "Dead End Recorded",
-        "Will automatically appear in DO NOT REPEAT guardrails for future handoffs."
+        "Will automatically appear in DO NOT REPEAT guardrails for all MCP agents & handoffs."
       );
     },
     [fetchState, invalidateHandoffSlots, showToast]
@@ -359,7 +441,6 @@ export function BatonApp() {
         });
         const data = await res.json();
 
-        // Discard stale responses if a newer request or mode switch occurred
         if (handoffReqIdRef.current[nodeId] !== reqId) return null;
 
         if (!res.ok) {
@@ -412,10 +493,10 @@ export function BatonApp() {
           "cyan",
           profile === "empty"
             ? "Reset to Clean Slate"
-            : "Reset to Seeded Baseline",
+            : "Reset to 5-Pod Parallel Baseline",
           profile === "empty"
-            ? "Run `npm run join -- ./path/to/repo` to populate with live repositories."
-            : "Restored 5-service PulseCommerce Core architecture at Context v4."
+            ? "Run `baton init .` in any repo to wire autonomous MCP."
+            : "Restored 5 parallel Human+Agent pods, PM Rules v4, and live peer Q&A relay."
         );
       } finally {
         setIsResetting(false);
@@ -429,14 +510,19 @@ export function BatonApp() {
       <div className="h-screen w-screen bg-[#010101] flex flex-col items-center justify-center gap-3 text-white">
         <Loader2 className="w-7 h-7 text-[#25F4EE] animate-spin" />
         <div className="text-xs font-mono tracking-wider text-[#A3A3A3]">
-          INITIALIZING BATON ORCHESTRATOR BRAIN...
+          INITIALIZING BATON MCP ORCHESTRATOR BRAIN...
         </div>
       </div>
     );
   }
 
-  const conflictCount = state.nodes.filter(
-    (n) => n.status === "paused" || n.status === "conflict"
+  const openQuestionCount = state.messages.filter(
+    (m) => m.status === "open"
+  ).length;
+  const pendingRuleCount = state.nodes.filter(
+    (n) =>
+      n.status === "rule_update" ||
+      n.ackedContextVersion < state.globalContext.contextVersion
   ).length;
 
   return (
@@ -448,10 +534,11 @@ export function BatonApp() {
         executionMode={executionMode}
         onChangeMode={handleChangeMode}
         llmStatus={state.llmStatus}
-        conflictCount={conflictCount}
+        openQuestionCount={openQuestionCount}
+        pendingRuleCount={pendingRuleCount}
         eventCount={state.recentEvents.length}
-        onOpenInjectModal={() => setInjectModalOpen(true)}
-        onOpenCliModal={() => setCliModalOpen(true)}
+        onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
+        onOpenMcpModal={() => setMcpModalOpen(true)}
         onResetWorkspace={handleResetWorkspace}
         isResetting={isResetting}
       />
@@ -473,7 +560,7 @@ export function BatonApp() {
             onClick={() => handleChangeMode("replay")}
             className="px-2.5 py-0.5 rounded bg-[#F59E0B] text-black font-bold text-[11px] shrink-0 cursor-pointer"
           >
-            Switch to Recorded Real Run
+            Switch to Recorded Run
           </button>
         </div>
       )}
@@ -484,9 +571,22 @@ export function BatonApp() {
             globalContext={state.globalContext}
             domainNodes={state.nodes}
             graphEdges={state.edges}
+            messages={state.messages}
             selectedNodeId={selectedNodeId}
             onSelectNode={handleSelectNode}
+            onOpenRelay={() => setActiveView("relay")}
+            onSyncAllPodsViaMcp={handleSyncAllPodsViaMcp}
             onResetToSeeded={() => void handleResetWorkspace("real_repos")}
+          />
+        )}
+
+        {activeView === "relay" && (
+          <AgentRelayView
+            nodes={state.nodes}
+            messages={state.messages}
+            onAskPeer={handleAskPeer}
+            onReplyPeer={handleReplyPeer}
+            onInspectNode={handleInspectFromSubView}
           />
         )}
 
@@ -501,7 +601,7 @@ export function BatonApp() {
           <ActivityLedgerView
             events={state.recentEvents}
             nodes={state.nodes}
-            onInspectNode={handleInspectFromLedger}
+            onInspectNode={handleInspectFromSubView}
           />
         )}
 
@@ -512,40 +612,45 @@ export function BatonApp() {
           onClose={() => setSelectedNodeId(null)}
           globalContext={state.globalContext}
           allNodes={state.nodes}
+          messages={state.messages}
           executionMode={executionMode}
           onSwitchToReplay={() => handleChangeMode("replay")}
           onSelectNode={handleSelectNode}
-          onOpenInjectModal={() => setInjectModalOpen(true)}
-          onReconcileAdr={handleReconcileAdr}
-          onApprovePendingNode={handleApprovePendingNode}
+          onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
+          onSimulateMcpSync={handleSimulateMcpSync}
+          onAskPeer={handleAskPeer}
+          onReplyPeer={handleReplyPeer}
           onAddRuledOut={handleAddRuledOut}
           onCompileHandoff={handleCompileHandoff}
           handoffSlots={handoffSlots}
         />
       </main>
 
-      <InjectRequirementModal
-        open={injectModalOpen}
-        onClose={() => setInjectModalOpen(false)}
-        executionMode={executionMode}
-        llmStatus={state.llmStatus}
-        onSwitchToReplay={() => handleChangeMode("replay")}
-        onInject={handleInjectRequirement}
+      <PmAdminRulesModal
+        open={pmRulesModalOpen}
+        onClose={() => setPmRulesModalOpen(false)}
+        globalContext={state.globalContext}
+        totalPods={state.nodes.length}
+        onAddRule={handleAddPmRule}
+        onUpdateRule={handleUpdatePmRule}
+        onDeleteRule={handleDeletePmRule}
       />
 
       <CliQuickstartModal
-        open={cliModalOpen}
-        onClose={() => setCliModalOpen(false)}
+        open={mcpModalOpen}
+        onClose={() => setMcpModalOpen(false)}
       />
 
       {toast && (
         <div
-          className={`fixed bottom-16 left-4 z-50 max-w-sm rounded-xl border px-4 py-3 shadow-2xl backdrop-blur-md flex items-start gap-2.5 ${
+          className={`fixed bottom-3 left-3 z-50 max-w-xs rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-start gap-2 ${
             toast.tone === "red"
               ? "bg-[#220e13]/95 border-[#FE2C55]/70 text-white"
               : toast.tone === "amber"
                 ? "bg-[#221a09]/95 border-[#F59E0B]/70 text-white"
-                : "bg-[#101c1c]/95 border-[#25F4EE]/60 text-white"
+                : toast.tone === "purple"
+                  ? "bg-[#1a1026]/95 border-[#A855F7]/70 text-white"
+                  : "bg-[#101c1c]/95 border-[#25F4EE]/60 text-white"
           }`}
         >
           {toast.tone === "red" ? (
@@ -553,7 +658,11 @@ export function BatonApp() {
           ) : toast.tone === "amber" ? (
             <Info className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
           ) : (
-            <CheckCircle2 className="w-4 h-4 text-[#25F4EE] shrink-0 mt-0.5" />
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                toast.tone === "purple" ? "text-[#C084FC]" : "text-[#25F4EE]"
+              }`}
+            />
           )}
           <div className="min-w-0 flex-1">
             <div className="text-xs font-bold leading-snug">{toast.title}</div>

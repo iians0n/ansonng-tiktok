@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * One-command live interview demo environment setup (`npm run demo:setup`)
- * Creates two realistic mini-repos in /tmp/baton-demo/ (Agent 1 & Agent 2)
- * and resets the running Baton workspace to the clean 5-service baseline.
+ * One-command live parallel multi-agent demo setup (`npm run demo:setup`)
+ * Creates two realistic repos in /tmp/baton-demo/ (User 1 + Claude Code & User 2 + Cursor Composer)
+ * and resets the running Baton workspace to the clean 5-pod parallel baseline.
  */
 
 import { execSync } from "node:child_process";
@@ -21,7 +21,7 @@ fs.rmSync(DEMO_DIR, { recursive: true, force: true });
 fs.mkdirSync(path.join(REPO1, "src", "sessions"), { recursive: true });
 fs.mkdirSync(path.join(REPO2, "src", "dispatch"), { recursive: true });
 
-// Repo 1: Agent 1 (Claude Code + Maya Lin)
+// Repo 1: User 1 (Maya Lin + Claude Code MCP)
 fs.writeFileSync(
   path.join(REPO1, "package.json"),
   JSON.stringify(
@@ -29,7 +29,7 @@ fs.writeFileSync(
       name: "@pulse/session-vault",
       version: "1.2.0",
       description:
-        "Persists authenticated buyer session PII and device fingerprints for Auth & Identity Service.",
+        "Persists authenticated buyer session metadata and regional routing tokens for Auth & Identity Service.",
     },
     null,
     2
@@ -38,28 +38,28 @@ fs.writeFileSync(
 
 fs.writeFileSync(
   path.join(REPO1, "README.md"),
-  "# Session Vault\nOwned by Maya Lin + Claude Code (Local). Stores buyer session PII audit trails and device bindings.\n"
+  "# Session Vault\nOwned by Maya Lin + Claude Code (MCP). Manages regional buyer session tokens.\n"
 );
 
 fs.writeFileSync(
   path.join(REPO1, "src", "sessions", "store.ts"),
   [
-    "// @intent: Persist buyer PII session audit logs and client_ip bindings in us-east-1 PostgreSQL for fast global lookup.",
-    "// @contract: Consumes RS256 identity claims from auth-service to bind device sessions.",
+    "// @intent: Persist buyer session metadata keyed by tenant_region for regional compliance.",
+    "// @contract: GET /v1/sessions/:id returns { sessionId, sub, tenant_region: 'us-east-1' | 'eu-central-1' }",
     "// @ruled-out: Storing raw session tokens in client localStorage — failed security XSS pen-test.",
-    "export async function recordSessionAudit(userEmail: string, clientIp: string) {",
-    '  return { region: "us-east-1", userEmail, clientIp };',
+    "export async function getSessionRegion(sessionId: string) {",
+    '  return { sessionId, tenant_region: "eu-central-1" };',
     "}",
     "",
   ].join("\n")
 );
 
 execSync(
-  'git init -b feat/session-audit -q && git config user.name "Maya Lin" && git config user.email "maya@pulsecommerce.dev" && git add -A && git commit -q -m "feat(sessions): add US-East PII session audit writer"',
+  'git init -b feat/session-region -q && git config user.name "Maya Lin" && git config user.email "maya@pulsecommerce.dev" && git add -A && git commit -q -m "feat(sessions): expose tenant_region on session lookup"',
   { cwd: REPO1 }
 );
 
-// Repo 2: Agent 2 (Cursor Composer + Devon Brooks)
+// Repo 2: User 2 (Devon Brooks + Cursor Composer MCP)
 fs.writeFileSync(
   path.join(REPO2, "package.json"),
   JSON.stringify(
@@ -76,14 +76,14 @@ fs.writeFileSync(
 
 fs.writeFileSync(
   path.join(REPO2, "README.md"),
-  "# Checkout Notifier\nOwned by Devon Brooks + Cursor Composer. Delivers real-time receipts and suspicious-login alerts.\n"
+  "# Checkout Notifier\nOwned by Devon Brooks + Cursor Composer (MCP). Sends regional order receipts.\n"
 );
 
 fs.writeFileSync(
   path.join(REPO2, "src", "dispatch", "receipt.ts"),
   [
     "// @intent: Fan out asynchronous order receipts over WebSocket & push notifications without blocking checkout.",
-    "// @contract: Subscribes to verified session residency headers from session-vault and order events from checkout-engine.",
+    "// @contract: Consumes order.completed.v2 events from checkout-engine and session regions from session-vault.",
     "// @ruled-out: Synchronous SMTP dispatch inside checkout webhook — caused 1.4s tail spikes during drops.",
     "export async function dispatchReceipt(orderId: string) {",
     '  return { orderId, channel: "push" };',
@@ -97,7 +97,6 @@ execSync(
   { cwd: REPO2 }
 );
 
-// Reset running Baton workspace if server is up
 let resetOk = false;
 try {
   const res = await fetch(`${SERVER_URL}/api/reset`, {
@@ -112,16 +111,18 @@ try {
 }
 
 console.log(`
-⚡ BATON LIVE DEMO READY
+⚡ BATON PARALLEL MCP DEMO READY
 
-  Workspace Reset: ${resetOk ? "✓ Clean 5-service PulseCommerce baseline (CTX v4)" : "⚠ Server not running yet (start with npm run dev)"}
-  Dashboard URL:   ${SERVER_URL}
+  Workspace Reset: ${resetOk ? "✓ 5-Pod Parallel Baseline (PM Rules v4)" : "⚠ Server not running yet (start with npm run dev)"}
+  Landing Page:    ${SERVER_URL}
+  Live Dashboard:  ${SERVER_URL}/dashboard
 
-  Terminal 1 (Agent 1 • Claude Code / Maya):
-    cd ${REPO1}
+  User 1 Terminal (Maya Lin + Claude Code):
+    cd ${REPO1} && baton init . --agent "Claude Code (MCP)"
 
-  Terminal 2 (Agent 2 • Cursor Composer / Devon):
-    cd ${REPO2}
+  User 2 Terminal (Devon Brooks + Cursor Composer):
+    cd ${REPO2} && baton init . --agent "Cursor Composer (MCP)"
 
-  Full spoken walkthrough: ./DEMO_SCRIPT.md
+  After \`baton init\`, humans run ZERO more CLI commands — agents use the 7 MCP tools automatically!
+  Full spoken demo walkthrough: ./DEMO_SCRIPT.md
 `);

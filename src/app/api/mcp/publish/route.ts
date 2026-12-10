@@ -1,0 +1,271 @@
+import crypto from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  addActivityEvent,
+  getDomainNode,
+  getGlobalContext,
+  listDomainNodes,
+  runInTransaction,
+  savePeerMessage,
+  upsertDomainNode,
+} from "@/lib/db";
+import type { ADR, DomainNode, PeerMessage } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+function slugify(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function resolveNode(nodeId: string): DomainNode | null {
+  return (
+    getDomainNode(nodeId) ||
+    getDomainNode(slugify(nodeId)) ||
+    getDomainNode(`${slugify(nodeId)}-cli`)
+  );
+}
+
+/**
+ * POST /api/mcp/publish
+ * Called autonomously by coding agents via MCP (`baton_publish_update`) to push
+ * real-time progress, newly exposed API/event contracts, Living ADRs, or contract
+ * notices to the Baton Orchestrator Brain while building.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    let body: {
+      nodeId?: unknown;
+      currentTask?: unknown;
+      summary?: unknown;
+      exposedContract?: unknown;
+      ownedFiles?: unknown;
+      dependencies?: unknown;
+      broadcastNote?: unknown;
+      author?: unknown;
+      newAdr?: {
+        title?: unknown;
+        decision?: unknown;
+        rationale?: unknown;
+        constraints?: unknown;
+      };
+    };
+
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    if (!body || typeof body.nodeId !== "string" || !body.nodeId.trim()) {
+      return NextResponse.json(
+        { error: "nodeId (non-empty string) is required." },
+        { status: 400 }
+      );
+    }
+
+    const existing = resolveNode(body.nodeId.trim());
+    if (!existing) {
+      return NextResponse.json(
+        { error: `Domain pod '${body.nodeId}' not found.` },
+        { status: 404 }
+      );
+    }
+
+    const now = new Date().toISOString();
+    const globalContext = getGlobalContext();
+    const allNodes = listDomainNodes();
+    const validIds = new Set(allNodes.map((n) => n.id));
+
+    const updatedContracts = [...existing.exposedContracts];
+    let addedContract: string | null = null;
+    if (typeof body.exposedContract === "string" && body.exposedContract.trim()) {
+      const clean = body.exposedContract.trim().slice(0, 260);
+      if (
+        !updatedContracts.some((c) => c.toLowerCase() === clean.toLowerCase())
+      ) {
+        updatedContracts.unshift(clean);
+        addedContract = clean;
+      }
+    }
+
+    const updatedAdrs: ADR[] = [...existing.adrs];
+    let addedAdr: ADR | null = null;
+    if (
+      body.newAdr &&
+      typeof body.newAdr === "object" &&
+      typeof body.newAdr.title === "string" &&
+      body.newAdr.title.trim() &&
+      typeof body.newAdr.decision === "string" &&
+      body.newAdr.decision.trim()
+    ) {
+      const title = body.newAdr.title.trim().slice(0, 140);
+      const decision = body.newAdr.decision.trim().slice(0, 600);
+      const rationale =
+        typeof body.newAdr.rationale === "string" && body.newAdr.rationale.trim()
+          ? body.newAdr.rationale.trim().slice(0, 400)
+          : "Published live by autonomous coding agent via MCP.";
+      const constraints = Array.isArray(body.newAdr.constraints)
+        ? body.newAdr.constraints
+            .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+            .map((c) => c.trim().slice(0, 200))
+        : [];
+
+      const existingIdx = updatedAdrs.findIndex(
+        (a) =>
+          a.status === "active" &&
+          a.title.toLowerCase() === title.toLowerCase()
+      );
+      if (existingIdx !== -1) {
+        const prev = updatedAdrs[existingIdx];
+        updatedAdrs[existingIdx] = { ...prev, status: "superseded", updatedAt: now };
+        addedAdr = {
+          id: `adr-${crypto.randomBytes(3).toString("hex")}`,
+          title,
+          decision,
+          rationale,
+          constraints,
+          status: "active",
+          version: prev.version + 1,
+          updatedAt: now,
+        };
+      } else {
+        addedAdr = {
+          id: `adr-${crypto.randomBytes(3).toString("hex")}`,
+          title,
+          decision,
+          rationale,
+          constraints,
+          status: "active",
+          version: 1,
+          updatedAt: now,
+        };
+      }
+      updatedAdrs.unshift(addedAdr);
+    }
+
+    const ownedFiles = Array.isArray(body.ownedFiles)
+      ? Array.from(
+          new Set([
+            ...body.ownedFiles
+              .filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+              .map((f) => f.trim().slice(0, 180)),
+            ...existing.ownedFiles,
+          ])
+        ).slice(0, 16)
+      : existing.ownedFiles;
+
+    const dependencies = Array.isArray(body.dependencies)
+      ? Array.from(
+          new Set([
+            ...existing.dependencies,
+            ...body.dependencies.filter(
+              (id): id is string =>
+                typeof id === "string" && validIds.has(id) && id !== existing.id
+            ),
+          ])
+        )
+      : existing.dependencies;
+
+    const updatedNode: DomainNode = {
+      ...existing,
+      status: "building",
+      currentTask:
+        typeof body.currentTask === "string" && body.currentTask.trim()
+          ? body.currentTask.trim().slice(0, 240)
+          : existing.currentTask,
+      summary:
+        typeof body.summary === "string" && body.summary.trim()
+          ? body.summary.trim().slice(0, 320)
+          : existing.summary,
+      exposedContracts: updatedContracts.slice(0, 12),
+      ownedFiles,
+      dependencies,
+      adrs: updatedAdrs,
+      ackedContextVersion: globalContext.contextVersion,
+      lastMcpSyncAt: now,
+      dataSource: existing.dataSource === "seeded" ? "mcp_live" : existing.dataSource,
+      updatedAt: now,
+    };
+
+    const actor =
+      typeof body.author === "string" && body.author.trim()
+        ? body.author.trim().slice(0, 80)
+        : updatedNode.activeAgent.includes("(MCP)")
+          ? updatedNode.activeAgent
+          : `${updatedNode.activeAgent} (MCP)`;
+
+    let broadcastMessage: PeerMessage | null = null;
+    const broadcastText =
+      typeof body.broadcastNote === "string" && body.broadcastNote.trim()
+        ? body.broadcastNote.trim().slice(0, 600)
+        : addedContract
+          ? `Published new contract from ${updatedNode.name}: ${addedContract}`
+          : null;
+
+    if (broadcastText) {
+      broadcastMessage = {
+        id: `msg-${crypto.randomBytes(4).toString("hex")}`,
+        fromNodeId: updatedNode.id,
+        fromPodLabel: `${updatedNode.humanOwner} + ${updatedNode.activeAgent}`,
+        toNodeId: "all",
+        toPodLabel: "All Parallel Pods",
+        kind: "contract_update",
+        subject: addedContract
+          ? `Contract Published: ${updatedNode.name}`
+          : `Live Update from ${updatedNode.name}`,
+        body: broadcastText,
+        status: "broadcast",
+        createdAt: now,
+      };
+    }
+
+    const changeParts: string[] = [];
+    if (typeof body.currentTask === "string" && body.currentTask.trim()) {
+      changeParts.push(`task → "${updatedNode.currentTask}"`);
+    }
+    if (addedContract) {
+      changeParts.push(`contract "${addedContract}"`);
+    }
+    if (addedAdr) {
+      changeParts.push(`ADR "${addedAdr.title}" (v${addedAdr.version})`);
+    }
+    if (changeParts.length === 0) {
+      changeParts.push("live heartbeat & state sync");
+    }
+
+    runInTransaction(() => {
+      upsertDomainNode(updatedNode);
+      if (broadcastMessage) {
+        savePeerMessage(broadcastMessage);
+      }
+      addActivityEvent({
+        id: `evt-${crypto.randomBytes(4).toString("hex")}`,
+        type: "agent_update",
+        title: `${updatedNode.name} auto-updated Brain via MCP`,
+        detail: `${actor} published ${changeParts.join(" · ")}.`,
+        nodeIds: [updatedNode.id],
+        actor,
+        executionMode: "live",
+        replayed: false,
+        createdAt: now,
+      });
+    });
+
+    return NextResponse.json({
+      updatedNode,
+      addedAdr,
+      addedContract,
+      broadcastMessage,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to publish MCP update";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

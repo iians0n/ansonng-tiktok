@@ -1,114 +1,84 @@
-# Baton Live 3-Minute Interview Demo Script
+# ⚡ Baton Live Demo Script (3–4 Minutes)
+### Centerpiece: Autonomous MCP + Parallel Multi-User Agent Relay + PM Rules + Dual-Mode Handoff
 
-> **Goal:** Make the **Problem → Silent Drift Failure Mode → Baton Fix** unmistakably obvious using **2 live terminals + the Baton Web UI** side-by-side.
+This script demonstrates why **Baton** eliminates coordination friction when multiple human+agent pairs build in parallel across separate repositories—without forcing humans to memorize CLI commands.
 
 ---
 
-## Pre-Demo Prep (15 seconds before screen share)
+## Pre-Demo Prep (30 Seconds)
 
-1. Ensure Baton is running (`npm run dev` → Landing page at **http://localhost:3000**, Live Workspace at **http://localhost:3000/dashboard**).
-2. Run one command to create clean demo repos and reset the workspace:
+1. Start Baton:
+   ```bash
+   npm run dev
+   ```
+2. Prepare the two parallel demo repositories (`session-vault` for User 1 / Maya + Claude Code, and `checkout-notifier` for User 2 / Devon + Cursor Composer):
    ```bash
    npm run demo:setup
    ```
-3. Arrange one screen cleanly:
-   - **Left 60%:** Chrome at `http://localhost:3000/dashboard` (5 cyan services around `Orchestrator Brain CTX v4`). *(Or start at `http://localhost:3000` for a 10-second pitch on the landing page, then click **Launch Live Workspace**!)*
-   - **Top-Right 40% (Terminal 1 — Agent 1: Claude Code / Maya):** `cd /tmp/baton-demo/session-vault`
-   - **Bottom-Right 40% (Terminal 2 — Agent 2: Cursor Composer / Devon):** `cd /tmp/baton-demo/checkout-notifier`
+3. Open two windows side-by-side:
+   - **Browser:** `http://localhost:3000` (Landing Page) and `http://localhost:3000/dashboard` (Live Orchestrator Hub)
+   - **Two Terminals:** Terminal 1 in `/tmp/baton-demo/session-vault`, Terminal 2 in `/tmp/baton-demo/checkout-notifier`
 
 ---
 
-## Act 0 — The Hook (20s)
+## Act 1 — The Problem & Zero-Friction Setup (45s)
 
-> **Voiceover:**
-> *"Modern engineering teams operate as pods of humans plus multiple AI coding agents—Claude Code, Cursor, Codex. Git tracks **what** changed in source code, but not **why** a decision was made, what approaches already failed, or what breaks across other services when a product requirement shifts. Baton is a Living Context & Architecture Hub that keeps humans, agents, and terminals physically aligned."*
+**What to say:**
+> "When two engineers are both using AI coding agents in parallel on different repos, the agents move at 10x speed—but coordination still happens over Slack. Agent B guesses an API field name while Agent A changes it. And engineers hate memorizing 10 CLI commands just to keep context synced.
+>
+> With Baton, a developer runs **`baton init`** exactly once."
 
----
-
-## Act 1 — Zero-Friction Onboarding & Native Agent Rule Sync (40s)
-
-**Terminal 1 (`session-vault` — Agent 1 / Claude Code):**
-```bash
-cat src/sessions/store.ts
-baton join --owner "Maya Lin" --agent "Claude Code (Local)" --hook
-```
-
-- **Point out in Terminal 1:**
-  - Zero config files. Extracts `@intent`, `@contract`, and `@ruled-out` (`localStorage` XSS dead end) in `<50ms`.
-  - Automatically writes `.baton/CURRENT_CONTEXT.md` **AND** native rule blocks into **`CLAUDE.md`**, **`AGENTS.md`**, and **`.cursor/rules/baton.mdc`** so coding agents read Baton truth automatically on every prompt.
-  - Installs a non-destructive Git pre-commit guard (`--hook`).
-- **Point out in Baton UI:**
-  - `Session Vault` materializes live within 2 seconds (`REAL CLI SYNC`), automatically linked to `Auth & Identity Service`.
-  - Click **`Session Vault`** → click **`Approve Node`** (turns cyan `SYNCED`).
-
-**Start Live Guard in Terminal 1:**
-```bash
-baton watch
-```
+**What to do:**
+- In Terminal 1 (`session-vault`), run:
+  ```bash
+  baton init . --agent "Claude Code (MCP)"
+  ```
+- In Terminal 2 (`checkout-notifier`), run:
+  ```bash
+  baton init . --agent "Cursor Composer (MCP)"
+  ```
+- Point to the output & the Live Graph (`/dashboard`):
+  - Both pods materialize automatically around the **MCP Orchestrator Brain** within 2 seconds.
+  - Show that `baton init` automatically generated `.mcp.json`, `.cursor/mcp.json`, `.baton/SKILL.md`, `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc`.
+  - *"From this point on, the humans type ZERO Baton commands. Every agent has 7 autonomous MCP tools and knows to call the Brain before coding and update it as it builds."*
 
 ---
 
-## Act 2 — The "Aha!" Moment: Requirement Pivot, Live Auto-Pause & Physical Enforcement (60s)
+## Act 2 — Parallel Multi-User Agent-to-Agent Communication (60s)
 
-> **Voiceover:**
-> *"Now watch what usually causes a 2,000-line broken PR when an AI agent doesn't know requirements just changed: legal mandates GDPR EU PII residency."*
+**What to say:**
+> "Now here's the most important part: parallel work across two different human-agent pairs. Instead of guessing contracts or pinging each other on Slack, the agents talk directly through Baton's Agent Relay."
 
-**In Baton UI:**
-1. Click red **`Inject Requirement Change`** → keep **`EU PII Data Residency (GDPR)`** (`Hard Constraint`) → click **`Inject & Analyze Blast Radius`**.
-
-**Point to BOTH UI & Terminal 1 at the exact same moment:**
-- **In Baton UI:** Crimson `#FE2C55` shockwaves auto-pause **only 3 of 6** impacted services (`Auth`, `Telemetry`, and Agent 1's `Session Vault`). The other 3 services (`Gateway`, `Checkout`, `Ledger`) stay cyan and keep shipping.
-- **In Terminal 1 (`baton watch`):** Immediately flashes the full-width red **`⛔ AGENT AUTO-PAUSED — BLAST RADIUS DETECTED (CONTEXT v5)`** banner, writes `.baton/PAUSE.lock`, and updates `CLAUDE.md` with a hard `STOP` notice!
-
-**Prove the physical enforcement (optional 10s killer beat — hit `Ctrl+C` in Terminal 1 or open a sub-pane):**
-```bash
-baton check
-```
-- **Interviewer sees:** `✖ BLOCKED: Service 'Session Vault' is AUTO-PAUSED by Orchestrator Brain (Context v5)` with exit code `1` (meaning even a `git commit` is blocked!).
-*(Restart `baton watch` if you want them to see the live cyan unlock banner next!)*
-
-**In Baton UI (Human-in-the-Loop Governance):**
-1. Click **`Reconcile Session Vault →`** in the top red banner.
-2. Point out: *"AI detects the conflict and drafts a migration proposal, but never silently rewrites production contracts—a human stays in the loop."*
-3. Click **`Edit`** → refine to `"Partition EU buyer session audit logs into an isolated eu-central-1 Aurora cell; store only SHA-256 subject routing keys globally."` → click **`Approve Custom Resolution`**.
-4. `Session Vault` flips back to cyan **`SYNCED`** (`v1 SUPERSEDED → v2 ACTIVE`), and **Terminal 1 flashes cyan `✓ AGENT RESUMED` and removes `.baton/PAUSE.lock`!**
+**What to do:**
+- Point to the glowing violet **`AGENT Q&A • 1 OPEN`** arc on the Parallel Graph between **Event & Funnel Telemetry** (Sora + Antigravity) and **Checkout & Cart Engine** (Priya + Cursor).
+- Click **`Agent Relay`** in the top bar.
+- Show the answered thread (`checkout-engine` → `auth-service`: exact `tenant_region` JWT claim) and the open thread (`telemetry-pipeline` → `checkout-engine`: `order.completed.v2` schema).
+- Answer the open question inline (or ask a fresh question from `checkout-notifier` → `session-vault` right in the composer!), optionally publishing an **Exposed Contract**, and click **`Send Reply & Unblock`**.
+- Switch back to **`Parallel Graph`**: the violet edge immediately turns cyan (`PEER SYNCED`), and the target pod's `Exposed Contracts` & live context update automatically.
 
 ---
 
-## Act 3 — Lossless Handoff to Agent 2 (Different Agent!) (55s)
+## Act 3 — Explicit PM / Admin Global Rules Broadcast (45s)
 
-> **Voiceover:**
-> *"Now Agent 1 hits a performance dead end and rotates off. A completely different engineer and agent—Devon using Cursor Composer—needs to build downstream without repeating Maya's mistakes."*
+**What to say:**
+> "What happens when a PM changes a global product or compliance rule mid-sprint? Instead of pasting a message in Slack and hoping every developer updates their AI agent, the PM updates the rule right inside the Orchestrator Brain."
 
-**Terminal 1 (Agent 1 logs dead end directly from terminal):**
-```bash
-baton dead-end "Cross-region read-replica write forwarding" --reason "Added 190ms p99 write jitter across Atlantic"
-```
-
-**Terminal 2 (`checkout-notifier` — Agent 2 / Cursor Composer):**
-```bash
-baton join --owner "Devon Brooks" --agent "Cursor Composer" --hook
-baton handoff session-vault --human
-baton handoff session-vault --agent --copy
-```
-
-- **Point out in Terminal 2:**
-  - `checkout-notifier` auto-links to **both** `Checkout & Cart Engine` AND Agent 1's `Session Vault (SYNCED)`.
-  - `.cursor/rules/baton.mdc` and `.baton/CURRENT_CONTEXT.md` **automatically inherit Context `v5` (EU PII Residency)** without anyone copy-pasting Slack messages.
-  - `baton handoff session-vault --human` gives Devon a `<30s` brief with the newly approved `v2` EU-Central contract + **both** dead ends.
-  - `--agent --copy` puts the strict machine prompt with `DO NOT REPEAT` guardrails straight on the clipboard for Cursor.
-
-**Optional 10s Bonus Beat (If Interviewer Asks About Autonomous Agent Tool-Use):**
-```bash
-baton mcp-config
-```
-> *"And if teams don't even want to run CLI commands, Baton ships a zero-dependency stdio MCP server (`baton mcp`) exposing `baton_check_status`, `baton_get_context`, `baton_get_handoff`, and `baton_log_dead_end` so Claude Code and Cursor can query the Brain autonomously before editing a single file."*
+**What to do:**
+- Click **`PM Rules (Admin)`** (amber button in the top-right).
+- Click the 1-click **`EU PII Data Residency (GDPR)`** preset (or type a custom rule) and broadcast **`Rules v5`**.
+- Close the modal and point to the graph:
+  - Every connected pod immediately lights up amber (`RULE v5`) with outward broadcast beams from the Brain.
+- Click **`Simulate Autonomous MCP Sync (ACK All)`** (or open a single pod and click **`MCP Sync ACK`**) to show how every coding agent automatically pulls & ACKs `Rules v5` on its next `baton_sync_context` MCP call—turning all pods back to synced cyan (`ACK v5`)!
 
 ---
 
-## Act 4 — Closing (15s)
+## Act 4 — Dual-Mode Handoff & Dead-End Memory (45s)
 
-Click **`Mermaid`** (auto-updated strict SVG architecture diagram) and **`Ledger`** (immutable timeline of Agent 1, Human, and Agent 2).
+**What to say:**
+> "Finally, when someone hands off a service to a teammate or switches coding agents, Baton compiles everything—the latest PM Rules v5, the verified peer Q&As, active contracts, and every Ruled-Out Dead End—into two formats."
 
-> **Closing line:**
-> *"Git tracks what changed in code; Baton tracks **why** it changed, **which human or agent** owns it, and **what breaks** across the org when a requirement shifts."*
+**What to do:**
+- Click **Checkout & Cart Engine** → **`Handoff Compiler`** tab.
+- Show **`Human Brief (<30s)`** (Current Goal, Locked Contracts, DO NOT REPEAT Dead Ends, Immediate Next Step).
+- Toggle to **`Agent Payload`** and click **`Copy Payload`** — show that the live peer Q&As, PM Rule v5, and autonomous MCP instructions are already baked right into the takeover prompt.
+- Briefly click **`Mermaid`** and **`Ledger`** to show the strict auto-generated architecture diagram and full real-time audit trail.

@@ -3,14 +3,13 @@
 import React, { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
-  AlertTriangle,
   ArrowRight,
   Ban,
   Bot,
   CheckCircle2,
-  Clock,
-  FileWarning,
-  PauseOctagon,
+  Cpu,
+  MessageSquare,
+  Radio,
   Terminal,
   User,
 } from "lucide-react";
@@ -18,54 +17,58 @@ import type { DomainNode } from "@/lib/types";
 
 export interface DomainServiceNodeData extends Record<string, unknown> {
   domainNode: DomainNode;
+  latestRuleVersion: number;
+  openPeerCount: number;
   selected?: boolean;
-  onQuickHandoff: (nodeId: string) => void;
+  onQuickAction: (nodeId: string, tab: "overview" | "comms" | "handoff") => void;
 }
 
 export type DomainServiceFlowNode = Node<DomainServiceNodeData, "domainService">;
 
 function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) {
-  const { domainNode, selected, onQuickHandoff } = data;
+  const {
+    domainNode,
+    latestRuleVersion,
+    openPeerCount,
+    selected,
+    onQuickAction,
+  } = data;
 
-  const isPaused = domainNode.status === "paused";
-  const isSoftConflict = domainNode.status === "conflict";
-  const isImpacted = isPaused || isSoftConflict;
-  const isPending = domainNode.status === "pending_review";
+  const needsRuleSync =
+    domainNode.status === "rule_update" ||
+    domainNode.ackedContextVersion < latestRuleVersion;
+  const isNeedsInput = !needsRuleSync && (domainNode.status === "needs_input" || openPeerCount > 0);
+  const isBuilding = !needsRuleSync && !isNeedsInput && domainNode.status === "building";
   const activeAdrs = domainNode.adrs.filter((a) => a.status === "active").length;
-  const conflictedAdrs = domainNode.adrs.filter(
-    (a) => a.status === "conflicted"
-  ).length;
 
-  const borderClasses = isPaused
-    ? "border-[#FE2C55] baton-node-conflict bg-[#191012]"
-    : isSoftConflict
-      ? "border-[#F59E0B] bg-[#1b150c] shadow-[0_0_24px_rgba(245,158,11,0.18)]"
-      : isPending
-        ? "border-[#F59E0B] bg-[#191610] shadow-[0_0_24px_rgba(245,158,11,0.14)]"
-        : selected
-          ? "border-[#25F4EE] bg-[#161a1a] shadow-[0_0_26px_rgba(37,244,238,0.2)]"
-          : "border-[#2F2F2F] hover:border-[#25F4EE]/60 bg-[#151515]";
+  const borderClasses = needsRuleSync
+    ? "border-[#F59E0B] bg-[#1a150b] shadow-[0_0_24px_rgba(245,158,11,0.18)]"
+    : isNeedsInput
+      ? "border-[#A855F7] bg-[#160f1f] shadow-[0_0_24px_rgba(168,85,247,0.2)]"
+      : selected
+        ? "border-[#25F4EE] bg-[#131a1a] shadow-[0_0_26px_rgba(37,244,238,0.22)]"
+        : "border-[#2F2F2F] hover:border-[#25F4EE]/60 bg-[#141414]";
 
   return (
     <div
-      className={`w-[272px] rounded-xl border transition-all duration-200 cursor-grab active:cursor-grabbing relative ${borderClasses}`}
+      className={`w-[282px] rounded-xl border transition-all duration-200 cursor-grab active:cursor-grabbing relative ${borderClasses}`}
     >
       <Handle type="source" position={Position.Top} id="s-top" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
       <Handle type="source" position={Position.Bottom} id="s-bottom" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
       <Handle type="source" position={Position.Left} id="s-left" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
       <Handle type="source" position={Position.Right} id="s-right" className="!w-2 !h-2 !bg-[#25F4EE] !border-[#010101] !opacity-0" />
-      <Handle type="target" position={Position.Top} id="t-top" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
-      <Handle type="target" position={Position.Bottom} id="t-bottom" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
-      <Handle type="target" position={Position.Left} id="t-left" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
-      <Handle type="target" position={Position.Right} id="t-right" className="!w-2 !h-2 !bg-[#FE2C55] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Top} id="t-top" className="!w-2 !h-2 !bg-[#A855F7] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Bottom} id="t-bottom" className="!w-2 !h-2 !bg-[#A855F7] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Left} id="t-left" className="!w-2 !h-2 !bg-[#A855F7] !border-[#010101] !opacity-0" />
+      <Handle type="target" position={Position.Right} id="t-right" className="!w-2 !h-2 !bg-[#A855F7] !border-[#010101] !opacity-0" />
 
       <div
         className="h-1 w-full rounded-t-[11px]"
         style={{
-          backgroundColor: isPaused
-            ? "#FE2C55"
-            : isSoftConflict || isPending
-              ? "#F59E0B"
+          backgroundColor: needsRuleSync
+            ? "#F59E0B"
+            : isNeedsInput
+              ? "#A855F7"
               : "#25F4EE",
         }}
       />
@@ -80,54 +83,65 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
               {domainNode.dataSource === "real_cli" ? (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-semibold bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/35">
                   <Terminal className="w-2.5 h-2.5" />
-                  REAL CLI SYNC
+                  BATON INIT
+                </span>
+              ) : domainNode.dataSource === "mcp_live" ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-semibold bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/35">
+                  <Cpu className="w-2.5 h-2.5" />
+                  MCP LIVE
                 </span>
               ) : (
                 <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[9.5px] font-mono text-[#A3A3A3] bg-[#222222] border border-[#2F2F2F]">
-                  {domainNode.dataSource.toUpperCase()}
+                  MCP POD
                 </span>
               )}
-              <span className="text-[10px] font-mono text-[#737373]">
-                v{domainNode.contextVersion}
+              <span
+                className={`text-[10px] font-mono ${
+                  needsRuleSync ? "text-[#F59E0B] font-semibold" : "text-[#737373]"
+                }`}
+              >
+                ACK v{domainNode.ackedContextVersion}
               </span>
             </div>
           </div>
 
-          {isPaused ? (
-            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FE2C55]/20 text-[#FE2C55] border border-[#FE2C55]/50">
-              <PauseOctagon className="w-3 h-3" />
-              PAUSED
+          {needsRuleSync ? (
+            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
+              <Radio className="w-3 h-3" />
+              RULE v{latestRuleVersion}
             </span>
-          ) : isSoftConflict ? (
-            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
-              <AlertTriangle className="w-3 h-3" />
-              CONFLICT
+          ) : isNeedsInput ? (
+            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-[#A855F7]/20 text-[#D8B4FE] border border-[#A855F7]/50">
+              <MessageSquare className="w-3 h-3" />
+              PEER Q&A
             </span>
-          ) : isPending ? (
-            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/50">
-              <Clock className="w-3 h-3" />
-              REVIEW
+          ) : isBuilding ? (
+            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/45">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#25F4EE] animate-pulse" />
+              BUILDING
             </span>
           ) : (
-            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/40">
+            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/40">
               <CheckCircle2 className="w-3 h-3" />
               SYNCED
             </span>
           )}
         </div>
 
-        <p className="text-[11.5px] text-[#A3A3A3] leading-relaxed line-clamp-2 mb-3">
-          {domainNode.summary}
+        {/* Live Current Task */}
+        <p className="text-[11px] text-[#D4D4D4] leading-snug line-clamp-2 mb-2.5 min-h-[28px]">
+          <span className="text-[#737373] font-mono text-[10px]">NOW: </span>
+          {domainNode.currentTask || domainNode.summary}
         </p>
 
-        {/* Layer 2 Micro-Pod Preview */}
+        {/* Human + Agent Parallel Pod Pill */}
         <div
           className={`rounded-lg px-2.5 py-1.5 mb-2.5 border flex items-center justify-between gap-2 text-[11px] ${
-            isPaused
-              ? "bg-[#FE2C55]/10 border-[#FE2C55]/35"
-              : isSoftConflict
-                ? "bg-[#F59E0B]/10 border-[#F59E0B]/35"
-                : "bg-[#1e1e1e] border-[#2F2F2F]"
+            needsRuleSync
+              ? "bg-[#F59E0B]/10 border-[#F59E0B]/35"
+              : isNeedsInput
+                ? "bg-[#A855F7]/10 border-[#A855F7]/35"
+                : "bg-[#1d1d1d] border-[#2F2F2F]"
           }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 text-white">
@@ -135,44 +149,20 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
             <span className="truncate font-medium">{domainNode.humanOwner}</span>
           </div>
           <span className="text-[#4A4A4A]">+</span>
-          <div
-            className={`flex items-center gap-1 min-w-0 font-mono text-[10.5px] ${
-              isPaused
-                ? "text-[#FE2C55] font-semibold"
-                : isSoftConflict
-                  ? "text-[#F59E0B] font-semibold"
-                  : "text-[#A3A3A3]"
-            }`}
-          >
-            <Bot className="w-3 h-3 shrink-0" />
-            <span className="truncate">
-              {isPaused ? "AUTO-PAUSED" : domainNode.activeAgent}
-            </span>
+          <div className="flex items-center gap-1 min-w-0 font-mono text-[10.5px] text-[#A3A3A3]">
+            <Bot className="w-3 h-3 shrink-0 text-[#25F4EE]" />
+            <span className="truncate">{domainNode.activeAgent}</span>
           </div>
         </div>
 
+        {/* Footer Telemetry + Quick Action */}
         <div className="flex items-center justify-between pt-1.5 border-t border-[#262626] text-[10.5px]">
-          <div className="flex items-center gap-2.5 font-mono">
-            <span
-              className={
-                conflictedAdrs > 0
-                  ? isPaused
-                    ? "text-[#FE2C55] font-semibold flex items-center gap-1"
-                    : "text-[#F59E0B] font-semibold flex items-center gap-1"
-                  : "text-[#A3A3A3]"
-              }
-            >
-              {conflictedAdrs > 0 ? (
-                <>
-                  <FileWarning className="w-3 h-3" />
-                  {conflictedAdrs} Conflict
-                </>
-              ) : (
-                `${activeAdrs} ADRs`
-              )}
-            </span>
+          <div className="flex items-center gap-2 font-mono text-[#A3A3A3]">
+            <span>{domainNode.exposedContracts.length} Contracts</span>
+            <span className="text-[#404040]">·</span>
+            <span>{activeAdrs} ADRs</span>
             <span className="text-[#737373] flex items-center gap-0.5">
-              <Ban className="w-2.5 h-2.5 text-[#737373]" />
+              <Ban className="w-2.5 h-2.5" />
               {domainNode.ruledOut.length}
             </span>
           </div>
@@ -181,17 +171,26 @@ function DomainServiceNodeComponent({ data }: NodeProps<DomainServiceFlowNode>) 
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onQuickHandoff(domainNode.id);
+              onQuickAction(
+                domainNode.id,
+                isNeedsInput ? "comms" : needsRuleSync ? "overview" : "handoff"
+              );
             }}
             className={`inline-flex items-center gap-1 font-mono font-semibold text-[10.5px] px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
-              isPaused
-                ? "text-[#FE2C55] hover:bg-[#FE2C55]/15"
-                : isImpacted
-                  ? "text-[#F59E0B] hover:bg-[#F59E0B]/15"
+              needsRuleSync
+                ? "text-[#F59E0B] hover:bg-[#F59E0B]/15"
+                : isNeedsInput
+                  ? "text-[#D8B4FE] hover:bg-[#A855F7]/15"
                   : "text-[#25F4EE] hover:bg-[#25F4EE]/15"
             }`}
           >
-            <span>{isImpacted ? "Reconcile" : "Handoff"}</span>
+            <span>
+              {needsRuleSync
+                ? "Sync v" + latestRuleVersion
+                : isNeedsInput
+                  ? "Peer Q&A"
+                  : "Handoff"}
+            </span>
             <ArrowRight className="w-3 h-3" />
           </button>
         </div>

@@ -5,6 +5,7 @@ import { buildGraphEdges, generateMermaidDiagram } from "./mermaid";
 import {
   createSeedEvents,
   createSeedGlobalContext,
+  createSeedMessages,
   createSeedNodes,
 } from "./seed";
 import type {
@@ -13,6 +14,7 @@ import type {
   GlobalContext,
   HandoffPackage,
   LlmStatus,
+  PeerMessage,
   WorkspaceStateResponse,
 } from "./types";
 
@@ -28,7 +30,7 @@ function getDbPath(): string {
 }
 
 function initSchema(db: Database.Database): void {
-  // @intent: Use local SQLite in WAL mode with busy_timeout so single-command evaluation works with zero DB setup and safe concurrent CLI + UI writes.
+  // @intent: Use local SQLite in WAL mode with busy_timeout so multiple parallel MCP agents and the live UI can read/write concurrently with zero DB setup.
   // @ruled-out: External cloud Postgres or OAuth-gated DB — breaks single-command clean-machine evaluation.
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
@@ -50,15 +52,34 @@ function initSchema(db: Database.Database): void {
       status TEXT NOT NULL,
       human_owner TEXT NOT NULL,
       active_agent TEXT NOT NULL,
+      current_task TEXT NOT NULL DEFAULT '',
+      exposed_contracts_json TEXT NOT NULL DEFAULT '[]',
       owned_files_json TEXT NOT NULL,
       dependencies_json TEXT NOT NULL,
       adrs_json TEXT NOT NULL,
       ruled_out_json TEXT NOT NULL,
       latest_snapshot_json TEXT,
       data_source TEXT NOT NULL,
-      context_version INTEGER NOT NULL DEFAULT 1,
+      acked_context_version INTEGER NOT NULL DEFAULT 1,
+      last_mcp_sync_at TEXT,
       created_at TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS peer_messages (
+      id TEXT PRIMARY KEY,
+      from_node_id TEXT NOT NULL,
+      from_pod_label TEXT NOT NULL,
+      to_node_id TEXT NOT NULL,
+      to_pod_label TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      reply TEXT,
+      replied_by TEXT,
+      replied_at TEXT,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS activity_events (
@@ -80,17 +101,30 @@ function initSchema(db: Database.Database): void {
     );
   `);
 
-  // Graceful schema migration for databases created prior to created_at
+  // Graceful schema migrations for existing v1 databases
   const columns = db
     .prepare("PRAGMA table_info(domain_nodes)")
     .all() as { name: string }[];
-  if (!columns.some((c) => c.name === "created_at")) {
-    db.exec(
-      "ALTER TABLE domain_nodes ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"
-    );
-    db.exec(
-      "UPDATE domain_nodes SET created_at = updated_at WHERE created_at = ''"
-    );
+  const colNames = new Set(columns.map((c) => c.name));
+
+  if (!colNames.has("created_at")) {
+    db.exec("ALTER TABLE domain_nodes ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
+    db.exec("UPDATE domain_nodes SET created_at = updated_at WHERE created_at = ''");
+  }
+  if (!colNames.has("current_task")) {
+    db.exec("ALTER TABLE domain_nodes ADD COLUMN current_task TEXT NOT NULL DEFAULT ''");
+  }
+  if (!colNames.has("exposed_contracts_json")) {
+    db.exec("ALTER TABLE domain_nodes ADD COLUMN exposed_contracts_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!colNames.has("acked_context_version")) {
+    db.exec("ALTER TABLE domain_nodes ADD COLUMN acked_context_version INTEGER NOT NULL DEFAULT 1");
+    if (colNames.has("context_version")) {
+      db.exec("UPDATE domain_nodes SET acked_context_version = context_version");
+    }
+  }
+  if (!colNames.has("last_mcp_sync_at")) {
+    db.exec("ALTER TABLE domain_nodes ADD COLUMN last_mcp_sync_at TEXT");
   }
 }
 
@@ -128,11 +162,13 @@ function seedDatabase(
 ): void {
   const ctx = createSeedGlobalContext(profile);
   const nodes = createSeedNodes(profile);
+  const messages = createSeedMessages(profile);
   const events = createSeedEvents(profile);
 
   const tx = db.transaction(() => {
     db.prepare("DELETE FROM global_context").run();
     db.prepare("DELETE FROM domain_nodes").run();
+    db.prepare("DELETE FROM peer_messages").run();
     db.prepare("DELETE FROM activity_events").run();
     db.prepare("DELETE FROM handoff_cache").run();
 
@@ -151,9 +187,10 @@ function seedDatabase(
     const insertNode = db.prepare(
       `INSERT INTO domain_nodes (
         id, name, summary, status, human_owner, active_agent,
-        owned_files_json, dependencies_json, adrs_json, ruled_out_json,
-        latest_snapshot_json, data_source, context_version, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        current_task, exposed_contracts_json, owned_files_json,
+        dependencies_json, adrs_json, ruled_out_json, latest_snapshot_json,
+        data_source, acked_context_version, last_mcp_sync_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const node of nodes) {
@@ -164,15 +201,43 @@ function seedDatabase(
         node.status,
         node.humanOwner,
         node.activeAgent,
+        node.currentTask,
+        JSON.stringify(node.exposedContracts),
         JSON.stringify(node.ownedFiles),
         JSON.stringify(node.dependencies),
         JSON.stringify(node.adrs),
         JSON.stringify(node.ruledOut),
         node.latestSnapshot ? JSON.stringify(node.latestSnapshot) : null,
         node.dataSource,
-        node.contextVersion,
+        node.ackedContextVersion,
+        node.lastMcpSyncAt || null,
         node.createdAt,
         node.updatedAt
+      );
+    }
+
+    const insertMsg = db.prepare(
+      `INSERT INTO peer_messages (
+        id, from_node_id, from_pod_label, to_node_id, to_pod_label,
+        kind, subject, body, reply, replied_by, replied_at, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    for (const msg of messages) {
+      insertMsg.run(
+        msg.id,
+        msg.fromNodeId,
+        msg.fromPodLabel,
+        msg.toNodeId,
+        msg.toPodLabel,
+        msg.kind,
+        msg.subject,
+        msg.body,
+        msg.reply || null,
+        msg.repliedBy || null,
+        msg.repliedAt || null,
+        msg.status,
+        msg.createdAt
       );
     }
 
@@ -242,7 +307,6 @@ export function saveGlobalContext(ctx: GlobalContext): void {
     JSON.stringify(ctx.constraints),
     ctx.updatedAt
   );
-  // Global constraint change invalidates cached handoffs across all nodes
   db.prepare("DELETE FROM handoff_cache").run();
 }
 
@@ -250,18 +314,36 @@ interface RawNodeRow {
   id: string;
   name: string;
   summary: string;
-  status: DomainNode["status"];
+  status: string;
   human_owner: string;
   active_agent: string;
+  current_task: string;
+  exposed_contracts_json: string;
   owned_files_json: string;
   dependencies_json: string;
   adrs_json: string;
   ruled_out_json: string;
   latest_snapshot_json: string | null;
-  data_source: DomainNode["dataSource"];
-  context_version: number;
+  data_source: string;
+  acked_context_version: number;
+  last_mcp_sync_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+function normalizeNodeStatus(raw: string): DomainNode["status"] {
+  if (raw === "building" || raw === "rule_update" || raw === "needs_input") {
+    return raw;
+  }
+  if (raw === "paused" || raw === "conflict" || raw === "pending_review") {
+    return "rule_update";
+  }
+  return "active";
+}
+
+function normalizeDataSource(raw: string): DomainNode["dataSource"] {
+  if (raw === "real_cli" || raw === "mcp_live") return raw;
+  return "seeded";
 }
 
 function hydrateNode(row: RawNodeRow): DomainNode {
@@ -269,18 +351,21 @@ function hydrateNode(row: RawNodeRow): DomainNode {
     id: row.id,
     name: row.name,
     summary: row.summary,
-    status: row.status,
+    status: normalizeNodeStatus(row.status),
     humanOwner: row.human_owner,
     activeAgent: row.active_agent,
-    ownedFiles: JSON.parse(row.owned_files_json),
-    dependencies: JSON.parse(row.dependencies_json),
-    adrs: JSON.parse(row.adrs_json),
-    ruledOut: JSON.parse(row.ruled_out_json),
+    currentTask: row.current_task || "",
+    exposedContracts: JSON.parse(row.exposed_contracts_json || "[]"),
+    ownedFiles: JSON.parse(row.owned_files_json || "[]"),
+    dependencies: JSON.parse(row.dependencies_json || "[]"),
+    adrs: JSON.parse(row.adrs_json || "[]"),
+    ruledOut: JSON.parse(row.ruled_out_json || "[]"),
     latestSnapshot: row.latest_snapshot_json
       ? JSON.parse(row.latest_snapshot_json)
       : undefined,
-    dataSource: row.data_source,
-    contextVersion: row.context_version,
+    dataSource: normalizeDataSource(row.data_source),
+    ackedContextVersion: row.acked_context_version || 1,
+    lastMcpSyncAt: row.last_mcp_sync_at || undefined,
     createdAt: row.created_at || row.updated_at,
     updatedAt: row.updated_at,
   };
@@ -288,7 +373,6 @@ function hydrateNode(row: RawNodeRow): DomainNode {
 
 export function listDomainNodes(): DomainNode[] {
   const db = getDb();
-  // Stable ordering by created_at + rowid guarantees radial graph positions never teleport on update
   const rows = db
     .prepare("SELECT * FROM domain_nodes ORDER BY created_at ASC, rowid ASC")
     .all() as RawNodeRow[];
@@ -308,22 +392,26 @@ export function upsertDomainNode(node: DomainNode): void {
   db.prepare(
     `INSERT INTO domain_nodes (
       id, name, summary, status, human_owner, active_agent,
-      owned_files_json, dependencies_json, adrs_json, ruled_out_json,
-      latest_snapshot_json, data_source, context_version, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      current_task, exposed_contracts_json, owned_files_json,
+      dependencies_json, adrs_json, ruled_out_json, latest_snapshot_json,
+      data_source, acked_context_version, last_mcp_sync_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       summary = excluded.summary,
       status = excluded.status,
       human_owner = excluded.human_owner,
       active_agent = excluded.active_agent,
+      current_task = excluded.current_task,
+      exposed_contracts_json = excluded.exposed_contracts_json,
       owned_files_json = excluded.owned_files_json,
       dependencies_json = excluded.dependencies_json,
       adrs_json = excluded.adrs_json,
       ruled_out_json = excluded.ruled_out_json,
       latest_snapshot_json = excluded.latest_snapshot_json,
       data_source = excluded.data_source,
-      context_version = excluded.context_version,
+      acked_context_version = excluded.acked_context_version,
+      last_mcp_sync_at = excluded.last_mcp_sync_at,
       updated_at = excluded.updated_at`
   ).run(
     node.id,
@@ -332,21 +420,109 @@ export function upsertDomainNode(node: DomainNode): void {
     node.status,
     node.humanOwner,
     node.activeAgent,
-    JSON.stringify(node.ownedFiles),
-    JSON.stringify(node.dependencies),
-    JSON.stringify(node.adrs),
-    JSON.stringify(node.ruledOut),
+    node.currentTask || "",
+    JSON.stringify(node.exposedContracts || []),
+    JSON.stringify(node.ownedFiles || []),
+    JSON.stringify(node.dependencies || []),
+    JSON.stringify(node.adrs || []),
+    JSON.stringify(node.ruledOut || []),
     node.latestSnapshot ? JSON.stringify(node.latestSnapshot) : null,
     node.dataSource,
-    node.contextVersion,
+    node.ackedContextVersion,
+    node.lastMcpSyncAt || null,
     node.createdAt || node.updatedAt,
     node.updatedAt
   );
-  // Invalidate stale cached handoff on node mutation
   db.prepare("DELETE FROM handoff_cache WHERE node_id = ?").run(node.id);
 }
 
-export function listActivityEvents(limit = 50): ActivityEvent[] {
+interface RawMessageRow {
+  id: string;
+  from_node_id: string;
+  from_pod_label: string;
+  to_node_id: string;
+  to_pod_label: string;
+  kind: PeerMessage["kind"];
+  subject: string;
+  body: string;
+  reply: string | null;
+  replied_by: string | null;
+  replied_at: string | null;
+  status: PeerMessage["status"];
+  created_at: string;
+}
+
+function hydrateMessage(r: RawMessageRow): PeerMessage {
+  return {
+    id: r.id,
+    fromNodeId: r.from_node_id,
+    fromPodLabel: r.from_pod_label,
+    toNodeId: r.to_node_id,
+    toPodLabel: r.to_pod_label,
+    kind: r.kind,
+    subject: r.subject,
+    body: r.body,
+    reply: r.reply || undefined,
+    repliedBy: r.replied_by || undefined,
+    repliedAt: r.replied_at || undefined,
+    status: r.status,
+    createdAt: r.created_at,
+  };
+}
+
+export function listPeerMessages(limit = 60): PeerMessage[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM peer_messages ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    )
+    .all(limit) as RawMessageRow[];
+  return rows.map(hydrateMessage);
+}
+
+export function getPeerMessage(id: string): PeerMessage | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM peer_messages WHERE id = ?")
+    .get(id) as RawMessageRow | undefined;
+  return row ? hydrateMessage(row) : null;
+}
+
+export function savePeerMessage(msg: PeerMessage): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO peer_messages (
+      id, from_node_id, from_pod_label, to_node_id, to_pod_label,
+      kind, subject, body, reply, replied_by, replied_at, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      reply = excluded.reply,
+      replied_by = excluded.replied_by,
+      replied_at = excluded.replied_at,
+      status = excluded.status`
+  ).run(
+    msg.id,
+    msg.fromNodeId,
+    msg.fromPodLabel,
+    msg.toNodeId,
+    msg.toPodLabel,
+    msg.kind,
+    msg.subject,
+    msg.body,
+    msg.reply || null,
+    msg.repliedBy || null,
+    msg.repliedAt || null,
+    msg.status,
+    msg.createdAt
+  );
+  // Invalidate handoff cache for participating nodes so peer Q&As appear immediately
+  db.prepare("DELETE FROM handoff_cache WHERE node_id IN (?, ?)").run(
+    msg.fromNodeId,
+    msg.toNodeId
+  );
+}
+
+export function listActivityEvents(limit = 60): ActivityEvent[] {
   const db = getDb();
   const rows = db
     .prepare(
@@ -460,15 +636,17 @@ export function detectLlmStatus(): LlmStatus {
 export function getWorkspaceState(): WorkspaceStateResponse {
   const globalContext = getGlobalContext();
   const nodes = listDomainNodes();
-  const edges = buildGraphEdges(nodes);
-  const mermaidDiagram = generateMermaidDiagram(globalContext, nodes);
-  const recentEvents = listActivityEvents(50);
+  const messages = listPeerMessages(60);
+  const edges = buildGraphEdges(globalContext, nodes, messages);
+  const mermaidDiagram = generateMermaidDiagram(globalContext, nodes, messages);
+  const recentEvents = listActivityEvents(60);
   const llmStatus = detectLlmStatus();
 
   return {
     globalContext,
     nodes,
     edges,
+    messages,
     mermaidDiagram,
     recentEvents,
     llmStatus,

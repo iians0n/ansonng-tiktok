@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDomainNode, getGlobalContext, listDomainNodes } from "@/lib/db";
+import {
+  getDomainNode,
+  getGlobalContext,
+  listDomainNodes,
+  listPeerMessages,
+} from "@/lib/db";
 import { buildLocalContextMarkdown } from "@/lib/llm";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +38,7 @@ export async function GET(
     if (!node) {
       return NextResponse.json(
         {
-          error: `Domain node '${decoded}' is not registered in Baton yet. Run 'baton join' inside the repository first.`,
+          error: `Domain pod '${decoded}' is not registered in Baton yet. Run 'baton init' inside the repository first.`,
         },
         { status: 404 }
       );
@@ -41,44 +46,52 @@ export async function GET(
 
     const globalContext = getGlobalContext();
     const allNodes = listDomainNodes();
-    const neighbors = allNodes.filter(
+    const allMessages = listPeerMessages(100);
+    const peerPods = allNodes.filter((n) => n.id !== node.id);
+    const neighbors = peerPods.filter(
       (n) =>
-        n.id !== node.id &&
-        (node.dependencies.includes(n.id) || n.dependencies.includes(node.id))
+        node.dependencies.includes(n.id) || n.dependencies.includes(node.id)
     );
-    const upstreamDependencies = allNodes.filter((n) =>
-      node.dependencies.includes(n.id)
+    const relatedMessages = allMessages.filter(
+      (m) =>
+        m.toNodeId === node.id ||
+        m.fromNodeId === node.id ||
+        m.toNodeId === "all"
     );
-    const upstreamPaused = upstreamDependencies.filter(
-      (n) => n.status === "paused" || n.status === "conflict"
+    const inboxMessages = allMessages.filter(
+      (m) => m.toNodeId === node.id && m.status === "open"
     );
-    const conflictedAdrs = node.adrs.filter((a) => a.status === "conflicted");
+    const sentMessages = allMessages
+      .filter((m) => m.fromNodeId === node.id)
+      .slice(0, 15);
+    const needsRuleSync =
+      node.ackedContextVersion < globalContext.contextVersion ||
+      node.status === "rule_update";
+
     const localContextMarkdown = buildLocalContextMarkdown(
       node,
       globalContext,
-      neighbors
+      neighbors.length > 0 ? neighbors : peerPods,
+      relatedMessages
     );
 
     return NextResponse.json({
       globalContext,
       node,
+      needsRuleSync,
+      inboxMessages,
+      sentMessages,
       neighbors: neighbors.map((n) => ({
         id: n.id,
         name: n.name,
         status: n.status,
         humanOwner: n.humanOwner,
         activeAgent: n.activeAgent,
+        currentTask: n.currentTask,
+        exposedContracts: n.exposedContracts,
         summary: n.summary,
-        contextVersion: n.contextVersion,
+        ackedContextVersion: n.ackedContextVersion,
       })),
-      upstreamPaused: upstreamPaused.map((n) => ({
-        id: n.id,
-        name: n.name,
-        status: n.status,
-        humanOwner: n.humanOwner,
-      })),
-      paused: node.status === "paused",
-      conflictedAdrs,
       localContextMarkdown,
     });
   } catch (err) {
