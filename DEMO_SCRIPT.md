@@ -6,13 +6,13 @@
 
 ## Pre-Demo Prep (15 seconds before screen share)
 
-1. Ensure Baton is running (`npm run dev` → **http://localhost:3000**).
+1. Ensure Baton is running (`npm run dev` → Landing page at **http://localhost:3000**, Live Workspace at **http://localhost:3000/dashboard**).
 2. Run one command to create clean demo repos and reset the workspace:
    ```bash
    npm run demo:setup
    ```
 3. Arrange one screen cleanly:
-   - **Left 60%:** Chrome at `http://localhost:3000` (5 cyan services around `Orchestrator Brain CTX v4`).
+   - **Left 60%:** Chrome at `http://localhost:3000/dashboard` (5 cyan services around `Orchestrator Brain CTX v4`). *(Or start at `http://localhost:3000` for a 10-second pitch on the landing page, then click **Launch Live Workspace**!)*
    - **Top-Right 40% (Terminal 1 — Agent 1: Claude Code / Maya):** `cd /tmp/baton-demo/session-vault`
    - **Bottom-Right 40% (Terminal 2 — Agent 2: Cursor Composer / Devon):** `cd /tmp/baton-demo/checkout-notifier`
 

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
@@ -62,7 +63,11 @@ export function TopCommandBar({
     <header className="h-14 shrink-0 bg-[#010101] border-b border-[#2F2F2F] px-3 xl:px-4 flex items-center justify-between gap-2 z-30 select-none overflow-x-auto">
       {/* Left: Baton Wordmark + Active Workspace */}
       <div className="flex items-center gap-2 min-w-0 shrink">
-        <div className="flex items-center gap-2 shrink-0">
+        <Link
+          href="/"
+          className="flex items-center gap-2 shrink-0 hover:opacity-90 transition-opacity"
+          title="Back to Baton Landing Page"
+        >
           <div className="relative w-7 h-7 rounded-lg bg-[#121212] border border-[#2F2F2F] flex items-center justify-center overflow-hidden">
             <span
               className="absolute inset-0 opacity-20"
@@ -99,7 +104,7 @@ export function TopCommandBar({
           <span className="font-bold tracking-tight text-white text-[15px]">
             BATON
           </span>
-        </div>
+        </Link>
 
         <span className="h-4 w-px bg-[#2F2F2F] shrink-0 hidden sm:inline" />
 

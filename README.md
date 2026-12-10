@@ -41,7 +41,7 @@ Requires Node.js `>= 20`.
 npm install && npm run dev
 ```
 
-Open **http://localhost:3000**. SQLite (`./data/baton.db`) initializes and seeds automatically on first request with zero external database setup.
+Open **http://localhost:3000** for the interactive product landing page, or **http://localhost:3000/dashboard** for the live workspace directly. SQLite (`./data/baton.db`) initializes and seeds automatically on first request with zero external database setup.
 
 ### Run Automated Verification Tests
 

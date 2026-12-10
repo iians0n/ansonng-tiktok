@@ -148,6 +148,24 @@ describe("Baton Full-Stack API, Governance & Security Suite", () => {
     }
   });
 
+  test("Landing page (/), live workspace (/dashboard), and legacy /?node= redirect all work cleanly", async () => {
+    const landingRes = await fetch(`${BASE_URL}/`);
+    assert.equal(landingRes.status, 200);
+    const landingHtml = await landingRes.text();
+    assert.ok(landingHtml.includes("Launch Live Workspace"));
+
+    const dashRes = await fetch(`${BASE_URL}/dashboard`);
+    assert.equal(dashRes.status, 200);
+
+    const deepLinkRes = await fetch(`${BASE_URL}/?node=auth-service`, {
+      redirect: "manual",
+    });
+    assert.ok([307, 308, 302, 303].includes(deepLinkRes.status));
+    assert.ok(
+      (deepLinkRes.headers.get("location") || "").includes("/dashboard?node=auth-service")
+    );
+  });
+
   test("GET /api/state seeds 5 services, edges, events, and valid Mermaid diagram", async () => {
     await apiPost("/api/reset", { seedProfile: "real_repos" });
     const { status, json } = await apiGet("/api/state");

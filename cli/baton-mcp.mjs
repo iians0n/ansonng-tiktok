@@ -200,7 +200,7 @@ async function executeTool(serverUrl, name, args = {}) {
       ruledOutGuardrails: data.node.ruledOut.map(
         (r) => `${r.approach} (${r.reasonRejected})`
       ),
-      dashboardUrl: `${serverUrl}/?node=${encodeURIComponent(data.node.id)}`,
+      dashboardUrl: `${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}`,
     };
     return {
       content: [{ type: "text", text: JSON.stringify(verdict, null, 2) }],

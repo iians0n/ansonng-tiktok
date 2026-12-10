@@ -359,14 +359,14 @@ function buildCompactAgentInstructionBlock(node, globalContext, neighbors, serve
     BATON_START_MARKER,
     `## Baton Live Architecture Context — ${node.name} (\`v${globalContext.contextVersion}\`)`,
     ``,
-    `- **Status:** \`${node.status.toUpperCase()}\` | **Pod:** ${node.humanOwner} + ${node.activeAgent} | **Dashboard:** ${serverUrl}/?node=${encodeURIComponent(node.id)}`,
+    `- **Status:** \`${node.status.toUpperCase()}\` | **Pod:** ${node.humanOwner} + ${node.activeAgent} | **Dashboard:** ${serverUrl}/dashboard?node=${encodeURIComponent(node.id)}`,
     `- **Full Context File:** \`.baton/CURRENT_CONTEXT.md\` *(auto-synced by Baton)*`,
     ``,
   ];
 
   if (node.status === "paused") {
     lines.push(
-      `> **⛔ STOP — AGENT AUTO-PAUSED BY ORCHESTRATOR BRAIN:** Do NOT edit code or open PRs that rely on conflicted ADRs below until a human approves re-alignment in Baton (\`${serverUrl}/?node=${encodeURIComponent(node.id)}\`).`
+      `> **⛔ STOP — AGENT AUTO-PAUSED BY ORCHESTRATOR BRAIN:** Do NOT edit code or open PRs that rely on conflicted ADRs below until a human approves re-alignment in Baton (\`${serverUrl}/dashboard?node=${encodeURIComponent(node.id)}\`).`
     );
     lines.push(``);
     for (const c of conflicts) {
@@ -462,7 +462,7 @@ function syncLocalContextAndAgentFiles(
           name: node.name,
           contextVersion: globalContext.contextVersion,
           pausedAt: new Date().toISOString(),
-          dashboardUrl: `${serverUrl}/?node=${encodeURIComponent(node.id)}`,
+          dashboardUrl: `${serverUrl}/dashboard?node=${encodeURIComponent(node.id)}`,
           conflicts: conflictedAdrs.map((c) => ({
             id: c.id,
             title: c.title,
@@ -1041,7 +1041,7 @@ async function runJoin(opts) {
     console.log(`  ${ANSI.bold}Git Guard:${ANSI.reset}     ${hookMsg}`);
   }
   console.log(
-    `  ${ANSI.bold}Inspect UI:${ANSI.reset}    ${ANSI.cyan}${serverUrl}/?node=${encodeURIComponent(node.id)}${ANSI.reset}`
+    `  ${ANSI.bold}Inspect UI:${ANSI.reset}    ${ANSI.cyan}${serverUrl}/dashboard?node=${encodeURIComponent(node.id)}${ANSI.reset}`
   );
 
   if (conflicts.length > 0) {
@@ -1137,7 +1137,7 @@ async function runWatch(opts) {
       }
     }
     console.log(`  ${ANSI.red}Lock File:${ANSI.reset}   .baton/PAUSE.lock written (blocks \`baton check\` & pre-commit)`);
-    console.log(`  ${ANSI.cyan}Reconcile:${ANSI.reset}   ${serverUrl}/?node=${encodeURIComponent(data.node.id)}\n`);
+    console.log(`  ${ANSI.cyan}Reconcile:${ANSI.reset}   ${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}\n`);
   };
 
   const printResumedBanner = (data) => {
@@ -1295,7 +1295,7 @@ async function runStatus(opts) {
       console.log(`    ${ANSI.red}• ${c.title} (v${c.version}):${ANSI.reset} ${c.conflictReason}`);
     }
   }
-  console.log(`\n  ${ANSI.bold}Dashboard:${ANSI.reset}       ${ANSI.cyan}${serverUrl}/?node=${encodeURIComponent(data.node.id)}${ANSI.reset}\n`);
+  console.log(`\n  ${ANSI.bold}Dashboard:${ANSI.reset}       ${ANSI.cyan}${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}${ANSI.reset}\n`);
 }
 
 /* ============================================================================
@@ -1401,7 +1401,7 @@ async function runCheck(opts) {
           (firstConflict
             ? `\n      Broken ADR: ${firstConflict.title} (v${firstConflict.version}) — ${firstConflict.conflictReason}`
             : "") +
-          `\n      Approve re-alignment at: ${serverUrl}/?node=${encodeURIComponent(data.node.id)}`
+          `\n      Approve re-alignment at: ${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}`
       );
     }
 
