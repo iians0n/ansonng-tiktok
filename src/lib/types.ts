@@ -76,6 +76,53 @@ export interface PeerMessage {
   createdAt: string;
 }
 
+/* =========================================================================
+   OpenMeld-Modeled Collaborative Spaces & Threaded Human-Agent Chat
+   ========================================================================= */
+
+export type SpaceKind = "channel" | "brain" | "handoff";
+
+export interface Space {
+  id: string;
+  name: string;
+  description: string;
+  kind: SpaceKind;
+  pinned: boolean;
+  visibility: "Team" | "Invite only" | "MCP Hub";
+  createdAt: string;
+}
+
+export type ChatAuthorType = "human" | "agent" | "brain" | "system";
+
+export interface ChatReply {
+  id: string;
+  parentMessageId: string;
+  authorType: ChatAuthorType;
+  authorName: string;
+  authorRole?: string; // e.g. "Maya Lin" (owner of agent) or "PM / Admin"
+  agentKind?: "claude" | "cursor" | "codex" | "antigravity" | "brain";
+  nodeId?: string;
+  body: string;
+  mcpTool?: string; // e.g. "baton_reply_peer"
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  spaceId: string;
+  authorType: ChatAuthorType;
+  authorName: string;
+  authorRole?: string; // For agents: paired human's name (e.g. "Maya Lin")
+  agentKind?: "claude" | "cursor" | "codex" | "antigravity" | "brain";
+  nodeId?: string;
+  body: string;
+  mentions: string[]; // e.g. ["Baton Brain", "Claude Code", "Cursor"]
+  mcpTool?: string; // e.g. "baton_ask_peer", "baton_publish_update", "pm_rule_broadcast"
+  highlight?: "self" | "rule" | "handoff";
+  replies: ChatReply[];
+  createdAt: string;
+}
+
 export interface DomainNode {
   id: string;
   name: string;
@@ -164,6 +211,8 @@ export interface WorkspaceStateResponse {
   nodes: DomainNode[];
   edges: GraphEdge[];
   messages: PeerMessage[];
+  spaces: Space[];
+  chatMessages: ChatMessage[];
   mermaidDiagram: string;
   recentEvents: ActivityEvent[];
   llmStatus: LlmStatus;

@@ -2,15 +2,21 @@
 @import "@xyflow/react/dist/style.css";
 
 :root {
-  --bg-canvas: #010101;
-  --bg-surface: #121212;
-  --bg-elevated: #222222;
-  --border-subtle: #2f2f2f;
-  --accent-cyan: #25f4ee;
-  --accent-red: #fe2c55;
-  --accent-amber: #f59e0b;
-  --text-primary: #ffffff;
-  --text-secondary: #a3a3a3;
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #f7f7f8;
+  --bg-surface: #fcfcfc;
+  --bg-bubble-peer: #f4f4f5;
+  --bg-bubble-self: #e8eeff;
+  --border-subtle: rgba(17, 17, 20, 0.08);
+  --border-strong: rgba(17, 17, 20, 0.14);
+  --text-primary: #111114;
+  --text-secondary: #6e6e77;
+  --text-tertiary: #9898a3;
+  --accent-blue: #2563eb;
+  --accent-emerald: #10b981;
+  --accent-amber: #d97706;
+  --accent-violet: #7c3aed;
+  --accent-rose: #e11d48;
 }
 
 * {
@@ -24,8 +30,8 @@ body {
   min-height: 100%;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text",
+    "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   scroll-behavior: smooth;
 }
@@ -36,7 +42,20 @@ pre,
   font-family: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
 }
 
-/* Custom sleek dark scrollbars */
+/* OpenMeld-inspired clean composer surface */
+.composer-surface {
+  background-color: #fcfcfc;
+  border: 1px solid rgba(17, 17, 20, 0.09);
+  border-radius: 18px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.composer-surface:focus-within {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+
+/* Minimal, whisper-quiet scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -47,15 +66,15 @@ pre,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2f2f2f;
+  background: rgba(17, 17, 20, 0.14);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #484848;
+  background: rgba(17, 17, 20, 0.25);
 }
 
-/* React Flow edge animations */
+/* Subtle React Flow light-mode edge animations */
 @keyframes baton-flow-inward {
   from {
     stroke-dashoffset: 24;
@@ -74,79 +93,47 @@ pre,
   }
 }
 
-@keyframes baton-red-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(254, 44, 85, 0.45), 0 0 24px rgba(254, 44, 85, 0.2);
-  }
-  50% {
-    box-shadow: 0 0 0 6px rgba(254, 44, 85, 0), 0 0 32px rgba(254, 44, 85, 0.42);
-  }
-}
-
-@keyframes baton-cyan-glow {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(37, 244, 238, 0.25), 0 0 28px rgba(37, 244, 238, 0.14);
-  }
-  50% {
-    box-shadow: 0 0 0 5px rgba(37, 244, 238, 0), 0 0 36px rgba(37, 244, 238, 0.26);
-  }
-}
-
 .baton-edge-inward {
   stroke-dasharray: 6 6;
-  animation: baton-flow-inward 1.4s linear infinite;
+  animation: baton-flow-inward 1.5s linear infinite;
 }
 
 .baton-edge-outward {
   stroke-dasharray: 9 5;
-  animation: baton-blast-outward 0.65s linear infinite;
+  animation: baton-blast-outward 0.75s linear infinite;
 }
 
-.baton-edge-pending {
-  stroke-dasharray: 5 5;
-  animation: baton-flow-inward 2s linear infinite;
-}
-
-.baton-node-conflict {
-  animation: baton-red-pulse 2.2s ease-in-out infinite;
-}
-
-.baton-brain-healthy {
-  animation: baton-cyan-glow 3.4s ease-in-out infinite;
-}
-
-/* React Flow UI chrome dark overrides */
+/* Clean light React Flow chrome */
 .react-flow__background {
-  background-color: #010101;
+  background-color: #fafafa;
 }
 
 .react-flow__controls {
-  background: #121212 !important;
-  border: 1px solid #2f2f2f !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(17, 17, 20, 0.1) !important;
   border-radius: 10px !important;
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05) !important;
 }
 
 .react-flow__controls-button {
-  background: #121212 !important;
-  border-bottom: 1px solid #2f2f2f !important;
-  color: #a3a3a3 !important;
-  fill: #a3a3a3 !important;
+  background: #ffffff !important;
+  border-bottom: 1px solid rgba(17, 17, 20, 0.08) !important;
+  color: #52525b !important;
+  fill: #52525b !important;
 }
 
 .react-flow__controls-button:hover {
-  background: #222222 !important;
-  color: #25f4ee !important;
-  fill: #25f4ee !important;
+  background: #f4f4f5 !important;
+  color: #111114 !important;
+  fill: #111114 !important;
 }
 
 .react-flow__minimap {
-  background: #0b0b0b !important;
-  border: 1px solid #2f2f2f !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(17, 17, 20, 0.1) !important;
   border-radius: 10px !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05) !important;
 }
 
 .react-flow__attribution {

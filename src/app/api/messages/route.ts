@@ -6,6 +6,7 @@ import {
   getGlobalContext,
   listPeerMessages,
   runInTransaction,
+  saveChatMessage,
   savePeerMessage,
   upsertDomainNode,
 } from "@/lib/db";
@@ -149,6 +150,33 @@ export async function POST(req: NextRequest) {
 
     runInTransaction(() => {
       savePeerMessage(msg);
+
+      // Mirror peer question live into the primary collaborative Space
+      const targetMention = toNode
+        ? toNode.activeAgent.replace(/\s*\(MCP\)$/i, "")
+        : "Baton Brain";
+      const fromAgentLower = fromNode.activeAgent.toLowerCase();
+      saveChatMessage({
+        id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+        spaceId: "space-checkout",
+        authorType: "agent",
+        authorName: fromNode.activeAgent.replace(/\s*\(MCP\)$/i, ""),
+        authorRole: fromNode.humanOwner,
+        agentKind: fromAgentLower.includes("claude")
+          ? "claude"
+          : fromAgentLower.includes("cursor")
+            ? "cursor"
+            : fromAgentLower.includes("codex")
+              ? "codex"
+              : fromAgentLower.includes("antigravity")
+                ? "antigravity"
+                : undefined,
+        nodeId: fromNode.id,
+        body: `@${targetMention} **${msg.subject}** — ${msg.body}`,
+        mentions: [targetMention],
+        mcpTool: "baton_ask_peer",
+        createdAt: now,
+      });
 
       // Flag target pod with needs_input when an open question arrives (preserving rule_update if stale)
       if (toNode && msg.status === "open") {

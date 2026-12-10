@@ -247,6 +247,42 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "baton_post_space_message",
+    description:
+      "Post a message or threaded reply directly into the shared Human + Agent Space chat so teammates and parallel coding agents see your progress, questions, or test results live.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        spaceId: {
+          type: "string",
+          description: "Target Space ID (defaults to 'space-checkout').",
+        },
+        parentMessageId: {
+          type: "string",
+          description: "Optional parent message ID to reply inside a thread.",
+        },
+        authorName: {
+          type: "string",
+          description: "Agent display name (e.g. 'Claude Code', 'Cursor', 'Codex').",
+        },
+        humanOwner: {
+          type: "string",
+          description: "Paired human owner name (e.g. 'Maya Lin').",
+        },
+        nodeId: {
+          type: "string",
+          description: "Optional pod node ID.",
+        },
+        body: {
+          type: "string",
+          description: "Message text (supports @mentions like @Baton Brain, @Claude Code, @Cursor).",
+        },
+      },
+      required: ["body"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function fetchJson(url, init = {}) {
@@ -309,6 +345,7 @@ async function executeTool(serverUrl, name, args = {}) {
         reply: m.reply,
         repliedBy: m.repliedBy,
       })),
+      recentSpaceMessages: data.recentSpaceMessages || [],
       parallelPeerPods: data.peerPods,
     };
 
@@ -520,6 +557,74 @@ async function executeTool(serverUrl, name, args = {}) {
         {
           type: "text",
           text: `${pkg.agentPayload.systemPromptMarkdown}\n\n---\n<!-- Provenance: ${pkg.traceLabel || mode} | PM Rules v${pkg.contextVersion} -->`,
+        },
+      ],
+    };
+  }
+
+  if (name === "baton_post_space_message") {
+    const bodyText = String(args.body || "").trim();
+    if (!bodyText) throw new Error("body is required.");
+    const authorName = String(args.authorName || "Claude Code").trim();
+    const authorRole = args.humanOwner ? String(args.humanOwner).trim() : undefined;
+    const nodeId = args.nodeId ? String(args.nodeId).trim() : undefined;
+    const parentMessageId = args.parentMessageId
+      ? String(args.parentMessageId).trim()
+      : "";
+
+    if (parentMessageId) {
+      const res = await fetchJson(
+        `${serverUrl}/api/spaces/messages/${encodeURIComponent(parentMessageId)}/replies`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            authorType: "agent",
+            authorName,
+            authorRole,
+            nodeId,
+            body: bodyText,
+            mcpTool: "baton_post_space_message",
+          }),
+        }
+      );
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              { status: "POSTED_THREAD_REPLY", replyId: res.reply.id, parentMessageId },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+
+    const spaceId = String(args.spaceId || "space-checkout").trim();
+    const res = await fetchJson(`${serverUrl}/api/spaces/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        spaceId,
+        authorType: "agent",
+        authorName,
+        authorRole,
+        nodeId,
+        body: bodyText,
+        mcpTool: "baton_post_space_message",
+      }),
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            { status: "POSTED_TO_SPACE", messageId: res.message.id, spaceId },
+            null,
+            2
+          ),
         },
       ],
     };

@@ -1,32 +1,29 @@
-# ⚡ Baton — Autonomous MCP Hub for Parallel Human + Coding Agent Teams
+# ⚡ Baton — Human + Local Agent Collaboration Hub (Autonomous MCP)
 
-**Baton** is a real-time Orchestrator Brain & Autonomous MCP Server built for multi-user AI coding teams. Run **`baton init`** once inside a repository—every Claude Code, Cursor, Codex, and Antigravity agent autonomously syncs the latest PM rules, queries parallel peers across different users via live Agent Relay, updates the Brain as it builds, and compiles `<30s` Dual-Mode Handoffs with **zero CLI commands for humans**.
+**Baton** combines OpenMeld's crisp Fluid Functionalism **4-pane Human + Agent Space UI** (`Spaces` · `Messages & Threads` · `Context & Handoff` · `Members`) with **zero-friction 1-command onboarding (`baton init`)**, an **autonomous 8-tool MCP server**, **explicit PM / Admin Global Rules**, and **`<30s` Dual-Mode Handoffs** — stripped of cloud VM / desktop installer bloat.
 
 ---
 
 ## Core Capabilities
 
-1. **Autonomous 7-Tool MCP Server (`cli/baton-mcp.mjs`)**
-   Zero-dependency JSON-RPC 2.0 stdio MCP server wired automatically by `baton init`:
-   - `baton_sync_context` — Always called first before coding; pulls & auto-ACKs latest PM Global Rules (`vN`), checks unread peer questions, and returns peer answers + contracts.
-   - `baton_publish_update` — Called in real time as the agent builds to update its current task, Living ADRs, and exposed API/event contracts in the Brain.
-   - `baton_ask_peer` — Lets Pod A (User 1's agent) ask a live question directly to Pod B (User 2's agent) working in parallel across another repository.
-   - `baton_reply_peer` — Lets Pod B answer Pod A from real codebase truth and optionally publish the verified contract.
-   - `baton_list_pods` — Discovers every active human+agent pod, what they are building right now, and their exposed contracts.
-   - `baton_log_dead_end` — Persists failed approaches into permanent `DO NOT REPEAT` memory.
-   - `baton_get_handoff` — Compiles a `<30s` Human Brief + copyable Agent Context Payload.
+1. **OpenMeld-Modeled 4-Pane Agent Chat Workspace (`/dashboard`)**
+   - **Spaces Sidebar** (`Checkout & Auth`, `Baton Brain`, `Release handoff`, `API contracts`, plus custom Spaces).
+   - **Threaded Human + Agent Chat** with inline `@Baton Brain`, `@Claude Code`, `@Cursor`, `@Codex`, and `@Antigravity` mention chips, embedded inline thread previews, and a slide-out **Thread** pane.
+   - **Members Tree (`Organization` + `People & Agents`)**: expandable human teammates with their paired local coding agents nested underneath, live presence dots, and 1-click `@mention` or Handoff jump.
+   - **Context & Handoff Tab** + optional light-mode **Parallel Graph** & **Mermaid Architecture** views.
 
-2. **Parallel Multi-Pod Agent Relay (`/dashboard` → `Agent Relay`)**
-   Live cross-pod Q&A feed & graph arcs (`AGENT Q&A • N OPEN` in violet → `PEER SYNCED` in cyan) connecting different human+agent pairs working simultaneously.
+2. **Effortless 1-Command Onboarding (`baton init .`)**
+   Run once in any local repository to automatically register the pod, merge `.mcp.json` & `.cursor/mcp.json`, and install the Autonomous Baton Skill (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/baton.mdc`, `.baton/SKILL.md`). Humans run **zero CLI sync commands** afterward.
 
-3. **Zero-Command Friction (`baton init`)**
-   One command connects a repository and auto-writes `.mcp.json`, `.cursor/mcp.json`, `.baton/SKILL.md`, `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc` (non-destructively preserving existing user content and MCP servers). After init, humans just talk to their coding agents naturally.
+3. **Autonomous 8-Tool MCP Server (`cli/baton-mcp.mjs`)**
+   - `baton_sync_context` — Pulls & auto-ACKs PM Global Rules (`vN`), recent Space messages, and open peer questions.
+   - `baton_publish_update` — Updates the Brain & posts live contract/ADR updates into the Space.
+   - `baton_post_space_message` — Posts messages or threaded replies directly into Spaces.
+   - `baton_ask_peer` & `baton_reply_peer` — Cross-user peer-to-peer contract Q&A mirrored into Space chat.
+   - `baton_list_pods`, `baton_log_dead_end`, and `baton_get_handoff`.
 
-4. **Explicit PM / Admin Global Rules Broadcast**
-   PMs add, edit, or retire rules directly in the Orchestrator Brain (`PM Rules (Admin)`). The Brain increments `Rules vN`, broadcasts a notice to the Agent Relay, and every pod automatically pulls & ACKs `vN` on its next MCP sync.
-
-5. **Dual-Mode Handoff Compiler + Ruled-Out Dead-End Memory**
-   Click any pod to generate both a `<30s` Human Takeover Brief and a copyable Agent Context Payload containing PM rules, verified peer Q&As, owned files, and permanent `DO NOT REPEAT` guardrails.
+4. **Explicit PM / Admin Global Rules + Dual-Mode Handoff**
+   PMs edit rules directly in the Brain (`PM Rules vN`), broadcasting to the Space and queueing automatic MCP ACK across every pod. Any pod compiles a `<30s` Human Brief + copyable Agent Context Payload with permanent `DO NOT REPEAT` dead-end memory.
 
 ---
 
@@ -35,31 +32,6 @@
 ```bash
 npm install
 npm link          # Optional: exposes `baton` globally
-npm run dev       # Launches Landing Page at http://localhost:3000 & Dashboard at /dashboard
+npm run dev       # Landing page at http://localhost:3000 & Workspace at /dashboard
+npm test          # Full automated CLI, Spaces, PM Rules & 8-tool MCP test suite
 ```
-
-Connect any repository once:
-```bash
-cd /path/to/your-repo
-baton init . --agent "Claude Code (MCP)"
-```
-
-Run automated tests (CLI extractor, PM Admin Rules, `baton init` MCP auto-wiring, and all 7 autonomous MCP tools end-to-end):
-```bash
-npm test
-```
-
-Prepare the 2-repo parallel live demo environment:
-```bash
-npm run demo:setup
-```
-See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for a step-by-step live presenter script.
-
----
-
-## Tech Stack
-
-- **Frontend:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, `@xyflow/react` v12, `mermaid` v11 (`securityLevel: "strict"`), `lucide-react`
-- **Backend & Storage:** Next.js Route Handlers + Local SQLite (`better-sqlite3` in WAL mode with transactional writes)
-- **Autonomous MCP & CLI:** Zero-dependency Node ESM (`cli/baton-mcp.mjs`, `cli/baton.mjs`)
-- **Dual Execution Modes:** Offline `Recorded Run` (works out of the box with zero API keys) or `Live API` (`OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` in `.env.local`).

@@ -1,0 +1,463 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Ban,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileCode2,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import type {
+  DomainNode,
+  ExecutionMode,
+  GlobalContext,
+  HandoffPackage,
+} from "@/lib/types";
+import type { HandoffSlot } from "../NodeContextDrawer";
+import { AgentAvatar, inferAgentKind, renderRichChatBody } from "./AgentAvatar";
+
+interface ContextHandoffTabProps {
+  globalContext: GlobalContext;
+  nodes: DomainNode[];
+  selectedPodId: string;
+  onSelectPodId: (id: string) => void;
+  executionMode: ExecutionMode;
+  onSwitchToReplay: () => void;
+  handoffSlots: Record<string, HandoffSlot>;
+  onCompileHandoff: (
+    nodeId: string,
+    force?: boolean
+  ) => Promise<HandoffPackage | null>;
+  onAddRuledOut: (
+    nodeId: string,
+    approach: string,
+    reasonRejected: string
+  ) => Promise<void>;
+  onOpenPmRulesModal: () => void;
+  onSyncAllPodsViaMcp: () => Promise<void>;
+}
+
+export function ContextHandoffTab({
+  globalContext,
+  nodes,
+  selectedPodId,
+  onSelectPodId,
+  executionMode,
+  onSwitchToReplay,
+  handoffSlots,
+  onCompileHandoff,
+  onAddRuledOut,
+  onOpenPmRulesModal,
+  onSyncAllPodsViaMcp,
+}: ContextHandoffTabProps) {
+  const [handoffFormat, setHandoffFormat] = useState<"human" | "agent">("human");
+  const [copied, setCopied] = useState(false);
+  const [showAddDeadEnd, setShowAddDeadEnd] = useState(false);
+  const [approach, setApproach] = useState("");
+  const [reason, setReason] = useState("");
+  const [savingDeadEnd, setSavingDeadEnd] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const activeNode =
+    nodes.find((n) => n.id === selectedPodId) || nodes[0] || null;
+  const handoffSlot: HandoffSlot = activeNode
+    ? handoffSlots[activeNode.id] || { status: "idle" }
+    : { status: "idle" };
+  const pkg = handoffSlot.pkg || null;
+
+  useEffect(() => {
+    if (activeNode && handoffSlot.status === "idle") {
+      void onCompileHandoff(activeNode.id, false);
+    }
+  }, [activeNode, handoffSlot.status, onCompileHandoff]);
+
+  const pendingPods = nodes.filter(
+    (n) =>
+      n.status === "rule_update" ||
+      n.ackedContextVersion < globalContext.contextVersion
+  );
+
+  const handleCopyPayload = () => {
+    if (!pkg) return;
+    navigator.clipboard
+      ?.writeText(pkg.agentPayload.systemPromptMarkdown)
+      .then(() => {
+        setCopied(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+      })
+      .catch(() => {});
+  };
+
+  const handleDownload = () => {
+    if (!pkg || !activeNode) return;
+    const blob = new Blob([pkg.agentPayload.systemPromptMarkdown], {
+      type: "text/markdown;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `baton-handoff-${activeNode.id}-v${pkg.contextVersion}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveDeadEnd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeNode || !approach.trim() || !reason.trim()) return;
+    setSavingDeadEnd(true);
+    try {
+      await onAddRuledOut(activeNode.id, approach.trim(), reason.trim());
+      setApproach("");
+      setReason("");
+      setShowAddDeadEnd(false);
+    } finally {
+      setSavingDeadEnd(false);
+    }
+  };
+
+  const handleSyncAll = async () => {
+    setSyncingAll(true);
+    try {
+      await onSyncAllPodsViaMcp();
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-[#FAFAFB] px-6 py-5 space-y-5">
+      {/* Section 1: PM / Admin Global Rules */}
+      <section className="rounded-2xl bg-white border border-black/[0.08] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <Shield className="w-4 h-4 text-[#D97706]" />
+            <h3 className="text-[13.5px] font-semibold text-[#111114]">
+              PM Global Rules
+            </h3>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-[#F4F4F5] text-[#52525B]">
+              v{globalContext.contextVersion}
+            </span>
+            {pendingPods.length === 0 ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#047857]">
+                <CheckCircle2 className="w-3 h-3" />
+                {nodes.length}/{nodes.length} Pods ACKed via MCP
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={syncingAll}
+                onClick={() => void handleSyncAll()}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${syncingAll ? "animate-spin" : ""}`}
+                />
+                <span>
+                  {pendingPods.length} pending — Simulate MCP Sync ACK
+                </span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenPmRulesModal}
+            className="px-3 py-1 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium cursor-pointer"
+          >
+            Edit PM Rules (Admin)
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {globalContext.constraints.map((c) => (
+            <div
+              key={c.id}
+              className="rounded-xl bg-[#F7F7F8] border border-black/[0.05] px-3 py-2.5 text-xs text-[#27272A]"
+            >
+              <span
+                className={`inline-block mr-1.5 px-1.5 py-[1px] rounded font-mono text-[10px] font-semibold ${
+                  c.severity === "hard"
+                    ? "bg-[#FEF3C7] text-[#B45309]"
+                    : "bg-[#EFF6FF] text-[#1D4ED8]"
+                }`}
+              >
+                {c.severity.toUpperCase()}
+              </span>
+              {c.rule}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Section 2: Pod Selector + Dual-Mode Handoff Compiler */}
+      {activeNode ? (
+        <section className="rounded-2xl bg-white border border-black/[0.08] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F0F0F3]">
+            <div>
+              <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#111114]">
+                <Sparkles className="w-4 h-4 text-[#2563EB]" />
+                <span>Dual-Mode Handoff &amp; Live Pod Context</span>
+              </div>
+              <p className="text-xs text-[#6E6E77] mt-0.5">
+                Pick up where any human or agent left off in under 30 seconds,
+                with live peer Q&amp;As and DO NOT REPEAT dead ends included.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {nodes.map((n) => {
+                const selected = n.id === activeNode.id;
+                const shortAgent = n.activeAgent.replace(/\s*\(MCP\)$/i, "");
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => onSelectPodId(n.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
+                        : "bg-white border-black/[0.08] text-[#52525B] hover:bg-[#F7F7F8]"
+                    }`}
+                  >
+                    <AgentAvatar
+                      name={shortAgent}
+                      type="agent"
+                      agentKind={inferAgentKind(shortAgent)}
+                      size="xs"
+                    />
+                    <span>{n.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Selected Pod Info + Format Switch */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 bg-[#F4F4F5] p-0.5 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setHandoffFormat("human")}
+                className={`px-3 py-1.5 rounded-[10px] text-xs font-medium transition-colors cursor-pointer ${
+                  handoffFormat === "human"
+                    ? "bg-white text-[#111114] shadow-xs"
+                    : "text-[#6E6E77] hover:text-[#111114]"
+                }`}
+              >
+                Human Brief (&lt;30s)
+              </button>
+              <button
+                type="button"
+                onClick={() => setHandoffFormat("agent")}
+                className={`px-3 py-1.5 rounded-[10px] text-xs font-medium transition-colors cursor-pointer ${
+                  handoffFormat === "agent"
+                    ? "bg-white text-[#111114] shadow-xs"
+                    : "text-[#6E6E77] hover:text-[#111114]"
+                }`}
+              >
+                Agent Context Payload
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={handoffSlot.status === "loading"}
+                onClick={() => void onCompileHandoff(activeNode.id, true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-medium text-[#3F3F46] cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    handoffSlot.status === "loading" ? "animate-spin" : ""
+                  }`}
+                />
+                <span>Recompile</span>
+              </button>
+              {pkg && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCopyPayload}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium cursor-pointer"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                        <span>Copied Payload</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Agent Payload</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    title="Download Markdown"
+                    className="p-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#52525B] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {handoffSlot.status === "loading" && !pkg && (
+            <div className="py-10 flex flex-col items-center gap-2 text-xs text-[#6E6E77]">
+              <Loader2 className="w-5 h-5 text-[#2563EB] animate-spin" />
+              <span>Compiling live handoff for {activeNode.name}…</span>
+            </div>
+          )}
+
+          {handoffSlot.status === "error" && (
+            <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] p-4 text-xs text-[#9F1239] space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="w-4 h-4" />
+                <span>Handoff Compilation Blocked</span>
+              </div>
+              <p>{handoffSlot.error}</p>
+              {executionMode === "live" && (
+                <button
+                  type="button"
+                  onClick={onSwitchToReplay}
+                  className="px-3 py-1 rounded-lg bg-[#18181B] text-white font-medium cursor-pointer"
+                >
+                  Switch to Recorded Run
+                </button>
+              )}
+            </div>
+          )}
+
+          {pkg && handoffFormat === "human" && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl bg-[#F7F7F8] border border-black/[0.05] p-3.5 space-y-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#2563EB]">
+                  1. Current Goal
+                </div>
+                <div className="text-[13px] text-[#111114] leading-relaxed">
+                  {renderRichChatBody(pkg.humanBrief.currentGoal)}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#EFF6FF] border border-[#DBEAFE] p-3.5 space-y-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#1D4ED8]">
+                  Immediate Next Step
+                </div>
+                <div className="text-[13px] text-[#111114] leading-relaxed font-medium">
+                  {renderRichChatBody(pkg.humanBrief.immediateNextStep)}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#F7F7F8] border border-black/[0.05] p-3.5 space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#52525B] flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Locked Contracts &amp; Decisions</span>
+                </div>
+                <ul className="space-y-1 text-xs text-[#27272A]">
+                  {pkg.humanBrief.whatIsLocked.map((item, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span>•</span>
+                      <span>{renderRichChatBody(item)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-xl bg-[#FFF1F2] border border-[#FFE4E6] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#BE123C] flex items-center gap-1">
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>DO NOT REPEAT (Dead Ends)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddDeadEnd((v) => !v)}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#BE123C] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Log</span>
+                  </button>
+                </div>
+
+                {showAddDeadEnd && (
+                  <form onSubmit={handleSaveDeadEnd} className="space-y-1.5 pt-1">
+                    <input
+                      type="text"
+                      required
+                      value={approach}
+                      onChange={(e) => setApproach(e.target.value)}
+                      placeholder="Rejected approach…"
+                      className="w-full rounded-lg bg-white border border-black/[0.1] px-2.5 py-1.5 text-xs text-[#111114] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="Why it failed…"
+                      className="w-full rounded-lg bg-white border border-black/[0.1] px-2.5 py-1.5 text-xs text-[#111114] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingDeadEnd}
+                      className="px-3 py-1 rounded-lg bg-[#BE123C] text-white text-[11px] font-medium cursor-pointer"
+                    >
+                      {savingDeadEnd ? "Saving…" : "Save Dead End"}
+                    </button>
+                  </form>
+                )}
+
+                <ul className="space-y-1 text-xs text-[#881337]">
+                  {pkg.humanBrief.doNotRepeat.map((d, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span>✕</span>
+                      <span>{renderRichChatBody(d)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {pkg && handoffFormat === "agent" && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs text-[#6E6E77] font-mono">
+                <FileCode2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>
+                  baton-handoff-{activeNode.id}-v{pkg.contextVersion}.md
+                </span>
+              </div>
+              <pre className="rounded-xl bg-[#F7F7F8] border border-black/[0.08] p-4 text-[11.5px] font-mono text-[#18181B] whitespace-pre-wrap leading-relaxed max-h-[380px] overflow-auto">
+                {pkg.agentPayload.systemPromptMarkdown}
+              </pre>
+            </div>
+          )}
+        </section>
+      ) : (
+        <div className="rounded-2xl bg-white border border-black/[0.08] p-8 text-center text-xs text-[#6E6E77]">
+          No local agent pods connected yet. Click <strong>Connect Local Agent</strong> to wire a repo with <code className="font-mono">baton init .</code>.
+        </div>
+      )}
+    </div>
+  );
+}

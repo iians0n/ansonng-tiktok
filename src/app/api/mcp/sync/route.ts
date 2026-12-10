@@ -4,6 +4,7 @@ import {
   addActivityEvent,
   getDomainNode,
   getGlobalContext,
+  listChatMessages,
   listDomainNodes,
   listPeerMessages,
   runInTransaction,
@@ -168,6 +169,17 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    const recentSpaceMessages = listChatMessages("space-checkout", 20)
+      .slice(-8)
+      .map((m) => ({
+        id: m.id,
+        author: m.authorRole ? `${m.authorName} (${m.authorRole})` : m.authorName,
+        body: m.body,
+        mentions: m.mentions,
+        replyCount: m.replies.length,
+        createdAt: m.createdAt,
+      }));
+
     return NextResponse.json({
       globalContext,
       node: updatedNode,
@@ -176,6 +188,7 @@ export async function POST(req: NextRequest) {
       inboxMessages,
       peerAnswers,
       ruleBroadcasts,
+      recentSpaceMessages,
       peerPods: peerPods.map((p) => ({
         id: p.id,
         name: p.name,

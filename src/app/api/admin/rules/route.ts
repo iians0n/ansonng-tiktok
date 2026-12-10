@@ -5,6 +5,7 @@ import {
   getGlobalContext,
   listDomainNodes,
   runInTransaction,
+  saveChatMessage,
   saveGlobalContext,
   savePeerMessage,
   upsertDomainNode,
@@ -181,6 +182,30 @@ export async function POST(req: NextRequest) {
         upsertDomainNode(node);
       }
       savePeerMessage(broadcastMessage);
+      saveChatMessage({
+        id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+        spaceId: "space-checkout",
+        authorType: "brain",
+        authorName: "Baton Brain",
+        agentKind: "brain",
+        body: `**PM Rules v${nextVersion} Broadcast (${adminName}):** ${summaryDetail} — Every connected agent pod will auto-ACK v${nextVersion} on its next MCP sync.`,
+        mentions: [],
+        mcpTool: "pm_rule_broadcast",
+        highlight: "rule",
+        createdAt: now,
+      });
+      saveChatMessage({
+        id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+        spaceId: "space-brain",
+        authorType: "brain",
+        authorName: "Baton Brain",
+        agentKind: "brain",
+        body: `**PM Rules v${nextVersion} Broadcast (${adminName}):** ${summaryDetail}`,
+        mentions: [],
+        mcpTool: "pm_rule_broadcast",
+        highlight: "rule",
+        createdAt: now,
+      });
       addActivityEvent({
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "rule_updated",

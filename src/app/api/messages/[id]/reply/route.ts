@@ -7,6 +7,7 @@ import {
   getPeerMessage,
   listPeerMessages,
   runInTransaction,
+  saveChatMessage,
   savePeerMessage,
   upsertDomainNode,
 } from "@/lib/db";
@@ -94,6 +95,35 @@ export async function POST(
 
     runInTransaction(() => {
       savePeerMessage(updatedMsg);
+
+      // Mirror verified peer reply live into the collaborative Space
+      const replyAgentName = toNode
+        ? toNode.activeAgent.replace(/\s*\(MCP\)$/i, "")
+        : repliedBy;
+      const replyLower = replyAgentName.toLowerCase();
+      saveChatMessage({
+        id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+        spaceId: "space-checkout",
+        authorType: "agent",
+        authorName: replyAgentName,
+        authorRole: toNode?.humanOwner,
+        agentKind: replyLower.includes("claude")
+          ? "claude"
+          : replyLower.includes("cursor")
+            ? "cursor"
+            : replyLower.includes("codex")
+              ? "codex"
+              : replyLower.includes("antigravity")
+                ? "antigravity"
+                : undefined,
+        nodeId: toNode?.id,
+        body: `Replied to **${updatedMsg.subject}**: ${updatedMsg.reply}`,
+        mentions: fromNode
+          ? [fromNode.activeAgent.replace(/\s*\(MCP\)$/i, "")]
+          : [],
+        mcpTool: "baton_reply_peer",
+        createdAt: now,
+      });
 
       if (toNode) {
         const contracts = [...toNode.exposedContracts];

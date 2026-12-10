@@ -49,7 +49,7 @@ export function BatonEdge({
   const kind = data?.kind ?? "orchestrator";
   const status = data?.status ?? "active";
   const direction = data?.direction ?? "inward";
-  const brainCenter = data?.brainCenter ?? { x: 154, y: 108 };
+  const brainCenter = data?.brainCenter ?? { x: 152, y: 104 };
 
   let [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
@@ -61,7 +61,6 @@ export function BatonEdge({
     curvature: kind === "peer_message" ? 0.36 : kind === "dependency" ? 0.32 : 0.22,
   });
 
-  // Route cross-pod peer_message arcs gracefully around the central Brain card so labels are never occluded
   if (kind === "peer_message") {
     const distToBrain = pointToSegmentDistance(
       brainCenter.x,
@@ -74,11 +73,9 @@ export function BatonEdge({
     if (distToBrain < 185) {
       const midX = (sourceX + targetX) / 2;
       const midY = (sourceY + targetY) / 2;
-      // Bow cleanly into the open corridor below (or above) the Brain card
       const goBelow = midY >= brainCenter.y - 20;
       const apexX = brainCenter.x;
       const apexY = goBelow ? brainCenter.y + 185 : brainCenter.y - 185;
-      // Quadratic Bezier control point so the curve passes through (apexX, apexY) at t=0.5
       const ctrlX = 2 * apexX - midX;
       const ctrlY = 2 * apexY - midY;
       edgePath = `M ${sourceX} ${sourceY} Q ${ctrlX} ${ctrlY} ${targetX} ${targetY}`;
@@ -94,23 +91,15 @@ export function BatonEdge({
 
   const strokeColor = isPeer
     ? isPeerOpen
-      ? "#A855F7"
-      : "#25F4EE"
+      ? "#7C3AED"
+      : "#10B981"
     : kind === "dependency"
-      ? "#3B3B3B"
+      ? "#D4D4D8"
       : isRuleUpdate
-        ? "#F59E0B"
-        : "#25F4EE";
+        ? "#D97706"
+        : "#2563EB";
 
-  const strokeWidth = isPeer
-    ? isPeerOpen
-      ? 2.8
-      : 2.1
-    : kind === "dependency"
-      ? 1.4
-      : isRuleUpdate
-        ? 2.4
-        : 1.8;
+  const strokeWidth = isPeer ? (isPeerOpen ? 2.4 : 2) : kind === "dependency" ? 1.4 : 1.8;
 
   const animClass = isPeer
     ? isPeerOpen
@@ -122,23 +111,11 @@ export function BatonEdge({
         ? "baton-edge-outward"
         : "baton-edge-inward";
 
-  const showPacket = kind === "orchestrator" || isPeer;
   const showLabel =
     Boolean(data?.label) && (isRuleUpdate || isPeerOpen || isPeerAnswered);
 
   return (
     <>
-      {(kind === "orchestrator" || isPeer) && (
-        <path
-          d={edgePath}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth={isPeerOpen ? 8 : isRuleUpdate ? 6 : 5}
-          strokeOpacity={isPeerOpen ? 0.2 : isRuleUpdate ? 0.14 : 0.08}
-          className="pointer-events-none"
-        />
-      )}
-
       <BaseEdge
         id={id}
         path={edgePath}
@@ -146,23 +123,9 @@ export function BatonEdge({
         style={{
           stroke: strokeColor,
           strokeWidth,
-          strokeOpacity: kind === "dependency" ? 0.6 : 0.95,
+          strokeOpacity: kind === "dependency" ? 0.7 : 0.9,
         }}
       />
-
-      {showPacket && (
-        <circle
-          r={isPeerOpen ? 4 : 3}
-          fill={strokeColor}
-          className="pointer-events-none"
-        >
-          <animateMotion
-            dur={isPeerOpen ? "1.3s" : isRuleUpdate ? "1.5s" : "2.4s"}
-            repeatCount="indefinite"
-            path={edgePath}
-          />
-        </circle>
-      )}
 
       {showLabel && (
         <EdgeLabelRenderer>
@@ -173,12 +136,12 @@ export function BatonEdge({
               pointerEvents: "none",
               zIndex: 40,
             }}
-            className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold tracking-wide border shadow-lg whitespace-nowrap ${
+            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border shadow-xs whitespace-nowrap ${
               isPeerOpen
-                ? "bg-[#1e0f2d] text-[#D8B4FE] border-[#A855F7]/70"
+                ? "bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]"
                 : isPeerAnswered
-                  ? "bg-[#0d1f1f] text-[#25F4EE] border-[#25F4EE]/50"
-                  : "bg-[#221909] text-[#F59E0B] border-[#F59E0B]/55"
+                  ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
+                  : "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]"
             }`}
           >
             {data?.label}

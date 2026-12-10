@@ -6,6 +6,7 @@ import {
   getGlobalContext,
   listDomainNodes,
   runInTransaction,
+  saveChatMessage,
   savePeerMessage,
   upsertDomainNode,
 } from "@/lib/db";
@@ -244,6 +245,29 @@ export async function POST(req: NextRequest) {
       if (broadcastMessage) {
         savePeerMessage(broadcastMessage);
       }
+      const agentLower = updatedNode.activeAgent.toLowerCase();
+      const agentKind = agentLower.includes("claude")
+        ? "claude"
+        : agentLower.includes("cursor")
+          ? "cursor"
+          : agentLower.includes("codex")
+            ? "codex"
+            : agentLower.includes("antigravity")
+              ? "antigravity"
+              : undefined;
+      saveChatMessage({
+        id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+        spaceId: "space-checkout",
+        authorType: "agent",
+        authorName: updatedNode.activeAgent.replace(/\s*\(MCP\)$/i, ""),
+        authorRole: updatedNode.humanOwner,
+        agentKind,
+        nodeId: updatedNode.id,
+        body: `Published live update from **${updatedNode.name}**: ${changeParts.join(" · ")}.`,
+        mentions: [],
+        mcpTool: "baton_publish_update",
+        createdAt: now,
+      });
       addActivityEvent({
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "agent_update",

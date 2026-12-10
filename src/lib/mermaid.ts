@@ -121,11 +121,11 @@ export function generateMermaidDiagram(
   const lines: string[] = [
     "flowchart TD",
     "  %% Auto-generated live parallel multi-agent architecture from Baton Brain",
-    `  classDef brain fill:#121212,stroke:#25F4EE,stroke-width:2.5px,color:#FFFFFF`,
-    `  classDef active fill:#181818,stroke:#25F4EE,stroke-width:1.8px,color:#FFFFFF`,
-    `  classDef building fill:#0E1F1F,stroke:#25F4EE,stroke-width:2.4px,color:#FFFFFF`,
-    `  classDef ruleUpdate fill:#241D0D,stroke:#F59E0B,stroke-width:2.2px,color:#FFFFFF`,
-    `  classDef needsInput fill:#1D1229,stroke:#A855F7,stroke-width:2.2px,color:#FFFFFF`,
+    `  classDef brain fill:#EFF6FF,stroke:#2563EB,stroke-width:2.2px,color:#111114`,
+    `  classDef active fill:#FFFFFF,stroke:#10B981,stroke-width:1.8px,color:#111114`,
+    `  classDef building fill:#F0FDF4,stroke:#059669,stroke-width:2.2px,color:#111114`,
+    `  classDef ruleUpdate fill:#FFFBEB,stroke:#D97706,stroke-width:2.2px,color:#111114`,
+    `  classDef needsInput fill:#F5F3FF,stroke:#7C3AED,stroke-width:2.2px,color:#111114`,
     "",
   ];
 
@@ -236,17 +236,17 @@ export function generateMermaidDiagram(
   lines.push("");
   if (cyanEdges.length > 0) {
     lines.push(
-      `  linkStyle ${cyanEdges.join(",")} stroke:#25F4EE,stroke-width:1.7px`
+      `  linkStyle ${cyanEdges.join(",")} stroke:#2563EB,stroke-width:1.7px`
     );
   }
   if (amberEdges.length > 0) {
     lines.push(
-      `  linkStyle ${amberEdges.join(",")} stroke:#F59E0B,stroke-width:2.2px`
+      `  linkStyle ${amberEdges.join(",")} stroke:#D97706,stroke-width:2.2px`
     );
   }
   if (purpleEdges.length > 0) {
     lines.push(
-      `  linkStyle ${purpleEdges.join(",")} stroke:#A855F7,stroke-width:2.4px`
+      `  linkStyle ${purpleEdges.join(",")} stroke:#7C3AED,stroke-width:2.4px`
     );
   }
 

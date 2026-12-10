@@ -190,9 +190,51 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
     assert.equal(status, 200);
     assert.equal(json.nodes.length, 5);
     assert.ok(json.messages.length >= 2);
+    assert.ok(json.spaces.length >= 4, "Must seed Spaces for collaborative chat");
+    assert.ok(json.chatMessages.length >= 5, "Must seed Space chat messages with threads");
     assert.ok(json.edges.some((e) => e.kind === "peer_message"));
     assert.ok(json.mermaidDiagram.startsWith("flowchart TD"));
     assert.equal(json.llmStatus.configured, false);
+  });
+
+  test("OpenMeld-style Spaces, @Baton Brain live reply, Thread replies, and MCP baton_post_space_message work end-to-end", async () => {
+    await apiPost("/api/reset", { seedProfile: "real_repos" });
+
+    // 1. Create a new Space
+    const spaceRes = await apiPost("/api/spaces", { name: "EU Launch" });
+    assert.equal(spaceRes.status, 200);
+    const spaceId = spaceRes.json.space.id;
+
+    // 2. Human posts message mentioning @Baton Brain -> Brain replies automatically
+    const msgRes = await apiPost("/api/spaces/messages", {
+      spaceId,
+      authorType: "human",
+      authorName: "Maya Lin",
+      body: "@Baton Brain summarize active PM rules for this launch",
+    });
+    assert.equal(msgRes.status, 200);
+    assert.equal(msgRes.json.autoResponses.length, 1);
+    assert.ok(msgRes.json.autoResponses[0].body.includes("PM Global Rules"));
+
+    // 3. Post a thread reply
+    const replyRes = await apiPost(
+      `/api/spaces/messages/${msgRes.json.message.id}/replies`,
+      {
+        authorType: "agent",
+        authorName: "Claude Code",
+        authorRole: "Maya Lin",
+        body: "Verified all 24 auth tests against PM Rules v4.",
+        mcpTool: "baton_post_space_message",
+      }
+    );
+    assert.equal(replyRes.status, 200);
+    assert.equal(replyRes.json.reply.authorName, "Claude Code");
+
+    // Verify persisted in GET /api/state
+    const state = (await apiGet("/api/state")).json;
+    const savedMsg = state.chatMessages.find((m) => m.id === msgRes.json.message.id);
+    assert.ok(savedMsg);
+    assert.equal(savedMsg.replies.length, 1);
   });
 
   test("Malformed JSON returns 400 across all POST routes and unconfigured Live API returns 400 without faking", async () => {
@@ -433,6 +475,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       for (const expected of [
         "baton_sync_context",
         "baton_publish_update",
+        "baton_post_space_message",
         "baton_ask_peer",
         "baton_reply_peer",
         "baton_list_pods",

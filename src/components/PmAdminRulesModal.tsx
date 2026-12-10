@@ -5,7 +5,6 @@ import {
   Check,
   Loader2,
   Pencil,
-  Plus,
   Radio,
   Shield,
   Sparkles,
@@ -20,7 +19,11 @@ interface PmAdminRulesModalProps {
   onClose: () => void;
   globalContext: GlobalContext;
   totalPods: number;
-  onAddRule: (rule: string, severity: "hard" | "soft", adminName: string) => Promise<void>;
+  onAddRule: (
+    rule: string,
+    severity: "hard" | "soft",
+    adminName: string
+  ) => Promise<void>;
   onUpdateRule: (
     ruleId: string,
     rule: string,
@@ -56,7 +59,11 @@ export function PmAdminRulesModal({
     setSubmitting(true);
     setError(null);
     try {
-      await onAddRule(newRule.trim(), newSeverity, adminName.trim() || "PM / Admin");
+      await onAddRule(
+        newRule.trim(),
+        newSeverity,
+        adminName.trim() || "PM / Admin"
+      );
       setNewRule("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add PM rule.");
@@ -71,7 +78,9 @@ export function PmAdminRulesModal({
     try {
       await onAddRule(rule, severity, adminName.trim() || "PM / Admin");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to broadcast preset rule.");
+      setError(
+        err instanceof Error ? err.message : "Failed to broadcast preset rule."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -96,7 +105,7 @@ export function PmAdminRulesModal({
       );
       setEditingId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update PM rule.");
+      setError(err instanceof Error ? err.message : "Failed to update rule.");
     } finally {
       setSubmitting(false);
     }
@@ -109,7 +118,7 @@ export function PmAdminRulesModal({
       await onDeleteRule(ruleId, adminName.trim() || "PM / Admin");
       if (editingId === ruleId) setEditingId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to retire PM rule.");
+      setError(err instanceof Error ? err.message : "Failed to delete rule.");
     } finally {
       setSubmitting(false);
     }
@@ -117,38 +126,40 @@ export function PmAdminRulesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#101010] border border-[#2F2F2F] shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="PM Admin Global Rules"
+        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-white border border-black/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.16)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-[#2F2F2F] bg-[#141414] flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-[#E8E8EC] bg-[#FAFAFB] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 flex items-center justify-center text-[#F59E0B] shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center justify-center text-[#B45309] shrink-0">
               <Shield className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-white">
+                <h2 className="text-[14.5px] font-semibold text-[#111114]">
                   PM / Admin Global Rules
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40">
-                  ADMIN ACCESS
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#FEF3C7] text-[#B45309]">
+                  ADMIN
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#1E1E1E] text-[#25F4EE] border border-[#2F2F2F]">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#F4F4F5] text-[#52525B]">
                   v{globalContext.contextVersion}
                 </span>
               </div>
-              <p className="text-[11.5px] text-[#A3A3A3] mt-0.5">
-                Any rule change increments the Brain to{" "}
-                <span className="font-mono text-[#25F4EE]">
+              <p className="text-[11.5px] text-[#6E6E77] mt-0.5">
+                Changes bump the Brain to{" "}
+                <span className="font-mono font-semibold text-[#111114]">
                   v{globalContext.contextVersion + 1}
-                </span>{" "}
-                and broadcasts to all {totalPods} connected agent pod(s) on their
-                next autonomous MCP sync.
+                </span>
+                , post to the Space, and sync to all {totalPods} connected pods
+                over MCP.
               </p>
             </div>
           </div>
@@ -156,38 +167,35 @@ export function PmAdminRulesModal({
             type="button"
             onClick={onClose}
             aria-label="Close PM Rules modal"
-            className="p-1.5 rounded-lg hover:bg-[#222222] text-[#A3A3A3] hover:text-white cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-black/[0.05] text-[#6E6E77] hover:text-[#111114] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {error && (
-            <div className="rounded-xl bg-[#220e13] border border-[#FE2C55]/60 px-3.5 py-2.5 text-xs text-[#fecdd3]">
+            <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2.5 text-xs text-[#9F1239]">
               {error}
             </div>
           )}
 
-          {/* Admin Identity + Add Rule Form */}
+          {/* Add New Rule */}
           <form
             onSubmit={handleAdd}
-            className="rounded-xl bg-[#161616] border border-[#2F2F2F] p-4 space-y-3"
+            className="rounded-2xl bg-[#F7F7F8] border border-black/[0.06] p-4 space-y-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-[11px] font-mono uppercase tracking-wider text-[#25F4EE] font-semibold">
-                Add & Broadcast New Global Rule
+              <label className="text-xs font-semibold text-[#111114]">
+                Add &amp; Broadcast New Global Rule
               </label>
-              <div className="flex items-center gap-2">
-                <span className="text-[10.5px] font-mono text-[#A3A3A3]">
-                  Author:
-                </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-[#6E6E77]">Author:</span>
                 <input
                   type="text"
                   value={adminName}
                   onChange={(e) => setAdminName(e.target.value)}
-                  className="bg-[#0B0B0B] border border-[#2F2F2F] rounded-md px-2 py-1 text-[11px] text-white focus:outline-none focus:border-[#25F4EE] w-40"
+                  className="bg-white border border-black/[0.1] rounded-lg px-2 py-1 text-[11.5px] text-[#111114] focus:outline-none focus:border-[#2563EB] w-40"
                 />
               </div>
             </div>
@@ -196,8 +204,8 @@ export function PmAdminRulesModal({
               rows={2}
               value={newRule}
               onChange={(e) => setNewRule(e.target.value)}
-              placeholder="e.g. All EU user PII must be persisted in eu-central-1 with X-Tenant-Region routing headers..."
-              className="w-full rounded-lg bg-[#0B0B0B] border border-[#2F2F2F] focus:border-[#25F4EE] focus:outline-none p-2.5 text-xs text-white placeholder-[#666666] resize-none"
+              placeholder="e.g. All EU user PII must be persisted exclusively in eu-central-1 with X-Tenant-Region headers..."
+              className="w-full rounded-xl bg-white border border-black/[0.1] focus:border-[#2563EB] focus:outline-none p-2.5 text-xs text-[#111114] placeholder-[#9898A3] resize-none"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -205,31 +213,31 @@ export function PmAdminRulesModal({
                 <button
                   type="button"
                   onClick={() => setNewSeverity("hard")}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
                     newSeverity === "hard"
-                      ? "bg-[#F59E0B]/20 text-[#F59E0B] border-[#F59E0B]/50"
-                      : "bg-[#0B0B0B] text-[#A3A3A3] border-[#2F2F2F] hover:text-white"
+                      ? "bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]"
+                      : "bg-white text-[#6E6E77] border-black/[0.08]"
                   }`}
                 >
-                  HARD RULE
+                  Hard Rule
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewSeverity("soft")}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
                     newSeverity === "soft"
-                      ? "bg-[#25F4EE]/15 text-[#25F4EE] border-[#25F4EE]/45"
-                      : "bg-[#0B0B0B] text-[#A3A3A3] border-[#2F2F2F] hover:text-white"
+                      ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                      : "bg-white text-[#6E6E77] border-black/[0.08]"
                   }`}
                 >
-                  SOFT ADVISORY
+                  Soft Advisory
                 </button>
               </div>
 
               <button
                 type="submit"
                 disabled={submitting || !newRule.trim()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#fbbf24] text-black text-xs font-bold transition-colors cursor-pointer disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium cursor-pointer disabled:opacity-40"
               >
                 {submitting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -241,10 +249,10 @@ export function PmAdminRulesModal({
             </div>
           </form>
 
-          {/* 1-Click PM Preset Rules */}
+          {/* 1-Click Presets */}
           <div>
-            <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#A3A3A3] mb-2">
-              <Sparkles className="w-3.5 h-3.5 text-[#25F4EE]" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#52525B] mb-2">
+              <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>1-Click PM Rule Presets</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -257,30 +265,32 @@ export function PmAdminRulesModal({
                     key={preset.id}
                     type="button"
                     disabled={submitting || alreadyActive}
-                    onClick={() => void handlePresetAdd(preset.rule, preset.severity)}
+                    onClick={() =>
+                      void handlePresetAdd(preset.rule, preset.severity)
+                    }
                     className={`text-left rounded-xl p-3 border transition-all cursor-pointer disabled:cursor-not-allowed ${
                       alreadyActive
-                        ? "bg-[#121212] border-[#25F4EE]/25 opacity-60"
-                        : "bg-[#161616] hover:bg-[#1e1e1e] border-[#2F2F2F] hover:border-[#F59E0B]/55"
+                        ? "bg-[#F7F7F8] border-black/[0.06] opacity-55"
+                        : "bg-white hover:bg-[#F7F7F8] border-black/[0.08] hover:border-[#2563EB]/40"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="text-xs font-semibold text-white">
+                      <span className="text-xs font-semibold text-[#111114]">
                         {preset.label}
                       </span>
                       <span
-                        className={`px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold ${
+                        className={`px-1.5 py-[1px] rounded text-[10px] font-mono font-semibold ${
                           alreadyActive
-                            ? "bg-[#25F4EE]/15 text-[#25F4EE]"
+                            ? "bg-[#ECFDF5] text-[#047857]"
                             : preset.severity === "hard"
-                              ? "bg-[#F59E0B]/15 text-[#F59E0B]"
-                              : "bg-[#25F4EE]/15 text-[#25F4EE]"
+                              ? "bg-[#FEF3C7] text-[#B45309]"
+                              : "bg-[#EFF6FF] text-[#1D4ED8]"
                         }`}
                       >
                         {alreadyActive ? "ACTIVE" : preset.severity.toUpperCase()}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#A3A3A3] leading-relaxed line-clamp-2">
+                    <p className="text-[11px] text-[#6E6E77] leading-relaxed line-clamp-2">
                       {preset.description}
                     </p>
                   </button>
@@ -289,136 +299,119 @@ export function PmAdminRulesModal({
             </div>
           </div>
 
-          {/* Active Global Rules List */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-[#A3A3A3]">
-                Active Rules in Orchestrator Brain ({globalContext.constraints.length})
-              </span>
-              <span className="text-[10.5px] font-mono text-[#737373]">
-                Agents fetch these via baton_sync_context
-              </span>
+          {/* Active Rules */}
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-[#52525B]">
+              Active Global Rules ({globalContext.constraints.length})
             </div>
-
-            <div className="space-y-2">
-              {globalContext.constraints.map((c) => {
-                const isEditing = editingId === c.id;
-                return (
-                  <div
-                    key={c.id}
-                    className="rounded-xl bg-[#161616] border border-[#2F2F2F] p-3"
-                  >
-                    {isEditing ? (
-                      <div className="space-y-2">
-                        <textarea
-                          rows={2}
-                          value={editRuleText}
-                          onChange={(e) => setEditRuleText(e.target.value)}
-                          className="w-full rounded-lg bg-[#0B0B0B] border border-[#25F4EE]/50 p-2 text-xs text-white focus:outline-none resize-none"
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setEditSeverity("hard")}
-                              className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer ${
-                                editSeverity === "hard"
-                                  ? "bg-[#F59E0B]/20 text-[#F59E0B]"
-                                  : "bg-[#0B0B0B] text-[#737373]"
-                              }`}
-                            >
-                              HARD
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditSeverity("soft")}
-                              className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer ${
-                                editSeverity === "soft"
-                                  ? "bg-[#25F4EE]/15 text-[#25F4EE]"
-                                  : "bg-[#0B0B0B] text-[#737373]"
-                              }`}
-                            >
-                              SOFT
-                            </button>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setEditingId(null)}
-                              className="px-2.5 py-1 rounded-md bg-[#222222] text-[11px] text-[#A3A3A3] hover:text-white cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              disabled={submitting || !editRuleText.trim()}
-                              onClick={() => void handleSaveEdit(c.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#25F4EE] text-black text-[11px] font-bold cursor-pointer disabled:opacity-45"
-                            >
-                              <Check className="w-3 h-3" />
-                              Save & Broadcast
-                            </button>
-                          </div>
+            {globalContext.constraints.map((c) => {
+              const isEditing = editingId === c.id;
+              return (
+                <div
+                  key={c.id}
+                  className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] p-3"
+                >
+                  {isEditing ? (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={2}
+                        value={editRuleText}
+                        onChange={(e) => setEditRuleText(e.target.value)}
+                        className="w-full rounded-lg bg-white border border-[#2563EB] p-2 text-xs text-[#111114] focus:outline-none resize-none"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditSeverity("hard")}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer ${
+                              editSeverity === "hard"
+                                ? "bg-[#FEF3C7] text-[#B45309]"
+                                : "bg-white text-[#6E6E77]"
+                            }`}
+                          >
+                            HARD
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditSeverity("soft")}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer ${
+                              editSeverity === "soft"
+                                ? "bg-[#EFF6FF] text-[#1D4ED8]"
+                                : "bg-white text-[#6E6E77]"
+                            }`}
+                          >
+                            SOFT
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-black/[0.08] text-[11px] text-[#52525B] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting || !editRuleText.trim()}
+                            onClick={() => void handleSaveEdit(c.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#18181B] text-white text-[11px] font-medium cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            Save &amp; Broadcast
+                          </button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 mb-1">
-                            <span
-                              className={`px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold ${
-                                c.severity === "hard"
-                                  ? "bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40"
-                                  : "bg-[#25F4EE]/15 text-[#25F4EE] border border-[#25F4EE]/35"
-                              }`}
-                            >
-                              {c.severity.toUpperCase()}
+                    </div>
+                  ) : (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span
+                            className={`px-1.5 py-[1px] rounded text-[10px] font-mono font-semibold ${
+                              c.severity === "hard"
+                                ? "bg-[#FEF3C7] text-[#B45309]"
+                                : "bg-[#EFF6FF] text-[#1D4ED8]"
+                            }`}
+                          >
+                            {c.severity.toUpperCase()}
+                          </span>
+                          {c.updatedBy && (
+                            <span className="text-[10.5px] text-[#6E6E77]">
+                              by {c.updatedBy}
                             </span>
-                            {c.updatedBy && (
-                              <span className="text-[10.5px] text-[#737373] font-mono">
-                                by {c.updatedBy}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-[#E5E5E5] leading-relaxed">
-                            {c.rule}
-                          </p>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            disabled={submitting}
-                            onClick={() => startEdit(c)}
-                            title="Edit rule"
-                            aria-label="Edit rule"
-                            className="p-1.5 rounded-lg text-[#A3A3A3] hover:text-[#25F4EE] hover:bg-[#222222] cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={submitting}
-                            onClick={() => void handleDelete(c.id)}
-                            title="Retire rule"
-                            aria-label="Retire rule"
-                            className="p-1.5 rounded-lg text-[#A3A3A3] hover:text-[#FE2C55] hover:bg-[#222222] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <p className="text-xs text-[#111114] leading-relaxed">
+                          {c.rule}
+                        </p>
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {globalContext.constraints.length === 0 && (
-                <div className="rounded-xl border border-dashed border-[#2F2F2F] p-5 text-center text-xs text-[#737373]">
-                  <Plus className="w-4 h-4 mx-auto mb-1 text-[#A3A3A3]" />
-                  No active PM rules yet. Add one above to broadcast across all pods.
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => startEdit(c)}
+                          aria-label="Edit rule"
+                          className="p-1.5 rounded-lg text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleDelete(c.id)}
+                          aria-label="Retire rule"
+                          className="p-1.5 rounded-lg text-[#6E6E77] hover:text-[#E11D48] hover:bg-[#FFF1F2] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })}
           </div>
         </div>
       </div>

@@ -1,0 +1,208 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowUp, AtSign, Bot, Plus, X } from "lucide-react";
+import type { ChatMessage } from "@/lib/types";
+import { AgentAvatar, formatClockTime, renderRichChatBody } from "./AgentAvatar";
+
+interface ThreadPaneProps {
+  message: ChatMessage | null;
+  currentPersona: { name: string; role: string };
+  onClose: () => void;
+  onReply: (
+    parentMessageId: string,
+    body: string,
+    asAgent?: { name: string; owner: string }
+  ) => Promise<void>;
+}
+
+export function ThreadPane({
+  message,
+  currentPersona,
+  onClose,
+  onReply,
+}: ThreadPaneProps) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [message?.id, message?.replies.length]);
+
+  if (!message) return null;
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!draft.trim() || sending) return;
+    setSending(true);
+    try {
+      await onReply(message.id, draft.trim());
+      setDraft("");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSimulateAgentReply = async () => {
+    if (sending) return;
+    setSending(true);
+    try {
+      await onReply(
+        message.id,
+        "Confirmed via live local codebase & MCP sync: contract fields match PM Rules, unit tests green (24/24), and updated contract published to Baton Brain.",
+        { name: "Cursor", owner: "Priya Nair" }
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <aside className="w-[308px] shrink-0 bg-white border-l border-[#E8E8EC] flex flex-col h-full">
+      {/* Header */}
+      <div className="h-[52px] px-4 border-b border-[#E8E8EC] flex items-center justify-between shrink-0">
+        <span className="text-[14px] font-semibold text-[#111114]">Thread</span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close thread"
+          className="w-7 h-7 rounded-lg text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.04] flex items-center justify-center cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Thread Stream */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        {/* Parent Message */}
+        <div className="flex items-start gap-2.5">
+          <AgentAvatar
+            name={message.authorName}
+            type={message.authorType}
+            agentKind={message.agentKind}
+            size="sm"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[11.5px] mb-1">
+              <span className="font-semibold text-[#111114]">
+                {message.authorName}
+              </span>
+              {message.authorRole && message.authorType === "agent" && (
+                <span className="text-[#6E6E77]">· {message.authorRole}</span>
+              )}
+              <span className="text-[#9898A3] text-[10.5px] tabular-nums">
+                {formatClockTime(message.createdAt)}
+              </span>
+            </div>
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 text-[13px] leading-[1.55] text-[#111114] ${
+                message.authorType === "human" ? "bg-[#E8EEFF]" : "bg-[#F4F4F5]"
+              }`}
+            >
+              {renderRichChatBody(message.body, message.mentions)}
+            </div>
+          </div>
+        </div>
+
+        {/* Threaded Replies */}
+        {message.replies.map((rep) => {
+          const isHuman = rep.authorType === "human";
+          return (
+            <div key={rep.id} className="flex items-start gap-2.5">
+              <AgentAvatar
+                name={rep.authorName}
+                type={rep.authorType}
+                agentKind={rep.agentKind}
+                size="sm"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] mb-1">
+                  <span className="font-semibold text-[#111114]">
+                    {rep.authorName}
+                  </span>
+                  {rep.authorRole && rep.authorType === "agent" && (
+                    <span className="text-[#6E6E77]">· {rep.authorRole}</span>
+                  )}
+                  <span className="text-[#9898A3] text-[10.5px] tabular-nums">
+                    {formatClockTime(rep.createdAt)}
+                  </span>
+                </div>
+                <div
+                  className={`rounded-2xl px-3.5 py-2.5 text-[13px] leading-[1.55] text-[#111114] ${
+                    isHuman ? "bg-[#E8EEFF]" : "bg-[#F4F4F5]"
+                  }`}
+                >
+                  {renderRichChatBody(rep.body)}
+                  {rep.mcpTool && (
+                    <div className="mt-1.5 text-[10px] font-mono text-[#6E6E77]">
+                      via MCP · {rep.mcpTool}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={endRef} />
+      </div>
+
+      {/* Simulate Autonomous MCP Agent Reply Helper + Thread Composer */}
+      <div className="px-3.5 pb-3.5 pt-2 border-t border-[#F0F0F3] space-y-2 shrink-0">
+        <button
+          type="button"
+          disabled={sending}
+          onClick={() => void handleSimulateAgentReply()}
+          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[11.5px] font-medium text-[#3F3F46] transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <Bot className="w-3.5 h-3.5 text-[#2563EB]" />
+          <span>Simulate Peer Agent MCP Reply</span>
+        </button>
+
+        <form onSubmit={handleSubmit} className="composer-surface px-3 py-2">
+          <textarea
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSubmit();
+              }
+            }}
+            placeholder={`Reply in thread as ${currentPersona.name}...`}
+            className="w-full bg-transparent text-[13px] text-[#111114] placeholder-[#9898A3] focus:outline-none resize-none"
+          />
+          <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center gap-1 text-[#6E6E77]">
+              <button
+                type="button"
+                onClick={() => setDraft((d) => `${d}@Baton Brain `)}
+                title="Mention @Baton Brain"
+                className="w-6 h-6 rounded-md hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraft((d) => `${d}@Claude Code `)}
+                title="Mention @Claude Code"
+                className="w-6 h-6 rounded-md hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
+              >
+                <AtSign className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <button
+              type="submit"
+              disabled={sending || !draft.trim()}
+              aria-label="Send thread reply"
+              className="w-6 h-6 rounded-md bg-[#18181B] hover:bg-[#27272A] text-white flex items-center justify-center cursor-pointer disabled:opacity-30"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </form>
+      </div>
+    </aside>
+  );
+}

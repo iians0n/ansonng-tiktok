@@ -58,7 +58,7 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
         if (!mermaidInitialized) {
           mermaid.initialize({
             startOnLoad: false,
-            theme: "dark",
+            theme: "neutral",
             securityLevel: "strict",
             htmlLabels: false,
             fontFamily: "Inter, -apple-system, sans-serif",
@@ -67,18 +67,6 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
               curve: "basis",
               nodeSpacing: 44,
               rankSpacing: 60,
-            },
-            themeVariables: {
-              darkMode: true,
-              fontSize: "14px",
-              background: "#010101",
-              primaryColor: "#181818",
-              primaryTextColor: "#FFFFFF",
-              primaryBorderColor: "#25F4EE",
-              lineColor: "#25F4EE",
-              secondaryColor: "#222222",
-              tertiaryColor: "#121212",
-              edgeLabelBackground: "#121212",
             },
           });
           mermaidInitialized = true;
@@ -91,7 +79,6 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
           setError(null);
         }
       } catch (err) {
-        // Clean up any stray error SVG Mermaid may have injected into document.body
         const stray = document.getElementById(`d${uniqueId}`);
         stray?.remove();
         if (!cancelled) {
@@ -118,9 +105,7 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
         if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
         copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
       })
-      .catch(() => {
-        // clipboard unavailable
-      });
+      .catch(() => {});
   };
 
   const handleDownloadSvg = () => {
@@ -137,34 +122,32 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
   const scaledWidth = baseSize ? Math.round(baseSize.width * zoom) : undefined;
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#010101]">
-      {/* Toolbar */}
-      <div className="px-5 py-3 border-b border-[#2F2F2F] bg-[#0B0B0B] flex flex-wrap items-center justify-between gap-3">
+    <div className="w-full h-full flex flex-col bg-[#FAFAFA]">
+      <div className="px-5 py-3 border-b border-[#E8E8EC] bg-white flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-white">
-            Auto-Generated Mermaid Architecture
+          <h2 className="text-sm font-semibold text-[#111114]">
+            Live Mermaid Architecture
           </h2>
-          <p className="text-[11.5px] text-[#A3A3A3]">
-            Synthesized live from Orchestrator Brain Context{" "}
-            <span className="font-mono text-[#25F4EE]">v{contextVersion}</span>{" "}
-            (strict sandboxed SVG) — exportable for PRs, RFCs, and docs.
+          <p className="text-xs text-[#6E6E77]">
+            Auto-generated from Baton Brain at{" "}
+            <span className="font-mono text-[#111114]">Rules v{contextVersion}</span>{" "}
+            (strict sandboxed SVG)
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center bg-[#121212] border border-[#2F2F2F] rounded-lg p-0.5">
+          <div className="flex items-center bg-[#F4F4F5] rounded-lg p-0.5">
             <button
               type="button"
               onClick={() =>
                 setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))
               }
-              className="p-1.5 rounded text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
-              title="Zoom out"
               aria-label="Zoom out"
+              className="p-1.5 rounded text-[#52525B] hover:text-[#111114] hover:bg-white cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-2 text-[11px] font-mono text-[#A3A3A3]">
+            <span className="px-2 text-[11px] font-mono text-[#52525B]">
               {Math.round(zoom * 100)}%
             </span>
             <button
@@ -172,18 +155,16 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
               onClick={() =>
                 setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))
               }
-              className="p-1.5 rounded text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
-              title="Zoom in"
               aria-label="Zoom in"
+              className="p-1.5 rounded text-[#52525B] hover:text-[#111114] hover:bg-white cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={() => setZoom(1)}
-              className="p-1.5 rounded text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
-              title="Reset zoom"
               aria-label="Reset zoom"
+              className="p-1.5 rounded text-[#52525B] hover:text-[#111114] hover:bg-white cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
             </button>
@@ -192,30 +173,26 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
           <button
             type="button"
             onClick={() => setShowSource((s) => !s)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-              showSource
-                ? "bg-[#222222] border-[#25F4EE]/50 text-[#25F4EE]"
-                : "bg-[#121212] border-[#2F2F2F] text-[#A3A3A3] hover:text-white"
-            }`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-medium text-[#111114] cursor-pointer"
           >
             <Code2 className="w-3.5 h-3.5" />
-            <span>{showSource ? "Hide Source" : "View Source"}</span>
+            <span>{showSource ? "Hide Source" : "Source"}</span>
           </button>
 
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121212] hover:bg-[#222222] border border-[#2F2F2F] text-xs font-medium text-white transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-medium text-[#111114] cursor-pointer"
           >
             {copied ? (
               <>
-                <Check className="w-3.5 h-3.5 text-[#25F4EE]" />
-                <span className="text-[#25F4EE]">Copied</span>
+                <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                <span>Copied</span>
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 text-[#25F4EE]" />
-                <span>Copy Mermaid</span>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
               </>
             )}
           </button>
@@ -223,7 +200,7 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
           <button
             type="button"
             onClick={handleDownloadSvg}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25F4EE] hover:bg-[#52f8f3] text-[#010101] text-xs font-bold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export SVG</span>
@@ -231,12 +208,11 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
         </div>
       </div>
 
-      {/* Main Split Body */}
       <div className="flex-1 flex min-h-0">
-        <div className="flex-1 overflow-auto p-6 bg-[#010101]">
+        <div className="flex-1 overflow-auto p-6">
           <div className="min-w-fit mx-auto flex justify-center">
             {error ? (
-              <div className="rounded-xl bg-[#220e13] border border-[#FE2C55] p-4 max-w-lg text-xs text-[#fecdd3] font-mono">
+              <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] p-4 max-w-lg text-xs text-[#9F1239] font-mono">
                 Mermaid Render Error: {error}
               </div>
             ) : svg ? (
@@ -246,19 +222,19 @@ export function MermaidView({ diagram, contextVersion }: MermaidViewProps) {
                 dangerouslySetInnerHTML={{ __html: svg }}
               />
             ) : (
-              <div className="text-xs font-mono text-[#A3A3A3]">
-                Rendering live architecture diagram...
+              <div className="text-xs font-mono text-[#6E6E77]">
+                Rendering architecture diagram…
               </div>
             )}
           </div>
         </div>
 
         {showSource && (
-          <div className="w-[420px] max-w-[45vw] border-l border-[#2F2F2F] bg-[#0B0B0B] flex flex-col">
-            <div className="px-4 py-2.5 border-b border-[#2F2F2F] text-[11px] font-mono text-[#A3A3A3]">
-              mermaid.flowchart.mmd
+          <div className="w-[400px] max-w-[45vw] border-l border-[#E8E8EC] bg-white flex flex-col">
+            <div className="px-4 py-2.5 border-b border-[#E8E8EC] text-[11px] font-mono text-[#6E6E77]">
+              architecture.mmd
             </div>
-            <pre className="flex-1 overflow-auto p-4 text-[11.5px] font-mono text-[#d4d4d4] whitespace-pre-wrap leading-relaxed">
+            <pre className="flex-1 overflow-auto p-4 text-[11.5px] font-mono text-[#18181B] whitespace-pre-wrap leading-relaxed">
               {diagram}
             </pre>
           </div>

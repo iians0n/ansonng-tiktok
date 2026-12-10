@@ -1,15 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import {
-  Check,
-  Copy,
-  Cpu,
-  MessageSquare,
-  Sparkles,
-  Terminal,
-  X,
-} from "lucide-react";
+import { Check, Copy, Cpu, Sparkles, Terminal, X } from "lucide-react";
 
 interface CliQuickstartModalProps {
   open: boolean;
@@ -19,31 +11,35 @@ interface CliQuickstartModalProps {
 const MCP_TOOLS = [
   {
     name: "baton_sync_context",
-    desc: "Auto-called BEFORE coding: fetches & ACKs latest PM Rules, reads open peer questions & answers.",
+    desc: "Auto-called first: pulls & ACKs PM Rules vN, Space mentions, and open peer questions.",
   },
   {
     name: "baton_publish_update",
-    desc: "Auto-called WHILE building: pushes current task, Living ADRs & exposed contracts to the Brain live.",
+    desc: "Auto-updates the Brain and posts live contract/ADR updates into the Space.",
+  },
+  {
+    name: "baton_post_space_message",
+    desc: "Lets local agents reply directly in Space conversations and threads.",
   },
   {
     name: "baton_ask_peer",
-    desc: "Lets Pod A ask Pod B (another human+agent pair) live contract or schema questions directly.",
+    desc: "Asks another human+agent pod a live schema or contract question.",
   },
   {
     name: "baton_reply_peer",
-    desc: "Lets Pod B answer Pod A from real codebase truth & publish the verified contract.",
+    desc: "Answers a parallel pod from real local code truth and publishes the contract.",
   },
   {
     name: "baton_list_pods",
-    desc: "Discovers every parallel pod, what they are building right now, and their exposed contracts.",
+    desc: "Discovers all connected pods, active tasks, and exposed contracts.",
   },
   {
     name: "baton_log_dead_end",
-    desc: "Persists failed approaches into DO NOT REPEAT memory across all future sessions.",
+    desc: "Saves rejected approaches permanently into DO NOT REPEAT memory.",
   },
   {
     name: "baton_get_handoff",
-    desc: "Compiles <30s Human Brief + strict Agent Takeover Payload with peer Q&As & PM rules.",
+    desc: "Compiles <30s Human Brief + strict Agent Context Payload.",
   },
 ];
 
@@ -76,36 +72,34 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = setTimeout(() => setCopiedKey(null), 1800);
       })
-      .catch(() => {
-        // clipboard unavailable
-      });
+      .catch(() => {});
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Connect Autonomous Baton MCP Server"
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-[#121212] border border-[#2F2F2F] shadow-2xl overflow-hidden"
+        aria-label="Connect Local Coding Agent via Autonomous MCP"
+        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white border border-black/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.16)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-[#2F2F2F] flex items-center justify-between shrink-0">
+        <div className="px-5 py-4 border-b border-[#E8E8EC] bg-[#FAFAFB] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-[#25F4EE]/15 border border-[#25F4EE]/40 flex items-center justify-center text-[#25F4EE]">
+            <span className="w-9 h-9 rounded-xl bg-[#EFF6FF] border border-[#DBEAFE] flex items-center justify-center text-[#2563EB]">
               <Cpu className="w-4.5 h-4.5" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-white">
-                Connect Autonomous MCP Server (Zero-Command Friction)
+              <h2 className="text-[14.5px] font-semibold text-[#111114]">
+                Effortless Local Agent Onboarding (Autonomous MCP)
               </h2>
-              <p className="text-[11.5px] text-[#A3A3A3]">
-                Run <code className="font-mono text-[#25F4EE]">baton init</code>{" "}
-                once — your coding agents handle every Brain sync & peer Q&A
-                automatically.
+              <p className="text-[11.5px] text-[#6E6E77]">
+                Run <code className="font-mono text-[#111114]">baton init .</code>{" "}
+                once — Claude Code, Cursor, Codex &amp; Antigravity join this
+                Space automatically.
               </p>
             </div>
           </div>
@@ -113,66 +107,70 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-[#A3A3A3] hover:text-white hover:bg-[#222222] cursor-pointer"
+            className="p-1.5 rounded-lg text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto">
-          {/* Step 1: One-Time Init */}
+          {/* Step 1: One-command setup */}
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-[#25F4EE]">
-              <Terminal className="w-3.5 h-3.5" />
-              <span>Step 1 — One-Time Setup Inside Any Repo</span>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+              <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>1. Run once inside any local repository</span>
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#080808] border border-[#25F4EE]/40 px-3.5 py-2.5 font-mono text-xs text-[#25F4EE]">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 font-mono text-xs text-white">
               <span className="truncate">
-                baton init . --agent &quot;Claude Code (MCP)&quot;
+                baton init . --agent &quot;Claude Code&quot;
               </span>
               <button
                 type="button"
                 onClick={() =>
-                  copyText("init", 'baton init . --agent "Claude Code (MCP)"')
+                  copyText("init", 'baton init . --agent "Claude Code"')
                 }
                 aria-label="Copy baton init command"
-                className="shrink-0 p-1 rounded hover:bg-[#222222] text-[#A3A3A3] hover:text-white cursor-pointer"
+                className="shrink-0 p-1 rounded hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
               >
                 {copiedKey === "init" ? (
-                  <Check className="w-3.5 h-3.5 text-[#25F4EE]" />
+                  <Check className="w-3.5 h-3.5 text-[#34D399]" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
               </button>
             </div>
-            <p className="text-[11.5px] text-[#A3A3A3] leading-relaxed">
-              Automatically registers the pod, writes{" "}
-              <code className="font-mono text-white">.mcp.json</code> &amp;{" "}
-              <code className="font-mono text-white">.cursor/mcp.json</code>, and
-              injects the autonomous Baton Agent Skill into{" "}
-              <code className="font-mono text-white">CLAUDE.md</code>,{" "}
-              <code className="font-mono text-white">AGENTS.md</code>,{" "}
-              <code className="font-mono text-white">.cursor/rules/baton.mdc</code>
-              , and <code className="font-mono text-white">.baton/SKILL.md</code>.
+            <p className="text-xs text-[#6E6E77] leading-relaxed">
+              Automatically wires{" "}
+              <code className="font-mono text-[#111114]">.mcp.json</code> &amp;{" "}
+              <code className="font-mono text-[#111114]">.cursor/mcp.json</code>{" "}
+              and injects the Autonomous Baton Agent Skill into{" "}
+              <code className="font-mono text-[#111114]">CLAUDE.md</code>,{" "}
+              <code className="font-mono text-[#111114]">AGENTS.md</code>,{" "}
+              <code className="font-mono text-[#111114]">
+                .cursor/rules/baton.mdc
+              </code>
+              , and{" "}
+              <code className="font-mono text-[#111114]">.baton/SKILL.md</code>.
+              No further CLI commands required.
             </p>
           </div>
 
-          {/* Step 2: The 7 Autonomous MCP Tools */}
+          {/* 8 Autonomous MCP Tools */}
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-[#C084FC]">
-              <Sparkles className="w-3.5 h-3.5 text-[#A855F7]" />
-              <span>7 Autonomous MCP Tools (Zero Human Commands Needed)</span>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+              <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
+              <span>2. Your agent uses 8 autonomous MCP tools automatically</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {MCP_TOOLS.map((tool) => (
                 <div
                   key={tool.name}
-                  className="rounded-xl bg-[#181818] border border-[#2A2A2A] p-3"
+                  className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] p-3"
                 >
-                  <div className="font-mono text-[11.5px] font-bold text-[#25F4EE] mb-0.5">
+                  <div className="font-mono text-[11.5px] font-semibold text-[#1D4ED8] mb-0.5">
                     {tool.name}
                   </div>
-                  <p className="text-[11px] text-[#A3A3A3] leading-relaxed">
+                  <p className="text-[11px] text-[#52525B] leading-relaxed">
                     {tool.desc}
                   </p>
                 </div>
@@ -180,21 +178,21 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
             </div>
           </div>
 
-          {/* Manual MCP Config JSON */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-[#A3A3A3]">
-                Auto-Generated .mcp.json / .cursor/mcp.json
+          {/* Auto-generated MCP JSON */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[#52525B]">
+                Auto-generated .mcp.json
               </span>
               <button
                 type="button"
-                onClick={() => copyText("mcpjson", MCP_CONFIG_SNIPPET)}
-                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#25F4EE] hover:underline cursor-pointer"
+                onClick={() => copyText("json", MCP_CONFIG_SNIPPET)}
+                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#2563EB] hover:underline cursor-pointer"
               >
-                {copiedKey === "mcpjson" ? (
+                {copiedKey === "json" ? (
                   <>
                     <Check className="w-3 h-3" />
-                    <span>Copied JSON</span>
+                    <span>Copied</span>
                   </>
                 ) : (
                   <>
@@ -204,20 +202,9 @@ export function CliQuickstartModal({ open, onClose }: CliQuickstartModalProps) {
                 )}
               </button>
             </div>
-            <pre className="rounded-xl bg-[#080808] border border-[#2F2F2F] p-3 text-[11px] font-mono text-[#d4d4d4] overflow-x-auto">
+            <pre className="rounded-xl bg-[#F7F7F8] border border-black/[0.08] p-3 text-[11px] font-mono text-[#18181B] overflow-x-auto">
               {MCP_CONFIG_SNIPPET}
             </pre>
-          </div>
-
-          <div className="rounded-xl bg-[#16101f] border border-[#A855F7]/35 px-3.5 py-2.5 text-[11.5px] text-[#E9D5FF] flex items-start gap-2.5">
-            <MessageSquare className="w-4 h-4 text-[#A855F7] shrink-0 mt-0.5" />
-            <span>
-              <strong className="text-white">Parallel Team Demo Tip:</strong> Run{" "}
-              <code className="font-mono text-[#25F4EE]">baton init</code> in two
-              separate repos for User 1 &amp; User 2. Just talk to your coding
-              agents naturally — they will query each other through Baton&apos;s
-              Brain autonomously!
-            </span>
           </div>
         </div>
       </div>

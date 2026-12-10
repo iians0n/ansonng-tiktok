@@ -3,18 +3,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildGraphEdges, generateMermaidDiagram } from "./mermaid";
 import {
+  createSeedChatMessages,
   createSeedEvents,
   createSeedGlobalContext,
   createSeedMessages,
   createSeedNodes,
+  createSeedSpaces,
 } from "./seed";
 import type {
   ActivityEvent,
+  ChatMessage,
+  ChatReply,
   DomainNode,
   GlobalContext,
   HandoffPackage,
   LlmStatus,
   PeerMessage,
+  Space,
   WorkspaceStateResponse,
 } from "./types";
 
@@ -99,6 +104,44 @@ function initSchema(db: Database.Database): void {
       package_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS spaces (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      visibility TEXT NOT NULL DEFAULT 'Team',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      space_id TEXT NOT NULL,
+      author_type TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      author_role TEXT,
+      agent_kind TEXT,
+      node_id TEXT,
+      body TEXT NOT NULL,
+      mentions_json TEXT NOT NULL DEFAULT '[]',
+      mcp_tool TEXT,
+      highlight TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_replies (
+      id TEXT PRIMARY KEY,
+      parent_message_id TEXT NOT NULL,
+      author_type TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      author_role TEXT,
+      agent_kind TEXT,
+      node_id TEXT,
+      body TEXT NOT NULL,
+      mcp_tool TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Graceful schema migrations for existing v1 databases
@@ -144,10 +187,85 @@ function getDb(): Database.Database {
 
   if (row.count === 0) {
     seedDatabase(db, "real_repos");
+  } else {
+    const spacesRow = db
+      .prepare("SELECT COUNT(*) as count FROM spaces")
+      .get() as { count: number };
+    if (spacesRow.count === 0) {
+      seedSpacesOnly(db, "real_repos");
+    }
   }
 
   globalForDb.__batonDb = db;
   return db;
+}
+
+function seedSpacesOnly(
+  db: Database.Database,
+  profile: "real_repos" | "empty"
+): void {
+  const spaces = createSeedSpaces(profile);
+  const chatMsgs = createSeedChatMessages(profile);
+  const insertSpace = db.prepare(
+    `INSERT OR IGNORE INTO spaces (id, name, description, kind, pinned, visibility, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertMsg = db.prepare(
+    `INSERT OR IGNORE INTO chat_messages (
+      id, space_id, author_type, author_name, author_role, agent_kind,
+      node_id, body, mentions_json, mcp_tool, highlight, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertReply = db.prepare(
+    `INSERT OR IGNORE INTO chat_replies (
+      id, parent_message_id, author_type, author_name, author_role,
+      agent_kind, node_id, body, mcp_tool, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const tx = db.transaction(() => {
+    for (const s of spaces) {
+      insertSpace.run(
+        s.id,
+        s.name,
+        s.description,
+        s.kind,
+        s.pinned ? 1 : 0,
+        s.visibility,
+        s.createdAt
+      );
+    }
+    for (const m of chatMsgs) {
+      insertMsg.run(
+        m.id,
+        m.spaceId,
+        m.authorType,
+        m.authorName,
+        m.authorRole || null,
+        m.agentKind || null,
+        m.nodeId || null,
+        m.body,
+        JSON.stringify(m.mentions || []),
+        m.mcpTool || null,
+        m.highlight || null,
+        m.createdAt
+      );
+      for (const r of m.replies || []) {
+        insertReply.run(
+          r.id,
+          r.parentMessageId,
+          r.authorType,
+          r.authorName,
+          r.authorRole || null,
+          r.agentKind || null,
+          r.nodeId || null,
+          r.body,
+          r.mcpTool || null,
+          r.createdAt
+        );
+      }
+    }
+  });
+  tx();
 }
 
 export function runInTransaction<T>(fn: () => T): T {
@@ -164,6 +282,8 @@ function seedDatabase(
   const nodes = createSeedNodes(profile);
   const messages = createSeedMessages(profile);
   const events = createSeedEvents(profile);
+  const spaces = createSeedSpaces(profile);
+  const chatMsgs = createSeedChatMessages(profile);
 
   const tx = db.transaction(() => {
     db.prepare("DELETE FROM global_context").run();
@@ -171,6 +291,9 @@ function seedDatabase(
     db.prepare("DELETE FROM peer_messages").run();
     db.prepare("DELETE FROM activity_events").run();
     db.prepare("DELETE FROM handoff_cache").run();
+    db.prepare("DELETE FROM spaces").run();
+    db.prepare("DELETE FROM chat_messages").run();
+    db.prepare("DELETE FROM chat_replies").run();
 
     db.prepare(
       `INSERT INTO global_context (id, project_name, global_goal, context_version, constraints_json, updated_at)
@@ -259,6 +382,65 @@ function seedDatabase(
         evt.replayed ? 1 : 0,
         evt.createdAt
       );
+    }
+
+    const insertSpace = db.prepare(
+      `INSERT INTO spaces (id, name, description, kind, pinned, visibility, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const s of spaces) {
+      insertSpace.run(
+        s.id,
+        s.name,
+        s.description,
+        s.kind,
+        s.pinned ? 1 : 0,
+        s.visibility,
+        s.createdAt
+      );
+    }
+
+    const insertChat = db.prepare(
+      `INSERT INTO chat_messages (
+        id, space_id, author_type, author_name, author_role, agent_kind,
+        node_id, body, mentions_json, mcp_tool, highlight, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insertReply = db.prepare(
+      `INSERT INTO chat_replies (
+        id, parent_message_id, author_type, author_name, author_role,
+        agent_kind, node_id, body, mcp_tool, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const m of chatMsgs) {
+      insertChat.run(
+        m.id,
+        m.spaceId,
+        m.authorType,
+        m.authorName,
+        m.authorRole || null,
+        m.agentKind || null,
+        m.nodeId || null,
+        m.body,
+        JSON.stringify(m.mentions || []),
+        m.mcpTool || null,
+        m.highlight || null,
+        m.createdAt
+      );
+      for (const r of m.replies || []) {
+        insertReply.run(
+          r.id,
+          r.parentMessageId,
+          r.authorType,
+          r.authorName,
+          r.authorRole || null,
+          r.agentKind || null,
+          r.nodeId || null,
+          r.body,
+          r.mcpTool || null,
+          r.createdAt
+        );
+      }
     }
   });
 
@@ -633,10 +815,185 @@ export function detectLlmStatus(): LlmStatus {
   return { configured: false, provider: null, model: null };
 }
 
+export function listSpaces(): Space[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM spaces ORDER BY pinned DESC, created_at ASC, rowid ASC")
+    .all() as {
+    id: string;
+    name: string;
+    description: string;
+    kind: Space["kind"];
+    pinned: number;
+    visibility: Space["visibility"];
+    created_at: string;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    kind: r.kind,
+    pinned: Boolean(r.pinned),
+    visibility: r.visibility,
+    createdAt: r.created_at,
+  }));
+}
+
+export function saveSpace(space: Space): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO spaces (id, name, description, kind, pinned, visibility, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name,
+       description = excluded.description,
+       pinned = excluded.pinned,
+       visibility = excluded.visibility`
+  ).run(
+    space.id,
+    space.name,
+    space.description,
+    space.kind,
+    space.pinned ? 1 : 0,
+    space.visibility,
+    space.createdAt
+  );
+}
+
+export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
+  const db = getDb();
+  const msgRows = (
+    spaceId
+      ? db
+          .prepare(
+            "SELECT * FROM chat_messages WHERE space_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?"
+          )
+          .all(spaceId, limit)
+      : db
+          .prepare(
+            "SELECT * FROM chat_messages ORDER BY created_at ASC, rowid ASC LIMIT ?"
+          )
+          .all(limit)
+  ) as {
+    id: string;
+    space_id: string;
+    author_type: ChatMessage["authorType"];
+    author_name: string;
+    author_role: string | null;
+    agent_kind: ChatMessage["agentKind"] | null;
+    node_id: string | null;
+    body: string;
+    mentions_json: string;
+    mcp_tool: string | null;
+    highlight: ChatMessage["highlight"] | null;
+    created_at: string;
+  }[];
+
+  const replyRows = db
+    .prepare("SELECT * FROM chat_replies ORDER BY created_at ASC, rowid ASC")
+    .all() as {
+    id: string;
+    parent_message_id: string;
+    author_type: ChatReply["authorType"];
+    author_name: string;
+    author_role: string | null;
+    agent_kind: ChatReply["agentKind"] | null;
+    node_id: string | null;
+    body: string;
+    mcp_tool: string | null;
+    created_at: string;
+  }[];
+
+  const repliesByParent = new Map<string, ChatReply[]>();
+  for (const r of replyRows) {
+    const list = repliesByParent.get(r.parent_message_id) || [];
+    list.push({
+      id: r.id,
+      parentMessageId: r.parent_message_id,
+      authorType: r.author_type,
+      authorName: r.author_name,
+      authorRole: r.author_role || undefined,
+      agentKind: r.agent_kind || undefined,
+      nodeId: r.node_id || undefined,
+      body: r.body,
+      mcpTool: r.mcp_tool || undefined,
+      createdAt: r.created_at,
+    });
+    repliesByParent.set(r.parent_message_id, list);
+  }
+
+  return msgRows.map((m) => ({
+    id: m.id,
+    spaceId: m.space_id,
+    authorType: m.author_type,
+    authorName: m.author_name,
+    authorRole: m.author_role || undefined,
+    agentKind: m.agent_kind || undefined,
+    nodeId: m.node_id || undefined,
+    body: m.body,
+    mentions: JSON.parse(m.mentions_json || "[]"),
+    mcpTool: m.mcp_tool || undefined,
+    highlight: m.highlight || undefined,
+    replies: repliesByParent.get(m.id) || [],
+    createdAt: m.created_at,
+  }));
+}
+
+export function getChatMessage(id: string): ChatMessage | null {
+  const all = listChatMessages(undefined, 500);
+  return all.find((m) => m.id === id) || null;
+}
+
+export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO chat_messages (
+      id, space_id, author_type, author_name, author_role, agent_kind,
+      node_id, body, mentions_json, mcp_tool, highlight, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    msg.id,
+    msg.spaceId,
+    msg.authorType,
+    msg.authorName,
+    msg.authorRole || null,
+    msg.agentKind || null,
+    msg.nodeId || null,
+    msg.body,
+    JSON.stringify(msg.mentions || []),
+    msg.mcpTool || null,
+    msg.highlight || null,
+    msg.createdAt
+  );
+}
+
+export function saveChatReply(reply: ChatReply): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO chat_replies (
+      id, parent_message_id, author_type, author_name, author_role,
+      agent_kind, node_id, body, mcp_tool, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    reply.id,
+    reply.parentMessageId,
+    reply.authorType,
+    reply.authorName,
+    reply.authorRole || null,
+    reply.agentKind || null,
+    reply.nodeId || null,
+    reply.body,
+    reply.mcpTool || null,
+    reply.createdAt
+  );
+}
+
 export function getWorkspaceState(): WorkspaceStateResponse {
   const globalContext = getGlobalContext();
   const nodes = listDomainNodes();
   const messages = listPeerMessages(60);
+  const spaces = listSpaces();
+  const chatMessages = listChatMessages(undefined, 200);
   const edges = buildGraphEdges(globalContext, nodes, messages);
   const mermaidDiagram = generateMermaidDiagram(globalContext, nodes, messages);
   const recentEvents = listActivityEvents(60);
@@ -647,6 +1004,8 @@ export function getWorkspaceState(): WorkspaceStateResponse {
     nodes,
     edges,
     messages,
+    spaces,
+    chatMessages,
     mermaidDiagram,
     recentEvents,
     llmStatus,
