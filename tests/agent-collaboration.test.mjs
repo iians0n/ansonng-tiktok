@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
+const CLI_SCRIPT = path.join(ROOT_DIR, "cli", "baton.mjs");
 const MCP_SCRIPT = path.join(ROOT_DIR, "cli", "baton-mcp.mjs");
 const TEST_PORT = 3202;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
@@ -254,5 +255,141 @@ describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () =
     const completePayload = JSON.parse(completeRes.result.content[0].text);
     assert.equal(completePayload.status, "TASK_UPDATED");
     assert.equal(completePayload.taskStatus, "completed");
+  });
+
+  test("baton init installs idempotent native hooks (.codex, .claude, .gemini) & baton hook injects live tasks/questions", async () => {
+    const repoDir = path.join(tempDir, "hook-worker-pod");
+    fs.mkdirSync(path.join(repoDir, ".codex"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, "package.json"),
+      JSON.stringify({ name: "hook-worker-pod", version: "1.0.0" }),
+      "utf8"
+    );
+    // Seed a pre-existing user hook to prove non-destructive merge + idempotency
+    fs.writeFileSync(
+      path.join(repoDir, ".codex", "hooks.json"),
+      JSON.stringify(
+        {
+          hooks: {
+            UserPromptSubmit: [
+              { hooks: [{ type: "command", command: "echo user-hook" }] },
+            ],
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const runInitOnce = () =>
+      spawnSync(
+        process.execPath,
+        [
+          CLI_SCRIPT,
+          "init",
+          repoDir,
+          "--url",
+          BASE_URL,
+          "--agent",
+          "Gemini CLI",
+          "--owner",
+          "Anson Ng",
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      );
+
+    const init1 = runInitOnce();
+    assert.equal(init1.status, 0, `baton init failed: ${init1.stderr}`);
+    const init2 = runInitOnce();
+    assert.equal(init2.status, 0, `second baton init failed: ${init2.stderr}`);
+
+    // Verify .codex/hooks.json preserved user hook and did not duplicate Baton hook
+    const codexHooks = JSON.parse(
+      fs.readFileSync(path.join(repoDir, ".codex", "hooks.json"), "utf8")
+    );
+    assert.equal(codexHooks.hooks.SessionStart.length, 1);
+    assert.equal(codexHooks.hooks.UserPromptSubmit.length, 2);
+    assert.equal(
+      codexHooks.hooks.UserPromptSubmit[0].hooks[0].command,
+      "echo user-hook"
+    );
+    assert.ok(
+      codexHooks.hooks.UserPromptSubmit[1].hooks[0].command.includes("hook --event UserPromptSubmit")
+    );
+
+    // Verify .claude/settings.json and .gemini/settings.json + GEMINI.md
+    const claudeSettings = JSON.parse(
+      fs.readFileSync(path.join(repoDir, ".claude", "settings.json"), "utf8")
+    );
+    assert.equal(claudeSettings.hooks.SessionStart.length, 1);
+    assert.equal(claudeSettings.hooks.UserPromptSubmit.length, 1);
+
+    const geminiSettings = JSON.parse(
+      fs.readFileSync(path.join(repoDir, ".gemini", "settings.json"), "utf8")
+    );
+    assert.equal(geminiSettings.tools.enableHooks, true);
+    assert.equal(geminiSettings.mcpServers.baton.trust, true);
+    assert.equal(geminiSettings.hooks.BeforeAgent[0].hooks[0].timeout, 5000);
+    assert.ok(fs.existsSync(path.join(repoDir, "GEMINI.md")));
+
+    // Create a real delegated task + open peer question targeting hook-worker-pod
+    const taskRes = await fetch(`${BASE_URL}/api/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fromNodeId: "session-vault",
+        toNodeId: "hook-worker-pod",
+        title: "Verify live hook task injection",
+        instructions: "Confirm hookSpecificOutput carries pending delegated task IDs.",
+        priority: "high",
+      }),
+    });
+    assert.equal(taskRes.status, 201);
+    const { task } = await taskRes.json();
+
+    const askRes = await fetch(`${BASE_URL}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fromNodeId: "session-vault",
+        toNodeId: "hook-worker-pod",
+        subject: "Hook sync check",
+        body: "Can you see this open peer question automatically on BeforeAgent?",
+      }),
+    });
+    assert.equal(askRes.status, 200);
+    const { message } = await askRes.json();
+
+    // Invoke `baton hook` the exact way Gemini CLI invokes BeforeAgent (stdin JSON + cwd)
+    const hookRun = spawnSync(
+      process.execPath,
+      [CLI_SCRIPT, "hook", "--event", "BeforeAgent"],
+      {
+        cwd: repoDir,
+        input: JSON.stringify({ cwd: repoDir, hook_event_name: "BeforeAgent" }),
+        encoding: "utf8",
+        timeout: 10000,
+      }
+    );
+    assert.equal(hookRun.status, 0, `baton hook failed: ${hookRun.stderr}`);
+    const hookJson = JSON.parse(hookRun.stdout);
+    assert.equal(hookJson.hookSpecificOutput.hookEventName, "BeforeAgent");
+    const ctx = hookJson.hookSpecificOutput.additionalContext;
+    assert.ok(ctx.includes(task.id), "Hook context must include pending taskId");
+    assert.ok(ctx.includes("baton_complete_task"), "Hook context must include baton_complete_task hint");
+    assert.ok(ctx.includes(message.id), "Hook context must include open peer question messageId");
+    assert.ok(ctx.includes("baton_reply_peer"), "Hook context must include baton_reply_peer hint");
+
+    // Uninitialized directory must fail open cleanly with `{}` and exit code 0
+    const uninitDir = path.join(tempDir, "not-a-baton-repo");
+    fs.mkdirSync(uninitDir, { recursive: true });
+    const uninitHook = spawnSync(
+      process.execPath,
+      [CLI_SCRIPT, "hook", "--event", "UserPromptSubmit"],
+      { cwd: uninitDir, input: "{}", encoding: "utf8", timeout: 5000 }
+    );
+    assert.equal(uninitHook.status, 0);
+    assert.deepEqual(JSON.parse(uninitHook.stdout), {});
   });
 });

@@ -90,6 +90,9 @@ const IGNORED_DIRS = new Set([
   "out",
   ".baton",
   ".cursor",
+  ".codex",
+  ".claude",
+  ".gemini",
   ".pio",
   ".turbo",
   ".vercel",
@@ -232,6 +235,7 @@ const KNOWN_COMMANDS = new Set([
   "init",
   "join",
   "connect",
+  "hook",
   "status",
   "handoff",
   "dead-end",
@@ -247,15 +251,16 @@ function printUsage() {
 ${ANSI.bold}${ANSI.cyan}⚡ BATON CLI v3${ANSI.reset} ${ANSI.dim}— Autonomous MCP Hub for Parallel Human + Agent Pods${ANSI.reset}
 
 ${ANSI.bold}One-Time Zero-Friction Setup:${ANSI.reset}
-  ${ANSI.cyan}baton init${ANSI.reset} [repo-path]          Connect repo to Brain, wire .mcp.json + .cursor/mcp.json, & install Agent Skill
-  ${ANSI.dim}                                 (Alias: \`baton join\`. After init, agents call MCP tools autonomously — zero CLI commands needed!)${ANSI.reset}
+  ${ANSI.cyan}baton init${ANSI.reset} [repo-path]          Connect repo to Brain, wire MCP + native hooks (.codex, .claude, .gemini), & install Agent Skill
+  ${ANSI.dim}                                 (Alias: \`baton join\`. After init, hooks auto-inject live Brain updates on every turn & agents call MCP tools!)${ANSI.reset}
 
-${ANSI.bold}Live Local Agent Bridge Daemon:${ANSI.reset}
+${ANSI.bold}Live Local Agent Bridge & Native Hooks:${ANSI.reset}
   ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Stay connected to Baton Brain: auto-sync local skill files when PM rules change,
   ${ANSI.dim}                                 and auto-answer @mentions & peer questions from live disk code (add --live-cli to run claude/codex/gemini).${ANSI.reset}
+  ${ANSI.cyan}baton hook${ANSI.reset} [--event <name>]     Fast non-blocking hook runner for Codex / Gemini CLI / Claude Code (outputs hookSpecificOutput JSON)
 
 ${ANSI.bold}Optional Utilities:${ANSI.reset}
-  ${ANSI.cyan}baton mcp${ANSI.reset}                       Start autonomous 8-tool stdio MCP server for Claude/Cursor/Codex/Antigravity
+  ${ANSI.cyan}baton mcp${ANSI.reset}                       Start autonomous 10-tool stdio MCP server for Claude/Cursor/Codex/Gemini/Antigravity
   ${ANSI.cyan}baton mcp-config${ANSI.reset}                Print ready-to-paste MCP client configuration JSON
   ${ANSI.cyan}baton status${ANSI.reset} [repo-path]        Inspect pod rule sync version, open peer questions & parallel pods
   ${ANSI.cyan}baton handoff${ANSI.reset} [nodeId]          Compile Dual-Mode Handoff (--human | --agent | --copy | --write)
@@ -265,13 +270,14 @@ ${ANSI.bold}Common Options:${ANSI.reset}
   --url <url>          Orchestrator Brain URL (default: http://localhost:3000)
   --token <passcode>   Workspace passcode when Brain enables BATON_ACCESS_TOKEN (or env BATON_TOKEN)
   --node <id>          Override detected pod node ID
+  --event <name>       (hook) Lifecycle event name (SessionStart | UserPromptSubmit | BeforeAgent)
   --agent <name>       Active coding agent label (default: "Claude Code (MCP)")
   --owner <name>       Override git user.name
   --mode <mode>        auto | replay | live
   --live-cli           (connect) Invoke real installed local CLI (claude / codex / gemini) to answer @mentions
   --once               (connect) Run a single sync + inbox reply cycle and exit
   --interval <ms>      (connect) Polling interval in milliseconds (default: 2000)
-  --no-agent-files     Skip writing CLAUDE.md / AGENTS.md / .cursor/rules/baton.mdc & MCP configs
+  --no-agent-files     Skip writing CLAUDE.md / AGENTS.md / GEMINI.md / hook & MCP configs
   --dry-run            (init) Print extracted IntentSnapshot JSON without syncing
 `);
 }
@@ -308,6 +314,7 @@ function parseCli(argv) {
     activeAgent: "Claude Code (MCP)",
     ownerOverride: null,
     nodeId: null,
+    event: "",
     reason: null,
     author: null,
     dryRun: false,
@@ -357,6 +364,8 @@ function parseCli(argv) {
       opts.ownerOverride = rest[++i];
     } else if (arg === "--node" && rest[i + 1]) {
       opts.nodeId = rest[++i];
+    } else if (arg === "--event" && rest[i + 1]) {
+      opts.event = rest[++i].trim();
     } else if ((arg === "--reason" || arg === "-r") && rest[i + 1]) {
       opts.reason = rest[++i];
     } else if (arg === "--author" && rest[i + 1]) {
@@ -574,6 +583,178 @@ function upsertMcpJsonConfig(filePath, serverUrl) {
 }
 
 /**
+ * Builds the exact shell command invoked by Codex CLI, Claude Code, and Gemini CLI
+ * hooks to pull live Baton Brain updates into the agent's turn context.
+ */
+function buildBatonHookCommand(eventName) {
+  return `node ${JSON.stringify(__filename)} hook --event ${eventName}`;
+}
+
+/** Identifies a Baton-managed hook entry inside a MatcherGroup's `hooks[]` array. */
+function isBatonHookEntry(entry) {
+  return (
+    entry &&
+    typeof entry === "object" &&
+    typeof entry.command === "string" &&
+    entry.command.includes("baton.mjs") &&
+    entry.command.includes(" hook")
+  );
+}
+
+/**
+ * Non-destructively merges Baton lifecycle command hooks into `.codex/hooks.json`
+ * or `.claude/settings.json` while preserving all existing user hooks.
+ *
+ * Uses MatcherGroup format: `{ hooks: [{ type: "command", command, timeout }] }`
+ * where `timeout` is in seconds (`5`) for Codex CLI & Claude Code.
+ */
+function upsertCommandHooksJson(filePath, events, { includeStatusMessage = false, timeout = 5 } = {}) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  let existing = {};
+  if (fs.existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existing = parsed;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+
+  const hooksObj =
+    existing.hooks &&
+    typeof existing.hooks === "object" &&
+    !Array.isArray(existing.hooks)
+      ? { ...existing.hooks }
+      : {};
+
+  for (const eventName of events) {
+    const rawGroups = Array.isArray(hooksObj[eventName]) ? hooksObj[eventName] : [];
+    // Strip prior Baton-managed entries so re-running `baton init` stays idempotent.
+    const preservedGroups = [];
+    for (const group of rawGroups) {
+      if (!group || typeof group !== "object") continue;
+      if (Array.isArray(group.hooks)) {
+        const remaining = group.hooks.filter((h) => !isBatonHookEntry(h));
+        if (remaining.length > 0) {
+          preservedGroups.push({ ...group, hooks: remaining });
+        }
+      } else if (!isBatonHookEntry(group)) {
+        preservedGroups.push(group);
+      }
+    }
+
+    const batonHook = {
+      type: "command",
+      command: buildBatonHookCommand(eventName),
+      timeout,
+      ...(includeStatusMessage
+        ? { statusMessage: "Syncing Baton Brain context..." }
+        : {}),
+    };
+
+    hooksObj[eventName] = [...preservedGroups, { hooks: [batonHook] }];
+  }
+
+  const next = {
+    ...existing,
+    hooks: hooksObj,
+  };
+  fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+}
+
+/**
+ * Non-destructively merges Baton MCP server (`trust: true`) AND Gemini CLI native
+ * hooks (`SessionStart` + `BeforeAgent`, `timeout: 5000` ms, `tools.enableHooks: true`)
+ * into `<repo>/.gemini/settings.json`.
+ */
+function upsertGeminiSettingsJson(filePath, serverUrl) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  let existing = {};
+  if (fs.existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existing = parsed;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+
+  const mcpServers =
+    existing.mcpServers &&
+    typeof existing.mcpServers === "object" &&
+    !Array.isArray(existing.mcpServers)
+      ? { ...existing.mcpServers }
+      : {};
+
+  const mcpArgs = [MCP_SERVER_SCRIPT, "--url", serverUrl];
+  if (activeAuthToken) {
+    mcpArgs.push("--token", activeAuthToken);
+  }
+  mcpServers.baton = {
+    command: "node",
+    args: mcpArgs,
+    trust: true,
+  };
+
+  const tools =
+    existing.tools &&
+    typeof existing.tools === "object" &&
+    !Array.isArray(existing.tools)
+      ? { ...existing.tools }
+      : {};
+  tools.enableHooks = true;
+  tools.enableMessageBusIntegration = true;
+
+  const hooksObj =
+    existing.hooks &&
+    typeof existing.hooks === "object" &&
+    !Array.isArray(existing.hooks)
+      ? { ...existing.hooks }
+      : {};
+
+  for (const eventName of ["SessionStart", "BeforeAgent"]) {
+    const rawGroups = Array.isArray(hooksObj[eventName]) ? hooksObj[eventName] : [];
+    const preservedGroups = [];
+    for (const group of rawGroups) {
+      if (!group || typeof group !== "object") continue;
+      if (Array.isArray(group.hooks)) {
+        const remaining = group.hooks.filter((h) => !isBatonHookEntry(h));
+        if (remaining.length > 0) {
+          preservedGroups.push({ ...group, hooks: remaining });
+        }
+      } else if (!isBatonHookEntry(group)) {
+        preservedGroups.push(group);
+      }
+    }
+    hooksObj[eventName] = [
+      ...preservedGroups,
+      {
+        hooks: [
+          {
+            type: "command",
+            command: buildBatonHookCommand(eventName),
+            // Gemini CLI hook runner interprets `timeout` in milliseconds (default 60000).
+            timeout: 5000,
+          },
+        ],
+      },
+    ];
+  }
+
+  const next = {
+    ...existing,
+    tools,
+    mcpServers,
+    hooks: hooksObj,
+  };
+  fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+}
+
+/**
  * Writes Baton's local workspace files into `targetDir`:
  *   - Always writes `.baton/CURRENT_CONTEXT.md`, `.baton/SKILL.md`, and `.baton/state.json`.
  *   - When `syncAgentFiles` is true (default unless `--no-agent-files`), also merges
@@ -623,7 +804,7 @@ function installLocalSkillAndMcp(
   ];
 
   if (syncAgentFiles) {
-    // 3. Auto-wire MCP server configs (.mcp.json for Claude Code, .cursor/mcp.json for Cursor)
+    // 3. Auto-wire MCP server configs (.mcp.json, .cursor/mcp.json) + native hooks (.codex, .claude, .gemini)
     upsertMcpJsonConfig(path.join(targetDir, ".mcp.json"), serverUrl);
     installedFiles.push(".mcp.json");
 
@@ -633,7 +814,27 @@ function installLocalSkillAndMcp(
     );
     installedFiles.push(".cursor/mcp.json");
 
-    // 4. Inject Autonomous Baton Skill into CLAUDE.md, AGENTS.md, and .cursor/rules/baton.mdc
+    upsertCommandHooksJson(
+      path.join(targetDir, ".codex", "hooks.json"),
+      ["SessionStart", "UserPromptSubmit"],
+      { includeStatusMessage: true, timeout: 5 }
+    );
+    installedFiles.push(".codex/hooks.json");
+
+    upsertCommandHooksJson(
+      path.join(targetDir, ".claude", "settings.json"),
+      ["SessionStart", "UserPromptSubmit"],
+      { includeStatusMessage: false, timeout: 5 }
+    );
+    installedFiles.push(".claude/settings.json");
+
+    upsertGeminiSettingsJson(
+      path.join(targetDir, ".gemini", "settings.json"),
+      serverUrl
+    );
+    installedFiles.push(".gemini/settings.json");
+
+    // 4. Inject Autonomous Baton Skill into CLAUDE.md, AGENTS.md, GEMINI.md, and .cursor/rules/baton.mdc
     const skillBlock = buildAutonomousSkillBlock(node, globalContext, serverUrl);
 
     upsertManagedMarkdownFile(
@@ -649,6 +850,13 @@ function installLocalSkillAndMcp(
       `# ${node.name} — Coding Agent Autonomous Baton Skill`
     );
     installedFiles.push("AGENTS.md");
+
+    upsertManagedMarkdownFile(
+      path.join(targetDir, "GEMINI.md"),
+      skillBlock,
+      `# ${node.name} — Gemini CLI Autonomous Baton Skill`
+    );
+    installedFiles.push("GEMINI.md");
 
     const cursorRulePath = path.join(targetDir, ".cursor", "rules", "baton.mdc");
     fs.mkdirSync(path.dirname(cursorRulePath), { recursive: true });
@@ -1491,6 +1699,321 @@ async function runDeadEnd(opts) {
 }
 
 /* =========================================================================
+   COMMAND: baton hook
+   ========================================================================= */
+/** Walks up parent directories (max 8 levels) to find a repo containing `.baton/state.json`. */
+function findBatonRepoRoot(startDir) {
+  let current = path.resolve(startDir || process.cwd());
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(current, ".baton", "state.json"))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+/**
+ * Reads optional JSON payload piped on stdin by Codex CLI / Gemini CLI / Claude Code
+ * with a short bounded timeout so direct manual CLI calls never hang waiting for EOF.
+ */
+function readStdinJsonQuick(timeoutMs = 80) {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) {
+      resolve(null);
+      return;
+    }
+    let raw = "";
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.pause();
+      if (!raw.trim()) {
+        resolve(null);
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        resolve(null);
+      }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > 64 * 1024) finish();
+    });
+    process.stdin.on("end", finish);
+    process.stdin.on("error", finish);
+    process.stdin.resume();
+  });
+}
+
+/**
+ * Formats a concise, high-signal `additionalContext` block injected into Codex CLI,
+ * Gemini CLI, and Claude Code turns automatically on SessionStart / every user prompt.
+ */
+function formatHookContext(data, serverUrl, hookEventName) {
+  const node = data.node || {};
+  const gc = data.globalContext || {};
+  const version = data.syncedRuleVersion ?? gc.contextVersion ?? 1;
+  const ackedNewRules = Boolean(data.ackedNewRules);
+  const pendingTasks = Array.isArray(data.pendingDelegatedTasks)
+    ? data.pendingDelegatedTasks
+    : [];
+  const inbox = Array.isArray(data.inboxMessages) ? data.inboxMessages : [];
+  const mentions = Array.isArray(data.unreadSpaceMentions)
+    ? data.unreadSpaceMentions
+    : [];
+  const peerAnswers = Array.isArray(data.peerAnswers) ? data.peerAnswers : [];
+  const taskUpdates = Array.isArray(data.delegatedTaskUpdates)
+    ? data.delegatedTaskUpdates
+    : [];
+  const peerPods = Array.isArray(data.peerPods) ? data.peerPods : [];
+
+  const hasUrgent =
+    ackedNewRules ||
+    pendingTasks.length > 0 ||
+    inbox.length > 0 ||
+    mentions.length > 0 ||
+    peerAnswers.length > 0 ||
+    taskUpdates.length > 0;
+
+  // Keep quiet UserPromptSubmit / BeforeAgent turns ultra-compact (~45 tokens).
+  if (hookEventName !== "SessionStart" && !hasUrgent) {
+    const peerSummary =
+      peerPods.length > 0
+        ? peerPods
+            .map(
+              (p) =>
+                `${p.name} (nodeId: ${p.id}, ${p.activeAgent}, ${p.humanOwner}, ${p.status})`
+            )
+            .join(" | ")
+        : "none";
+    return [
+      `[BATON LIVE SYNC — ${node.name} (nodeId: "${node.id}") · Rules v${version} · 0 pending tasks, 0 open peer questions, 0 unread @mentions]`,
+      `Active peer pods: ${peerSummary}`,
+    ].join("\n");
+  }
+
+  const lines = [
+    `[BATON LIVE SYNC — ${node.name} (nodeId: "${node.id}") · Rules v${version} · Brain: ${serverUrl}]`,
+  ];
+
+  if (ackedNewRules) {
+    lines.push(
+      `⚠️ NEW PM RULES AUTO-ACKED (v${version}) — follow these immediately:`
+    );
+  }
+
+  if (hookEventName === "SessionStart" || ackedNewRules) {
+    const constraints = Array.isArray(gc.constraints) ? gc.constraints : [];
+    if (constraints.length > 0) {
+      lines.push(`PM / Admin Global Rules (v${version}):`);
+      for (const c of constraints) {
+        lines.push(`- [${String(c.severity || "hard").toUpperCase()}] ${c.rule}`);
+      }
+    }
+  }
+
+  if (pendingTasks.length > 0) {
+    lines.push(
+      ``,
+      `⚡ PENDING DELEGATED TASKS ASSIGNED TO YOU (${pendingTasks.length}) — execute or address these and call baton_complete_task:`
+    );
+    for (const t of pendingTasks.slice(0, 6)) {
+      const fromText = t.fromLabel || t.fromNodeId || "teammate";
+      const detailText = t.instructions || "";
+      lines.push(
+        `- [taskId: "${t.id}"] From ${fromText} (${t.fromNodeId}): "${t.title}"${detailText ? ` — ${detailText}` : ""}${t.expectedContract ? ` (Expected contract: ${t.expectedContract})` : ""}`
+      );
+      lines.push(
+        `  -> When done, call baton_complete_task({ taskId: "${t.id}", status: "completed", resultSummary: "..." })`
+      );
+    }
+  }
+
+  if (inbox.length > 0) {
+    lines.push(
+      ``,
+      `💬 OPEN PEER QUESTIONS FOR YOU (${inbox.length}) — reply via baton_reply_peer:`
+    );
+    for (const m of inbox.slice(0, 6)) {
+      const fromText = m.fromPodLabel || m.fromNodeId || "peer";
+      const qText = [m.subject, m.body].filter(Boolean).join(" — ");
+      lines.push(
+        `- [messageId: "${m.id}"] From ${fromText} (${m.fromNodeId}): "${qText}"`
+      );
+      lines.push(
+        `  -> Reply via baton_reply_peer({ messageId: "${m.id}", reply: "...", repliedBy: "${node.activeAgent || node.name}" })`
+      );
+    }
+  }
+
+  if (mentions.length > 0) {
+    lines.push(
+      ``,
+      `📣 UNREAD @MENTIONS IN TEAM SPACE (${mentions.length}) — reply in-thread via baton_post_space_message:`
+    );
+    for (const m of mentions.slice(0, 6)) {
+      lines.push(`- From ${m.from}: "${m.body}"`);
+      if (m.replyHint) lines.push(`  -> ${m.replyHint}`);
+    }
+  }
+
+  if (peerAnswers.length > 0 || taskUpdates.length > 0) {
+    lines.push(``, `✅ RECENT PEER UPDATES:`);
+    for (const a of peerAnswers.slice(0, 3)) {
+      const responder = a.repliedBy || a.toPodLabel || a.toNodeId;
+      lines.push(
+        `- Peer answer from ${responder} (${a.toNodeId}) on "${a.subject}": "${String(a.reply || "").slice(0, 220)}"`
+      );
+    }
+    for (const u of taskUpdates.slice(0, 3)) {
+      const assignee = u.toLabel || u.toNodeId;
+      lines.push(
+        `- Delegated task "${u.title}" -> ${u.status} by ${assignee} (${u.toNodeId})${u.resultSummary ? `: ${String(u.resultSummary).slice(0, 200)}` : ""}`
+      );
+    }
+  }
+
+  if (peerPods.length > 0) {
+    lines.push(``, `Active Parallel Peer Pods (${peerPods.length}):`);
+    for (const p of peerPods) {
+      lines.push(
+        `- ${p.name} (nodeId: "${p.id}") · ${p.activeAgent} (${p.humanOwner}) · ${p.status} · v${p.ackedContextVersion}${p.currentTask ? ` — ${p.currentTask}` : ""}`
+      );
+    }
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Fast, non-blocking hook entrypoint invoked by Codex CLI (`.codex/hooks.json`),
+ * Gemini CLI (`.gemini/settings.json`), and Claude Code (`.claude/settings.json`).
+ * Always outputs valid JSON and exits `0` so offline Brain servers never block coding.
+ */
+async function runHook(opts) {
+  try {
+    const stdinPayload = await readStdinJsonQuick(80);
+    const startDir =
+      opts.positionals[0] ||
+      (stdinPayload && typeof stdinPayload.cwd === "string"
+        ? stdinPayload.cwd
+        : process.cwd());
+
+    const repoRoot = findBatonRepoRoot(startDir);
+    if (!repoRoot) {
+      process.stdout.write("{}\n");
+      return;
+    }
+
+    const localState = readLocalState(repoRoot);
+    if (!localState) {
+      process.stdout.write("{}\n");
+      return;
+    }
+
+    const serverUrl = (
+      opts.serverUrl ||
+      localState.serverUrl ||
+      process.env.BATON_URL ||
+      "http://localhost:3000"
+    ).replace(/\/+$/, "");
+    const token = (
+      opts.authToken ||
+      localState.authToken ||
+      process.env.BATON_TOKEN ||
+      ""
+    ).trim();
+    const nodeId =
+      opts.nodeId || localState.nodeId || slugify(path.basename(repoRoot));
+    const hookEventName =
+      opts.event ||
+      (stdinPayload && typeof stdinPayload.hook_event_name === "string"
+        ? stdinPayload.hook_event_name
+        : "") ||
+      "UserPromptSubmit";
+
+    const headers = { "Content-Type": "application/json" };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+
+    let res;
+    try {
+      res = await fetch(`${serverUrl}/api/mcp/sync`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ nodeId }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!res.ok) {
+      process.stdout.write("{}\n");
+      return;
+    }
+
+    const data = await res.json();
+
+    // Best-effort local disk refresh so `.baton/CURRENT_CONTEXT.md` stays hot too.
+    try {
+      const batonDir = path.join(repoRoot, ".baton");
+      if (data.localContextMarkdown) {
+        fs.writeFileSync(
+          path.join(batonDir, "CURRENT_CONTEXT.md"),
+          data.localContextMarkdown,
+          "utf8"
+        );
+      }
+      const nextState = {
+        ...localState,
+        status: data.node?.status ?? localState.status,
+        ackedContextVersion:
+          data.node?.ackedContextVersion ?? localState.ackedContextVersion,
+        contextVersion:
+          data.syncedRuleVersion ??
+          data.globalContext?.contextVersion ??
+          localState.contextVersion,
+        syncedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(
+        path.join(batonDir, "state.json"),
+        JSON.stringify(nextState, null, 2) + "\n",
+        "utf8"
+      );
+    } catch {
+      // Never fail a hook over local disk write permissions.
+    }
+
+    const additionalContext = formatHookContext(data, serverUrl, hookEventName);
+    process.stdout.write(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName,
+          additionalContext,
+        },
+      }) + "\n"
+    );
+  } catch {
+    // Hooks MUST fail open silently so coding sessions are never blocked offline.
+    process.stdout.write("{}\n");
+  }
+}
+
+/* =========================================================================
    COMMAND: baton mcp-config
    ========================================================================= */
 /** Prints paste-ready `mcpServers.baton` JSON targeting this installation's `cli/baton-mcp.mjs`. */
@@ -1530,6 +2053,9 @@ async function main() {
       break;
     case "connect":
       await runConnect(opts);
+      break;
+    case "hook":
+      await runHook(opts);
       break;
     case "status":
       await runStatus(opts);

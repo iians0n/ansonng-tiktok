@@ -295,6 +295,14 @@ export function MembersPane({
                                   <span className="truncate">
                                     {node.name} · v{node.ackedContextVersion}
                                   </span>
+                                  {node.latestSnapshot?.branch && (
+                                    <span
+                                      title={`Git branch: ${node.latestSnapshot.branch}`}
+                                      className="px-1 py-[0.5px] rounded bg-[#F4F4F5] text-[#52525B] font-mono text-[9.5px] shrink-0 max-w-[90px] truncate"
+                                    >
+                                      {node.latestSnapshot.branch}
+                                    </span>
+                                  )}
                                   {node.repoPath && (
                                     <span
                                       title={`Connected on disk: ${node.repoPath}`}

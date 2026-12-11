@@ -158,7 +158,12 @@ const CLI_COMMANDS = [
   {
     cmd: "baton init [path]",
     alias: "baton join",
-    desc: "Scans a repo (tree, manifests, docs, @intent/@contract/@ruled-out comments, git commits), registers the pod with Baton Brain, and wires .mcp.json, .cursor/mcp.json, .baton/SKILL.md, CLAUDE.md, AGENTS.md, and .cursor/rules/baton.mdc idempotently.",
+    desc: "Scans a repo (tree, manifests, docs, @intent/@contract/@ruled-out comments, git commits), registers the pod with Baton Brain, and wires MCP + native auto-sync hooks (.mcp.json, .cursor/mcp.json, .codex/hooks.json, .claude/settings.json, .gemini/settings.json, CLAUDE.md, AGENTS.md, GEMINI.md, .cursor/rules/baton.mdc) idempotently.",
+  },
+  {
+    cmd: "baton hook [--event <name>]",
+    alias: "Auto-sync hook",
+    desc: "Fast, non-blocking lifecycle hook run automatically by Codex CLI (SessionStart / UserPromptSubmit), Gemini CLI (SessionStart / BeforeAgent), and Claude Code on every turn — injects live PM rules, pending delegated tasks, open peer questions, and unread @mentions via hookSpecificOutput.additionalContext.",
   },
   {
     cmd: "baton connect [path]",
