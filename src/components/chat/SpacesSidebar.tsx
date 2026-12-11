@@ -57,7 +57,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { DomainNode, GlobalContext, Space } from "@/lib/types";
-import { AgentAvatar } from "./AgentAvatar";
+import { AgentAvatar, BatonLogoMark } from "./AgentAvatar";
 
 /** Props passed from `BatonApp` into the dual-column left navigation sidebar. */
 interface SpacesSidebarProps {
@@ -155,9 +155,9 @@ export function SpacesSidebar({
       );
     }
     return (
-      <span className="w-6 h-6 rounded-lg bg-white border border-black/[0.08] inline-flex items-center justify-center shrink-0 relative">
-        <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB] absolute top-1 left-1" />
-        <span className="w-2.5 h-2.5 rounded-full bg-[#D97757] absolute bottom-1 right-1" />
+      <span className="w-6 h-6 rounded-lg bg-[#111114] border border-black/[0.12] inline-flex items-center justify-center shrink-0 relative">
+        <span className="w-2.5 h-2.5 rounded-full bg-[#25F4EE] absolute top-1 left-1" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[#FE2C55] absolute bottom-1 right-1 mix-blend-screen" />
       </span>
     );
   };
@@ -286,17 +286,7 @@ export function SpacesSidebar({
             title="Baton — Human + Local Agent Hub"
             className="flex items-center gap-2 hover:opacity-85 transition-opacity min-w-0"
           >
-            <span className="w-6 h-6 rounded-[7px] bg-[#18181B] text-white inline-flex items-center justify-center shrink-0 shadow-2xs">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
+            <BatonLogoMark size="sm" />
             <span className="text-[14.5px] font-semibold text-[#111114] tracking-[-0.015em] truncate">
               Baton
             </span>
@@ -400,7 +390,7 @@ export function SpacesSidebar({
           <div className="rounded-xl bg-white border border-black/[0.07] p-2.5 space-y-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             <div className="flex items-center justify-between text-[11px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-[#111114]">
-                <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                <span className="w-2 h-2 rounded-full bg-[#00C2BC] ring-2 ring-[#25F4EE]/35" />
                 MCP Live
               </span>
               <span className="font-mono text-[10.5px] text-[#6E6E77]">
@@ -410,7 +400,7 @@ export function SpacesSidebar({
             <button
               type="button"
               onClick={onOpenMcpModal}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[11.5px] font-medium transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-[#111114] hover:bg-[#FE2C55] text-white text-[11.5px] font-medium transition-colors cursor-pointer"
             >
               <Cpu className="w-3.5 h-3.5" />
               <span>Connect Local Agent</span>

@@ -58,7 +58,7 @@ import {
   Terminal,
   Users,
 } from "lucide-react";
-import { AgentAvatar, MentionChip } from "./chat/AgentAvatar";
+import { AgentAvatar, BatonLogoMark, MentionChip } from "./chat/AgentAvatar";
 
 /** Interactive preview states shown inside the hero 4-pane Space mockup. */
 type PreviewScenario = "parallel" | "pm_rule" | "handoff";
@@ -160,19 +160,10 @@ export function LandingPage() {
     <div className="min-h-screen bg-white text-[#111114] overflow-x-clip">
       {/* Sticky Top Navigation Header (Brand mark, section anchors, quick CTA) */}
       <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-md border-b border-[#EBEBEF]">
+        <div className="baton-chromatic-bar w-full" />
         <div className="max-w-6xl mx-auto px-5 h-15 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="w-7 h-7 rounded-[9px] bg-[#18181B] text-white flex items-center justify-center shadow-xs">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
+            <BatonLogoMark size="md" />
             <span className="font-semibold tracking-[-0.02em] text-[16px] text-[#111114]">
               Baton
             </span>
@@ -180,7 +171,7 @@ export function LandingPage() {
 
           <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#6E6E77]">
             <a href="#preview" className="hover:text-[#111114] transition-colors">
-              Spaces
+              Workspace
             </a>
             <a href="#onboarding" className="hover:text-[#111114] transition-colors">
               MCP Onboarding
@@ -195,12 +186,12 @@ export function LandingPage() {
               href="#onboarding"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-mono text-[#27272A] transition-colors"
             >
-              <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
+              <Terminal className="w-3.5 h-3.5 text-[#00A8A3]" />
               <span>baton init</span>
             </a>
             <Link
               href="/dashboard"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-medium shadow-xs transition-all"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-xs font-medium shadow-xs transition-all"
             >
               <span>Open App</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -210,10 +201,19 @@ export function LandingPage() {
       </header>
 
       {/* Hero Section: Headline, Value Prop, Primary CTAs, and 4-Pane Interactive Preview */}
-      <section className="max-w-6xl mx-auto px-5 pt-14 pb-16">
-        <div className="max-w-3xl mx-auto text-center">
+      <section className="relative max-w-6xl mx-auto px-5 pt-14 pb-16">
+        {/* Whisper-soft cyan & coral ambient chromatic halo behind hero copy */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-12 left-1/4 -translate-x-1/2 w-[360px] h-[220px] rounded-full bg-[#25F4EE]/[0.11] blur-[90px]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-8 right-1/4 translate-x-1/2 w-[360px] h-[220px] rounded-full bg-[#FE2C55]/[0.08] blur-[90px]"
+        />
+        <div className="relative max-w-3xl mx-auto text-center">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F4F4F5] border border-black/[0.06] text-[11.5px] font-medium text-[#52525B] mb-5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[#00C2BC] ring-2 ring-[#25F4EE]/35" />
             <span>The lightweight human-agents collaboration system · MCP native</span>
           </div>
 
@@ -236,7 +236,7 @@ export function LandingPage() {
           <div className="flex flex-wrap items-center justify-center gap-3 mb-10">
             <Link
               href="/dashboard"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-sm font-medium shadow-[0_4px_14px_rgba(0,0,0,0.12)] transition-all"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FE2C55] hover:bg-[#E11D48] text-white text-sm font-medium shadow-[0_6px_18px_rgba(254,44,85,0.28)] transition-all"
             >
               <span>Launch Live Orchestrator Hub</span>
               <ArrowRight className="w-4 h-4" />
@@ -245,7 +245,7 @@ export function LandingPage() {
               href="#onboarding"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#111114] text-sm font-medium transition-colors"
             >
-              <Cpu className="w-4 h-4 text-[#2563EB]" />
+              <Cpu className="w-4 h-4 text-[#00A8A3]" />
               <span>1-Command MCP Setup</span>
             </a>
           </div>
@@ -278,22 +278,14 @@ export function LandingPage() {
           </div>
 
           {/* 4-Pane Product Mockup Window */}
-          <div className="rounded-3xl bg-white border border-black/[0.09] shadow-[0_24px_70px_rgba(17,17,20,0.08)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[470px]">
+          <div className="rounded-3xl bg-white border border-black/[0.09] shadow-[0_24px_70px_rgba(17,17,20,0.08)] overflow-hidden">
+            <div className="baton-chromatic-bar w-full" />
+            <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[470px]">
             {/* Mockup Pane 1: Spaces Sidebar */}
             <div className="hidden lg:flex lg:col-span-2 bg-[#F7F7F8] border-r border-[#E8E8EC] flex-col p-3 select-none">
               <div className="flex items-center justify-between px-1.5 pb-3">
                 <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#111114]">
-                  <span className="w-5 h-5 rounded-md bg-[#18181B] text-white inline-flex items-center justify-center">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
-                        stroke="currentColor"
-                        strokeWidth="2.3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
+                  <BatonLogoMark size="xs" />
                   <span>Baton</span>
                 </span>
                 <Plus className="w-3.5 h-3.5 text-[#6E6E77]" />
@@ -305,9 +297,9 @@ export function LandingPage() {
               </div>
               <div className="space-y-1 mb-4">
                 <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-[#EBEBEF] text-[12px] font-semibold text-[#111114]">
-                  <span className="w-5 h-5 rounded-md bg-white border border-black/[0.08] inline-flex items-center justify-center relative shrink-0">
-                    <span className="w-2 h-2 rounded-full bg-[#2563EB] absolute top-0.5 left-0.5" />
-                    <span className="w-2 h-2 rounded-full bg-[#D97757] absolute bottom-0.5 right-0.5" />
+                  <span className="w-5 h-5 rounded-md bg-[#111114] inline-flex items-center justify-center relative shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-[#25F4EE] absolute top-0.5 left-0.5" />
+                    <span className="w-2 h-2 rounded-full bg-[#FE2C55] absolute bottom-0.5 right-0.5 mix-blend-screen" />
                   </span>
                   <span className="truncate">Core &amp; Auth</span>
                 </div>
@@ -327,7 +319,7 @@ export function LandingPage() {
 
               <div className="mt-auto rounded-xl bg-white border border-black/[0.07] p-2 text-[10.5px]">
                 <div className="flex items-center gap-1.5 font-medium text-[#111114]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#00C2BC]" />
                   MCP Live · 5 Pods
                 </div>
                 <div className="font-mono text-[10px] text-[#6E6E77] mt-0.5">
@@ -347,7 +339,7 @@ export function LandingPage() {
                     <span className="text-[11px] text-[#9898A3]">Team</span>
                   </div>
                   <div className="flex items-center gap-4 mt-2 text-[12px]">
-                    <span className="pb-1.5 border-b-2 border-[#111114] font-medium text-[#111114]">
+                    <span className="pb-1.5 border-b-2 border-[#FE2C55] font-medium text-[#111114]">
                       Messages
                     </span>
                     <span className="pb-1.5 text-[#6E6E77]">
@@ -555,6 +547,7 @@ export function LandingPage() {
                 ))}
               </div>
             </div>
+            </div>
           </div>
         </div>
       </section>
@@ -565,7 +558,7 @@ export function LandingPage() {
         className="max-w-5xl mx-auto px-5 py-16 border-t border-[#EBEBEF]"
       >
         <div className="text-center max-w-2xl mx-auto mb-8">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[#2563EB] mb-2">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[#00A8A3] mb-2">
             Effortless Onboarding · Autonomous MCP
           </div>
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em] text-[#111114] mb-2">
@@ -697,8 +690,9 @@ export function LandingPage() {
 
       {/* Section: Final Bottom Call-to-Action Card */}
       <section className="max-w-4xl mx-auto px-5 py-14 text-center">
-        <div className="rounded-3xl bg-[#F7F7F8] border border-black/[0.08] p-10">
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] mb-3">
+        <div className="relative overflow-hidden rounded-3xl bg-[#F7F7F8] border border-black/[0.08] p-10">
+          <div className="baton-chromatic-bar absolute inset-x-0 top-0" />
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#00A8A3] mb-3">
             <Sparkles className="w-4 h-4" />
             <span>Open-source · Local SQLite · Works Offline or Live API</span>
           </div>
@@ -711,7 +705,7 @@ export function LandingPage() {
           </p>
           <Link
             href="/dashboard"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-sm font-medium shadow-sm transition-all"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-sm font-medium shadow-sm transition-all"
           >
             <span>Open Baton Workspace</span>
             <ArrowRight className="w-4 h-4" />

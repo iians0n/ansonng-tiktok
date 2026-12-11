@@ -76,6 +76,7 @@ import type {
 } from "@/lib/types";
 import {
   AgentAvatar,
+  BatonLogoMark,
   formatClockTime,
   inferAgentKind,
   renderRichChatBody,
@@ -461,17 +462,7 @@ export function SpaceChatView({
             <div className="rounded-2xl bg-[#FAFAFB] border border-black/[0.08] p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-9 h-9 rounded-xl bg-[#18181B] text-white inline-flex items-center justify-center shrink-0 shadow-xs">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
-                        stroke="currentColor"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
+                  <BatonLogoMark size="lg" />
                   <div>
                     <h2 className="text-[15px] font-semibold text-[#111114] tracking-[-0.01em]">
                       Quick Onboarding &amp; Configuration
@@ -639,7 +630,7 @@ export function SpaceChatView({
                 <button
                   type="submit"
                   disabled={inlineConnecting || !inlineRepoPath.trim()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
                 >
                   {inlineConnecting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -658,7 +649,7 @@ export function SpaceChatView({
                     type="button"
                     disabled={inlineDemoLoading}
                     onClick={() => void handleInlineCreateLocalRepos()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF1F4] hover:bg-[#FFE4E9] border border-[#FECDD3] text-[#E11D48] text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {inlineDemoLoading ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1027,13 +1018,13 @@ export function SpaceChatView({
                 }
                 className={`ml-1 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
                   autoReplyAgents
-                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
+                    ? "bg-[#ECFEFF] border-[#A5F3FC] text-[#0E7490]"
                     : "bg-[#F4F4F5] border-black/[0.06] text-[#6E6E77] hover:text-[#111114]"
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    autoReplyAgents ? "bg-[#2563EB]" : "bg-[#9898A3]"
+                    autoReplyAgents ? "bg-[#00C2BC]" : "bg-[#9898A3]"
                   }`}
                 />
                 <span>Auto-reply @agents</span>
@@ -1050,7 +1041,7 @@ export function SpaceChatView({
                   }
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer ${
                     useLocalCli
-                      ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
+                      ? "bg-[#FFF1F4] border-[#FECDD3] text-[#E11D48]"
                       : "bg-[#F4F4F5] border-black/[0.06] text-[#6E6E77] hover:text-[#111114]"
                   }`}
                 >
@@ -1064,7 +1055,7 @@ export function SpaceChatView({
               type="submit"
               disabled={sending || !draft.trim()}
               aria-label="Send message"
-              className="w-7 h-7 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+              className="w-7 h-7 rounded-lg bg-[#111114] hover:bg-[#FE2C55] text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
             >
               <ArrowUp className="w-4 h-4" />
             </button>

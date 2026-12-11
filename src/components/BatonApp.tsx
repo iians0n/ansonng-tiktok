@@ -791,7 +791,7 @@ export function BatonApp() {
   if (loading || !state) {
     return (
       <div className="h-screen w-screen bg-white flex flex-col items-center justify-center gap-2.5 text-[#111114]">
-        <Loader2 className="w-6 h-6 text-[#2563EB] animate-spin" />
+        <Loader2 className="w-6 h-6 text-[#FE2C55] animate-spin" />
         <div className="text-xs font-medium text-[#6E6E77]">
           Loading Baton…
         </div>
@@ -816,7 +816,10 @@ export function BatonApp() {
   );
 
   return (
-    <div className="h-screen w-screen flex bg-white text-[#111114] overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-white text-[#111114] overflow-hidden">
+      {/* Subtle chromatic brand accent bar */}
+      <div className="baton-chromatic-bar w-full shrink-0" />
+      <div className="flex-1 min-h-0 flex overflow-hidden">
       {/* Pane 1 & 2: Left Icon Rail (52px) + Spaces List Sidebar (208px) */}
       <SpacesSidebar
         spaces={state.spaces}
@@ -945,7 +948,7 @@ export function BatonApp() {
                   onClick={() => setCenterTab("messages")}
                   className={`pb-2 border-b-2 font-medium transition-colors cursor-pointer ${
                     centerTab === "messages"
-                      ? "border-[#111114] text-[#111114]"
+                      ? "border-[#FE2C55] text-[#111114]"
                       : "border-transparent text-[#6E6E77] hover:text-[#111114]"
                   }`}
                 >
@@ -956,7 +959,7 @@ export function BatonApp() {
                   onClick={() => setCenterTab("context")}
                   className={`pb-2 border-b-2 font-medium transition-colors cursor-pointer ${
                     centerTab === "context"
-                      ? "border-[#111114] text-[#111114]"
+                      ? "border-[#FE2C55] text-[#111114]"
                       : "border-transparent text-[#6E6E77] hover:text-[#111114]"
                   }`}
                 >
@@ -1085,6 +1088,7 @@ export function BatonApp() {
           onOpenMcpModal={() => setMcpModalOpen(true)}
         />
       )}
+      </div>
 
       {/* Global Overlays: PM Admin Rules Modal & Local Repo / CLI Quickstart Modal */}
       <PmAdminRulesModal

@@ -87,6 +87,66 @@ function initials(name: string): string {
 }
 
 /**
+ * Signature Baton brand mark with subtle TikTok-style chromatic offset:
+ * a crisp white lightning bolt flanked by offset `#25F4EE` cyan and `#FE2C55` coral layers
+ * inside a `#111114` dark squircle.
+ */
+export function BatonLogoMark({
+  size = "md",
+}: {
+  size?: "xs" | "sm" | "md" | "lg";
+}) {
+  const box =
+    size === "xs"
+      ? "w-5 h-5 rounded-md"
+      : size === "sm"
+        ? "w-6 h-6 rounded-[7px]"
+        : size === "lg"
+          ? "w-9 h-9 rounded-xl"
+          : "w-7 h-7 rounded-[9px]";
+  const icon =
+    size === "xs" ? 12 : size === "sm" ? 14 : size === "lg" ? 19 : 15;
+
+  return (
+    <span
+      className={`${box} bg-[#111114] text-white inline-flex items-center justify-center shrink-0 shadow-[-1.5px_0_0_rgba(37,244,238,0.55),1.5px_0_0_rgba(254,44,85,0.55)]`}
+      aria-hidden="true"
+    >
+      <svg width={icon} height={icon} viewBox="0 0 24 24" fill="none">
+        {/* Cyan chromatic offset (left-up) */}
+        <path
+          d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
+          transform="translate(-1.35, -0.7)"
+          stroke="#25F4EE"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.92"
+        />
+        {/* Coral-red chromatic offset (right-down) */}
+        <path
+          d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
+          transform="translate(1.35, 0.7)"
+          stroke="#FE2C55"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.92"
+        />
+        {/* Crisp white foreground bolt */}
+        <path
+          d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
+          stroke="#FFFFFF"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
+/**
  * Circular avatar badge rendering custom brand marks for Baton Brain and
  * recognized coding agents, or deterministic pastel initials for humans.
  */
@@ -117,25 +177,25 @@ export function AgentAvatar({
   // Never misclassify a human teammate as an agent even if their name contains a keyword.
   const kind = agentKind || (type !== "human" ? inferAgentKind(name) : undefined);
 
-  /* Branded Avatar 1: Baton Brain (blue gradient face/antenna glyph) */
+  /* Branded Avatar 1: Baton Brain (dark ink badge with subtle TikTok cyan/coral chromatic ring) */
   if (type === "brain" || kind === "brain") {
     return (
       <span
-        className={`${dims} rounded-full inline-flex items-center justify-center shrink-0 bg-gradient-to-br from-[#38BDF8] to-[#2563EB] text-white shadow-[0_1px_2px_rgba(37,99,235,0.28)]`}
+        className={`${dims} rounded-full inline-flex items-center justify-center shrink-0 bg-[#111114] text-white shadow-[-1.5px_-0.5px_0_#25F4EE,1.5px_0.5px_0_#FE2C55]`}
         aria-hidden="true"
       >
         <svg viewBox="0 0 24 24" className="w-[62%] h-[62%]" fill="none">
-          <circle cx="9" cy="11.5" r="1.6" fill="currentColor" />
-          <circle cx="15" cy="11.5" r="1.6" fill="currentColor" />
+          <circle cx="9" cy="11.5" r="1.6" fill="#25F4EE" />
+          <circle cx="15" cy="11.5" r="1.6" fill="#FE2C55" />
           <path
             d="M8 15.5c1.2 1.2 2.5 1.7 4 1.7s2.8-.5 4-1.7"
-            stroke="currentColor"
+            stroke="#FFFFFF"
             strokeWidth="1.8"
             strokeLinecap="round"
           />
           <path
             d="M12 3.5v2.2M6 6l1.4 1.4M18 6l-1.4 1.4"
-            stroke="currentColor"
+            stroke="#FFFFFF"
             strokeWidth="1.7"
             strokeLinecap="round"
           />

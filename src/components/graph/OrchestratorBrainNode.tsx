@@ -86,14 +86,16 @@ function OrchestratorBrainNodeComponent({
   return (
     /* Fixed 304px width matches center offset (152, 104) in DynamicGraphView.tsx & BatonEdge.tsx */
     <div
-      className={`relative w-[304px] rounded-2xl border bg-white p-4 transition-all duration-200 cursor-grab active:cursor-grabbing ${
+      className={`relative overflow-hidden w-[304px] rounded-2xl border bg-white p-4 pt-4.5 transition-all duration-200 cursor-grab active:cursor-grabbing ${
         hasPendingRules
           ? "border-[#F59E0B] shadow-[0_8px_28px_rgba(217,119,6,0.12)]"
           : selected
-            ? "border-[#2563EB] shadow-[0_8px_28px_rgba(37,99,235,0.14)]"
+            ? "border-[#FE2C55] shadow-[0_8px_28px_rgba(254,44,85,0.16)]"
             : "border-black/[0.12] shadow-[0_4px_20px_rgba(0,0,0,0.06)]"
       }`}
     >
+      {/* Subtle chromatic brand accent bar at top of the central Brain hub card */}
+      <div className="baton-chromatic-bar absolute inset-x-0 top-0" />
       {/* 8 Invisible Directional Handles (matched by ID in DynamicGraphView.pickHandles) */}
       <Handle type="target" position={Position.Top} id="t-top" className="!opacity-0" />
       <Handle type="target" position={Position.Bottom} id="t-bottom" className="!opacity-0" />
@@ -112,7 +114,7 @@ function OrchestratorBrainNodeComponent({
             Baton Brain
           </span>
         </div>
-        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold bg-[#EFF6FF] text-[#1D4ED8] border border-[#DBEAFE]">
+        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold bg-[#FFF1F4] text-[#E11D48] border border-[#FECDD3]">
           Rules v{globalContext.contextVersion}
         </span>
       </div>

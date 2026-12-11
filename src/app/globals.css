@@ -65,12 +65,15 @@
   --text-primary: #111114;
   --text-secondary: #6e6e77;
   --text-tertiary: #9898a3;
-  /* Semantic brand & pod-status accents */
+  /* Semantic brand & pod-status accents (with subtle TikTok cyan/coral signature) */
+  --tt-cyan: #25f4ee;
+  --tt-cyan-deep: #00a8a3;
+  --tt-pink: #fe2c55;
   --accent-blue: #2563eb;
   --accent-emerald: #10b981;
   --accent-amber: #d97706;
   --accent-violet: #7c3aed;
-  --accent-rose: #e11d48;
+  --accent-rose: #fe2c55;
 }
 
 /* Consistent border-box sizing across all elements */
@@ -100,10 +103,15 @@ pre,
 }
 
 /* ----------------------------------------------------------------------------
- * OpenMeld-inspired clean composer surface
- * Shared pill-rounded container for Space chat and Thread reply inputs with a
- * subtle blue focus ring whenever any nested textarea/input has focus.
+ * Subtle TikTok-inspired chromatic hairline & surface focus accents
+ * Keeps the crisp light-mode workspace calm while adding a whisper-thin
+ * `#25F4EE` cyan -> `#111114` ink -> `#FE2C55` coral brand signature.
  * ---------------------------------------------------------------------------- */
+.baton-chromatic-bar {
+  height: 2.5px;
+  background: linear-gradient(90deg, #25f4ee 0%, #111114 48%, #fe2c55 100%);
+}
+
 .composer-surface {
   background-color: #fcfcfc;
   border: 1px solid rgba(17, 17, 20, 0.09);
@@ -112,8 +120,10 @@ pre,
 }
 
 .composer-surface:focus-within {
-  border-color: rgba(37, 99, 235, 0.35);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+  border-color: rgba(254, 44, 85, 0.35);
+  box-shadow:
+    -2px 0 0 2px rgba(37, 244, 238, 0.14),
+    2px 0 0 2px rgba(254, 44, 85, 0.12);
 }
 
 /* ----------------------------------------------------------------------------
