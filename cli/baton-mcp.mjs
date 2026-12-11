@@ -88,7 +88,7 @@ const TOOLS = [
         nodeId: {
           type: "string",
           description:
-            "Your pod's node ID (from .baton/state.json or baton_list_pods, e.g. 'auth-service', 'checkout-engine').",
+            "Your pod's node ID (from .baton/state.json or baton_list_pods, e.g. 'auth-service', 'sync-engine').",
         },
         currentTask: {
           type: "string",
@@ -177,7 +177,7 @@ const TOOLS = [
   {
     name: "baton_ask_peer",
     description:
-      "Ask a live question directly to another human-agent pod working in parallel (e.g. asking Auth Service for an exact JWT claim or Checkout Engine for a Kafka event payload). Never guess cross-service contracts — ask the owning pod through Baton.",
+      "Ask a live question directly to another human-agent pod working in parallel (e.g. asking Auth Service for an exact JWT claim or Sync Engine for a doc.synced.v2 event payload). Never guess cross-service contracts — ask the owning pod through Baton.",
     inputSchema: {
       type: "object",
       properties: {
@@ -307,7 +307,7 @@ const TOOLS = [
       properties: {
         spaceId: {
           type: "string",
-          description: "Target Space ID (defaults to 'space-checkout').",
+          description: "Target Space ID (defaults to 'space-core').",
         },
         parentMessageId: {
           type: "string",
@@ -672,8 +672,8 @@ async function executeTool(serverUrl, name, args = {}) {
       };
     }
 
-    // Branch B: Top-level message posted into `spaceId` (defaults to `#Checkout & Auth`)
-    const spaceId = String(args.spaceId || "space-checkout").trim();
+    // Branch B: Top-level message posted into `spaceId` (defaults to `#Core & Auth`)
+    const spaceId = String(args.spaceId || "space-core").trim();
     const res = await fetchJson(`${serverUrl}/api/spaces/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

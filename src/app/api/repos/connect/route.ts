@@ -11,10 +11,10 @@
  *        `.baton/CURRENT_CONTEXT.md`, `.baton/state.json`, `CLAUDE.md`,
  *        `AGENTS.md`, and `.cursor/rules/baton.mdc` directly into the repo,
  *        registers/merges the `DomainNode` with its bound `repoPath`, posts a
- *        connection announcement into `#space-checkout`, and logs an `onboard`
+ *        connection announcement into `#space-core`, and logs an `onboard`
  *        activity event.
  *     2. `createDemo: true` mode: scaffolds two real git repositories under
- *        `/tmp/baton-demo/` (`session-vault` and `checkout-notifier`) with
+ *        `/tmp/baton-demo/` (`session-vault` and `realtime-notifier`) with
  *        `@intent`/`@contract`/`@ruled-out` annotations and connects both.
  *
  * HTTP CONTRACT / EXPORTS:
@@ -29,7 +29,7 @@
  *
  * WHEN TO TOUCH THIS FILE:
  *   - Adjusting the one-click `/tmp/baton-demo` sample repos, local folder
- *     connection merge rules, or `#space-checkout` announcement copy.
+ *     connection merge rules, or `#space-core` announcement copy.
  *
  * WHEN NOT TO TOUCH THIS FILE:
  *   - File scanning heuristics, `@intent` comment regexes, or the contents of
@@ -89,7 +89,7 @@ function slugifyRepoName(name: string): string {
 
 /**
  * Idempotently scaffolds two real local git repositories in `/tmp/baton-demo`
- * (`session-vault` + `checkout-notifier`) complete with `@intent`, `@contract`,
+ * (`session-vault` + `realtime-notifier`) complete with `@intent`, `@contract`,
  * and `@ruled-out` source annotations so users/tests can exercise live disk
  * scanning, file browsing, and multi-agent MCP workflows in one click.
  */
@@ -100,20 +100,20 @@ function createTwoRealDemoRepos(): {
 }[] {
   const demoRoot = "/tmp/baton-demo";
   const repo1 = path.join(demoRoot, "session-vault");
-  const repo2 = path.join(demoRoot, "checkout-notifier");
+  const repo2 = path.join(demoRoot, "realtime-notifier");
 
   fs.mkdirSync(path.join(repo1, "src", "sessions"), { recursive: true });
   fs.mkdirSync(path.join(repo2, "src", "dispatch"), { recursive: true });
 
-  // Demo Repo 1: `@pulse/session-vault` (Maya Lin + Claude Code)
+  // Demo Repo 1: `@atlas/session-vault` (Maya Lin + Claude Code)
   fs.writeFileSync(
     path.join(repo1, "package.json"),
     JSON.stringify(
       {
-        name: "@pulse/session-vault",
+        name: "@atlas/session-vault",
         version: "1.2.0",
         description:
-          "Persists authenticated buyer session metadata and regional routing tokens for auth-service.",
+          "Persists authenticated user session metadata and regional routing tokens for auth-service.",
       },
       null,
       2
@@ -126,7 +126,7 @@ function createTwoRealDemoRepos(): {
   fs.writeFileSync(
     path.join(repo1, "src", "sessions", "store.ts"),
     [
-      "// @intent: Persist buyer session metadata keyed by tenant_region for EU/US data residency compliance.",
+      "// @intent: Persist user session metadata keyed by tenant_region for EU/US data residency compliance.",
       "// @contract: GET /v1/sessions/:id returns { sessionId, sub, tenant_region: 'us-east-1' | 'eu-central-1', expiresAt }",
       "// @ruled-out: Storing raw session tokens in client localStorage — failed security XSS pen-test.",
       "export async function getSessionRegion(sessionId: string) {",
@@ -138,20 +138,20 @@ function createTwoRealDemoRepos(): {
   // Initialize a real git repo + commit on first creation so branch/commit metadata populates naturally.
   if (!fs.existsSync(path.join(repo1, ".git"))) {
     execSync(
-      'git init -b feat/session-region -q && git config user.name "Maya Lin" && git config user.email "maya@pulsecommerce.dev" && git add -A && git commit -q -m "feat(sessions): expose tenant_region on session lookup"',
+      'git init -b feat/session-region -q && git config user.name "Maya Lin" && git config user.email "maya@atlasnotes.dev" && git add -A && git commit -q -m "feat(sessions): expose tenant_region on session lookup"',
       { cwd: repo1 }
     );
   }
 
-  // Demo Repo 2: `@pulse/checkout-notifier` (Devon Brooks + Codex)
+  // Demo Repo 2: `@atlas/realtime-notifier` (Devon Brooks + Codex)
   fs.writeFileSync(
     path.join(repo2, "package.json"),
     JSON.stringify(
       {
-        name: "@pulse/checkout-notifier",
+        name: "@atlas/realtime-notifier",
         version: "0.9.0",
         description:
-          "Dispatches live order receipts and security alerts downstream of checkout-engine and session-vault.",
+          "Dispatches live document sync notices and mentions downstream of sync-engine and session-vault.",
       },
       null,
       2
@@ -159,23 +159,23 @@ function createTwoRealDemoRepos(): {
   );
   fs.writeFileSync(
     path.join(repo2, "README.md"),
-    "# Checkout Notifier\nOwned by Devon Brooks + Codex. Delivers async regional receipts over WebSocket & push.\n"
+    "# Realtime Notifier\nOwned by Devon Brooks + Codex. Delivers async regional notifications over WebSocket & push.\n"
   );
   fs.writeFileSync(
-    path.join(repo2, "src", "dispatch", "receipt.ts"),
+    path.join(repo2, "src", "dispatch", "notify.ts"),
     [
-      "// @intent: Fan out asynchronous order receipts over WebSocket & push without blocking checkout.",
-      "// @contract: Consumes Kafka order.completed.v2 and calls session-vault GET /v1/sessions/:id for tenant_region.",
-      "// @ruled-out: Synchronous SMTP dispatch inside checkout webhook — caused 1.4s p99 latency spikes.",
-      "export async function dispatchReceipt(orderId: string, tenantRegion: string) {",
-      '  return { orderId, tenantRegion, channel: "websocket-push" as const };',
+      "// @intent: Fan out asynchronous document sync notifications over WebSocket & push without blocking editors.",
+      "// @contract: Consumes Kafka doc.synced.v2 and calls session-vault GET /v1/sessions/:id for tenant_region.",
+      "// @ruled-out: Synchronous SMTP dispatch inside sync webhook — caused 1.4s p99 latency spikes.",
+      "export async function dispatchNotice(docId: string, tenantRegion: string) {",
+      '  return { docId, tenantRegion, channel: "websocket-push" as const };',
       "}",
       "",
     ].join("\n")
   );
   if (!fs.existsSync(path.join(repo2, ".git"))) {
     execSync(
-      'git init -b feat/eu-receipts -q && git config user.name "Devon Brooks" && git config user.email "devon@pulsecommerce.dev" && git add -A && git commit -q -m "feat(notifier): wire async receipt fanout to session-vault"',
+      'git init -b feat/eu-notices -q && git config user.name "Devon Brooks" && git config user.email "devon@atlasnotes.dev" && git add -A && git commit -q -m "feat(notifier): wire async notice fanout to session-vault"',
       { cwd: repo2 }
     );
   }
@@ -191,7 +191,7 @@ function createTwoRealDemoRepos(): {
  *   1. Resolve absolute `repoPath` and scan manifests, docs, git info, and `@intent` comments.
  *   2. Synthesize pod metadata deterministically (`"replay"` mode) and merge non-destructively.
  *   3. Write `.mcp.json`, `.baton/SKILL.md`, `CLAUDE.md`, `AGENTS.md`, etc. into the local repo.
- *   4. Atomically persist the `DomainNode`, announce in `#space-checkout`, and log an `onboard` event.
+ *   4. Atomically persist the `DomainNode`, announce in `#space-core`, and log an `onboard` event.
  */
 async function connectSingleLocalRepo(
   repoPath: string,
@@ -326,12 +326,12 @@ async function connectSingleLocalRepo(
   const shortAgent = node.activeAgent.replace(/\s*\(MCP\)$/i, "");
   const lowerAgent = shortAgent.toLowerCase();
 
-  // Atomically upsert pod, post `#space-checkout` join/rescan message, and log `onboard` activity.
+  // Atomically upsert pod, post `#space-core` join/rescan message, and log `onboard` activity.
   runInTransaction(() => {
     upsertDomainNode(node);
     saveChatMessage({
       id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
-      spaceId: "space-checkout",
+      spaceId: "space-core",
       authorType: "agent",
       authorName: shortAgent,
       authorRole: node.humanOwner,

@@ -4,7 +4,7 @@
  * ============================================================================
  * WHAT THIS FILE HANDLES:
  *   Collaborative Spaces directory API. `GET` lists all Spaces stored in
- *   SQLite (default `#space-checkout`, `#space-brain`, plus user-created
+ *   SQLite (default `#space-core`, `#space-brain`, plus user-created
  *   channels). `POST` creates and persists a new `"channel"` Space with a
  *   collision-resistant slugified ID (`space-<slug>-<hex>`).
  *
@@ -26,7 +26,7 @@
  *   - Posting messages or replies inside a Space — use
  *     `src/app/api/spaces/messages/route.ts` and
  *     `src/app/api/spaces/messages/[id]/replies/route.ts`.
- *   - Changing the seeded default Spaces (`space-checkout`, `space-brain`) —
+ *   - Changing the seeded default Spaces (`space-core`, `space-brain`) —
  *     edit `src/lib/seed-data.ts` and `src/lib/db.ts`.
  *
  * CALLED BY / DEPENDENCIES:

@@ -91,9 +91,9 @@ import { CliQuickstartModal } from "./CliQuickstartModal";
  */
 const PERSONAS = [
   { name: "Maya Lin", role: "Auth Lead · Claude Code" },
-  { name: "Priya Nair", role: "Checkout Lead · Cursor" },
+  { name: "Priya Nair", role: "Sync Lead · Cursor" },
   { name: "Alex (PM)", role: "PM / Admin" },
-  { name: "Marcus Alvarez", role: "Ledger Lead · Codex" },
+  { name: "Marcus Alvarez", role: "Search Lead · Codex" },
   { name: "Sora Takahashi", role: "Telemetry Lead · Antigravity" },
 ];
 
@@ -122,8 +122,8 @@ export function BatonApp() {
   const [railMode, setRailMode] = useState<"spaces" | "graph" | "mermaid">(
     "spaces"
   );
-  /** Currently selected Space channel ID (defaults to seeded Checkout & Auth). */
-  const [activeSpaceId, setActiveSpaceId] = useState<string>("space-checkout");
+  /** Currently selected Space channel ID (defaults to seeded Core & Auth). */
+  const [activeSpaceId, setActiveSpaceId] = useState<string>("space-core");
   /** Active sub-tab inside a Space: live chat stream vs. Context & Handoff compiler. */
   const [centerTab, setCenterTab] = useState<"messages" | "context">("messages");
   /** Parent message ID currently open in `ThreadPane`, or null when closed. */
@@ -131,7 +131,7 @@ export function BatonApp() {
   /** Whether the right-hand `MembersPane` is expanded. */
   const [membersOpen, setMembersOpen] = useState<boolean>(true);
   /** Active pod ID inspected in `ContextHandoffTab` and highlighted in `DynamicGraphView`. */
-  const [selectedPodId, setSelectedPodId] = useState<string>("checkout-engine");
+  const [selectedPodId, setSelectedPodId] = useState<string>("sync-engine");
   /** Active human persona identity attached to outgoing messages/replies. */
   const [currentPersona, setCurrentPersona] = useState(PERSONAS[0]);
   /**
@@ -509,7 +509,7 @@ export function BatonApp() {
       } else if (connectedNodes.length > 0) {
         setSelectedPodId(connectedNodes[0].id);
         setRailMode("spaces");
-        setActiveSpaceId("space-checkout");
+        setActiveSpaceId("space-core");
         setCenterTab("messages");
         showToast(
           "blue",
@@ -734,7 +734,7 @@ export function BatonApp() {
         invalidateHandoffs();
         lastFingerprintRef.current = "";
         await fetchState(false);
-        setActiveSpaceId("space-checkout");
+        setActiveSpaceId("space-core");
         setActiveThreadId(profile === "empty" ? null : "cmsg-2");
         showToast(
           "blue",
@@ -1024,7 +1024,7 @@ export function BatonApp() {
             }}
             onOpenRelay={() => {
               setRailMode("spaces");
-              setActiveSpaceId("space-checkout");
+              setActiveSpaceId("space-core");
               setCenterTab("messages");
             }}
             onSyncAllPodsViaMcp={handleSyncAllPodsViaMcp}

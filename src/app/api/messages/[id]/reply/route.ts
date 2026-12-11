@@ -5,7 +5,7 @@
  * WHAT THIS FILE HANDLES:
  *   Peer question resolution endpoint (`baton_reply_peer`). Marks an open
  *   `PeerMessage` as `"answered"`, mirrors the verified answer into
- *   `#space-checkout`, optionally prepends a newly confirmed `exposedContract`
+ *   `#space-core`, optionally prepends a newly confirmed `exposedContract`
  *   onto the answering pod, clears `needs_input` status on both the answering
  *   and asking pods once no other open messages remain (reverting to
  *   `rule_update` if their PM rules are stale), and logs a `peer_reply`
@@ -23,7 +23,7 @@
  *
  * WHEN TO TOUCH THIS FILE:
  *   - Changing how answering a peer question updates pod statuses, publishes
- *     contracts, or formats the `#space-checkout` mirror message.
+ *     contracts, or formats the `#space-core` mirror message.
  *
  * WHEN NOT TO TOUCH THIS FILE:
  *   - Posting a thread reply on a Space `ChatMessage` — use
@@ -145,7 +145,7 @@ export async function POST(
 
     let updatedToNode: DomainNode | null = null;
 
-    // 5. Atomically persist reply, mirror into `#space-checkout`, update both pods' statuses/contracts, and log activity.
+    // 5. Atomically persist reply, mirror into `#space-core`, update both pods' statuses/contracts, and log activity.
     runInTransaction(() => {
       savePeerMessage(updatedMsg);
 
@@ -156,7 +156,7 @@ export async function POST(
       const replyLower = replyAgentName.toLowerCase();
       saveChatMessage({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "agent",
         authorName: replyAgentName,
         authorRole: toNode?.humanOwner,

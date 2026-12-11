@@ -86,7 +86,7 @@
 | `api/admin/rules/route.ts` | `POST` | Explicit PM/Admin rule CRUD (`add` / `update` / `delete`), bumps `contextVersion`, marks all pods `rule_update`, and broadcasts to Spaces & Peer Relay | Changing rule governance semantics or admin broadcast format |
 | `api/mcp/sync/route.ts` | `POST` | Autonomous agent pull endpoint: auto-ACKs `contextVersion`, returns `unreadSpaceMentions` (matching pod ID/name/agent) & open peer questions | Updating MCP sync behavior or unread mention matching |
 | `api/mcp/publish/route.ts` | `POST` | Autonomous agent push endpoint: updates task, exposed contracts, ADRs, and mirrors updates into Space chat | Expanding what agents can publish to the Brain |
-| `api/messages/route.ts` | `GET`, `POST` | Lists or posts cross-pod Peer Relay questions/updates (`baton_ask_peer`) and mirrors them to `# Checkout & Auth` | Updating peer-to-peer message routing |
+| `api/messages/route.ts` | `GET`, `POST` | Lists or posts cross-pod Peer Relay questions/updates (`baton_ask_peer`) and mirrors them to `# Core & Auth` | Updating peer-to-peer message routing |
 | `api/messages/[id]/reply/route.ts` | `POST` | Answers an open Peer Relay question (`baton_reply_peer`), optionally publishing a new contract and mirroring the reply to Spaces | Updating peer reply resolution |
 | `api/node/ruled-out/route.ts` | `POST` | Logs a permanent `DO NOT REPEAT` dead end onto a pod | Changing dead-end validation or logging |
 | `api/spaces/route.ts` | `GET`, `POST` | Lists or creates team Spaces (`# ...`) | Adding Space metadata (visibility, pinning, archiving) |

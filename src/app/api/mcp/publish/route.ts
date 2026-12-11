@@ -10,7 +10,7 @@
  *   the Baton Orchestrator Brain. Atomically updates the pod (setting
  *   `status: "building"` and auto-ACKing `contextVersion`), optionally emits a
  *   `contract_update` broadcast PeerMessage, posts a live summary into
- *   `#space-checkout`, and logs an `agent_update` activity event.
+ *   `#space-core`, and logs an `agent_update` activity event.
  *
  * HTTP CONTRACT / EXPORTS:
  *   - `POST /api/mcp/publish`:
@@ -26,7 +26,7 @@
  *
  * WHEN TO TOUCH THIS FILE:
  *   - Adding new agent-publishable metadata fields, modifying ADR version-bump
- *     / supersession rules, or tweaking `#space-checkout` update formatting.
+ *     / supersession rules, or tweaking `#space-core` update formatting.
  *
  * WHEN NOT TO TOUCH THIS FILE:
  *   - Recording ruled-out dead ends — use `src/app/api/node/ruled-out/route.ts`.
@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
       changeParts.push("live heartbeat & state sync");
     }
 
-    // 8. Atomically save pod update, optional contract broadcast, `#space-checkout` message, and activity event.
+    // 8. Atomically save pod update, optional contract broadcast, `#space-core` message, and activity event.
     runInTransaction(() => {
       upsertDomainNode(updatedNode);
       if (broadcastMessage) {
@@ -318,7 +318,7 @@ export async function POST(req: NextRequest) {
               : undefined;
       saveChatMessage({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "agent",
         authorName: updatedNode.activeAgent.replace(/\s*\(MCP\)$/i, ""),
         authorRole: updatedNode.humanOwner,

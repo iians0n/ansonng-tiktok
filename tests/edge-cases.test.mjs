@@ -334,23 +334,23 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
     try {
       fs.writeFileSync(
         path.join(repoDir, "package.json"),
-        JSON.stringify({ name: "pricing-engine", version: "1.0.0" })
+        JSON.stringify({ name: "tag-engine", version: "1.0.0" })
       );
       fs.writeFileSync(
         path.join(repoDir, "README.md"),
-        "# Pricing Engine\nPricing engine README repeated pricing engine text.\n"
+        "# Tag Engine\nTag engine README repeated tag engine text.\n"
       );
       fs.writeFileSync(
         path.join(repoDir, "CLAUDE.md"),
         "# Team Rules Above\nKeep pure functions.\n"
       );
-      fs.mkdirSync(path.join(repoDir, "src", "pricing"), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, "src", "tags"), { recursive: true });
       fs.writeFileSync(
-        path.join(repoDir, "src", "pricing", "calc.ts"),
+        path.join(repoDir, "src", "tags", "normalizer.ts"),
         [
-          "// @contract: POST /v1/pricing/quote returns { subtotalCents, discountCents, totalCents }",
-          "export const PROMO_CAP_CENTS = 25000;",
-          "export function computeTotal(sub: number, disc: number) { return Math.max(0, sub - Math.min(disc, PROMO_CAP_CENTS)); }",
+          "// @contract: POST /v1/tags/normalize returns { slug, normalizedTags, count }",
+          "export const MAX_TAGS_LIMIT = 12;",
+          "export function trimTags(tags: string[]) { return tags.slice(0, MAX_TAGS_LIMIT); }",
         ].join("\n")
       );
 
@@ -379,7 +379,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
       // Bump PM rule + sync + publish -> verify COALESCE never erases repoPath!
       await apiPost("/api/admin/rules", {
         action: "add",
-        rule: "Discounts must never exceed PROMO_CAP_CENTS.",
+        rule: "Normalized notes must never exceed MAX_TAGS_LIMIT.",
         severity: "hard",
         adminName: "Alex (PM)",
       });
@@ -388,8 +388,8 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
         (
           await apiPost("/api/mcp/publish", {
             nodeId,
-            currentTask: "Locking promo cap validation",
-            exposedContract: "POST /v1/pricing/quote returns { subtotalCents, discountCents, totalCents }",
+            currentTask: "Locking tag normalization validation",
+            exposedContract: "POST /v1/tags/normalize returns { slug, normalizedTags, count }",
           })
         ).status,
         200
@@ -406,14 +406,14 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
       // Verify searchLiveRepoCode ranks source file + identifier ahead of README.md
       const resp = await apiPost("/api/spaces/agent-respond", {
         nodeId,
-        prompt: "What is PROMO_CAP_CENTS in calc.ts?",
+        prompt: "What is MAX_TAGS_LIMIT in normalizer.ts?",
         mode: "replay",
       });
       assert.equal(resp.status, 200);
       assert.ok(
-        resp.json.text.includes("src/pricing/calc.ts") &&
-          resp.json.text.includes("PROMO_CAP_CENTS = 25000"),
-        `Expected live disk scan to rank src/pricing/calc.ts first, got: ${resp.json.text}`
+        resp.json.text.includes("src/tags/normalizer.ts") &&
+          resp.json.text.includes("MAX_TAGS_LIMIT = 12"),
+        `Expected live disk scan to rank src/tags/normalizer.ts first, got: ${resp.json.text}`
       );
 
       // Verify CLI utilities: status, dead-end, handoff --agent --write
@@ -429,9 +429,9 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
         [
           CLI_PATH,
           "dead-end",
-          "Floating-point dollar math",
+          "Unescaped regex tag matching",
           "--reason",
-          "Rounding drift on EU VAT splits",
+          "Catastrophic backtracking on long markdown headings",
           "--node",
           nodeId,
           "--url",
@@ -446,8 +446,8 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
         { encoding: "utf8" }
       );
       const handoffMd = fs.readFileSync(path.join(repoDir, ".baton", "HANDOFF.md"), "utf8");
-      assert.ok(handoffMd.includes("Floating-point dollar math"));
-      assert.ok(handoffMd.includes("PROMO_CAP_CENTS"));
+      assert.ok(handoffMd.includes("Unescaped regex tag matching"));
+      assert.ok(handoffMd.includes("MAX_TAGS_LIMIT"));
     } finally {
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
@@ -476,7 +476,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
 
     // Missing required fields -> 400
     assert.equal((await apiPost("/api/spaces", { name: "   " })).status, 400);
-    assert.equal((await apiPost("/api/spaces/messages", { spaceId: "space-checkout", body: "" })).status, 400);
+    assert.equal((await apiPost("/api/spaces/messages", { spaceId: "space-core", body: "" })).status, 400);
     assert.equal((await apiPost("/api/admin/rules", { action: "invalid_op" })).status, 400);
     assert.equal((await apiPost("/api/admin/rules", { action: "add", rule: "" })).status, 400);
     assert.equal((await apiPost("/api/node/ruled-out", { nodeId: "auth-service", approach: "" })).status, 400);
@@ -500,7 +500,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
     const stateRes = await apiGet("/api/state");
     assert.equal(stateRes.status, 200);
     assert.equal(stateRes.json.nodes.length, 0);
-    assert.equal(stateRes.json.spaces.length, 2, "Clean Slate keeps the 2 pinned Spaces (Checkout & Auth + Baton Brain)");
+    assert.equal(stateRes.json.spaces.length, 2, "Clean Slate keeps the 2 pinned Spaces (Core & Auth + Baton Brain)");
     assert.ok(stateRes.json.mermaidDiagram.startsWith("flowchart TD"));
 
     // Agent respond returns honest 404 when 0 pods are connected
@@ -572,7 +572,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
 
       // Post message mentioning ONLY @Repo Alpha
       const msg = await apiPost("/api/spaces/messages", {
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "human",
         authorName: "Priya Nair",
         body: "@Repo Alpha confirm ALPHA_KEY",
@@ -668,7 +668,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
         params: {
           name: "baton_post_space_message",
           arguments: {
-            spaceId: "space-checkout",
+            spaceId: "space-core",
             authorName: "Gemini",
             humanOwner: "Maya Lin",
             body: "UTF-8 framing check ⚡🚀 confirmed over Content-Length!",
@@ -689,51 +689,51 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
   test("4.2 Parallel Gemini + Codex repos: baton connect answers direct peer-relay questions from disk AND auto-re-initializes seamlessly after a Brain reset", async () => {
     await apiPost("/api/reset", { seedProfile: "empty" });
     const collabRoot = fs.mkdtempSync(path.join(os.tmpdir(), "baton-collab-edge-"));
-    const pricingDir = path.join(collabRoot, "pricing-api");
-    const uiDir = path.join(collabRoot, "checkout-ui");
-    fs.mkdirSync(path.join(pricingDir, "src"), { recursive: true });
-    fs.mkdirSync(path.join(uiDir, "src"), { recursive: true });
+    const notesApiDir = path.join(collabRoot, "notes-api");
+    const notesWebDir = path.join(collabRoot, "notes-web");
+    fs.mkdirSync(path.join(notesApiDir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(notesWebDir, "src"), { recursive: true });
 
     try {
-      fs.writeFileSync(path.join(pricingDir, "package.json"), JSON.stringify({ name: "pricing-api" }));
+      fs.writeFileSync(path.join(notesApiDir, "package.json"), JSON.stringify({ name: "notes-api" }));
       fs.writeFileSync(
-        path.join(pricingDir, "src", "tax.ts"),
+        path.join(notesApiDir, "src", "tags.ts"),
         [
-          "// @contract: GET /v1/tax?region=EU returns { vatRate: 0.19, currency: 'EUR' }",
-          "export const EU_VAT_RATE = 0.19;",
+          "// @contract: GET /v1/notes/limits returns { maxTags: 8, region: 'eu-central-1' }",
+          "export const MAX_NOTE_TAGS = 8;",
         ].join("\n")
       );
-      fs.writeFileSync(path.join(uiDir, "package.json"), JSON.stringify({ name: "checkout-ui" }));
+      fs.writeFileSync(path.join(notesWebDir, "package.json"), JSON.stringify({ name: "notes-web" }));
       fs.writeFileSync(
-        path.join(uiDir, "src", "cart.ts"),
-        "export const DEFAULT_CURRENCY = 'EUR';\n"
+        path.join(notesWebDir, "src", "search.ts"),
+        "export const DEFAULT_LOCALE = 'en-US';\n"
       );
 
       // Initialize both parallel repos (Gemini + Codex)
       execFileSync(
         process.execPath,
-        [CLI_PATH, "init", pricingDir, "--url", BASE_URL, "--mode", "replay", "--owner", "Maya Lin", "--agent", "Gemini"],
+        [CLI_PATH, "init", notesApiDir, "--url", BASE_URL, "--mode", "replay", "--owner", "Maya Lin", "--agent", "Gemini"],
         { encoding: "utf8" }
       );
       execFileSync(
         process.execPath,
-        [CLI_PATH, "init", uiDir, "--url", BASE_URL, "--mode", "replay", "--owner", "Devon Brooks", "--agent", "Codex"],
+        [CLI_PATH, "init", notesWebDir, "--url", BASE_URL, "--mode", "replay", "--owner", "Devon Brooks", "--agent", "Codex"],
         { encoding: "utf8" }
       );
 
       // Codex pod asks Gemini pod a direct Peer Relay question
       const peerQ = await apiPost("/api/messages", {
-        fromNodeId: "checkout-ui",
-        toNodeId: "pricing-api",
-        subject: "What is EU_VAT_RATE in tax.ts?",
-        body: "Need exact VAT rate constant before rendering EU checkout summary.",
+        fromNodeId: "notes-web",
+        toNodeId: "notes-api",
+        subject: "What is MAX_NOTE_TAGS in tags.ts?",
+        body: "Need exact tag limit constant before rendering note tag pills.",
       });
       assert.equal(peerQ.status, 200);
 
       // Gemini's baton connect --once catches & answers the direct peer question from disk!
       const daemonOut = execFileSync(
         process.execPath,
-        [CLI_PATH, "connect", pricingDir, "--url", BASE_URL, "--once"],
+        [CLI_PATH, "connect", notesApiDir, "--url", BASE_URL, "--once"],
         { encoding: "utf8" }
       );
       assert.ok(daemonOut.includes("Answered peer question"));
@@ -742,8 +742,8 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
       const answeredPeer = state1.messages.find((m) => m.id === peerQ.json.message.id);
       assert.equal(answeredPeer.status, "answered");
       assert.ok(
-        answeredPeer.reply.includes("EU_VAT_RATE = 0.19"),
-        `Expected live disk VAT constant in peer reply, got: ${answeredPeer.reply}`
+        answeredPeer.reply.includes("MAX_NOTE_TAGS = 8"),
+        `Expected live disk tag limit constant in peer reply, got: ${answeredPeer.reply}`
       );
 
       // Wipe the Brain to empty while .baton/state.json still exists on disk ->
@@ -751,7 +751,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
       await apiPost("/api/reset", { seedProfile: "empty" });
       const recoveryOut = execFileSync(
         process.execPath,
-        [CLI_PATH, "connect", pricingDir, "--url", BASE_URL, "--once"],
+        [CLI_PATH, "connect", notesApiDir, "--url", BASE_URL, "--once"],
         { encoding: "utf8" }
       );
       assert.ok(recoveryOut.includes("re-registering via `baton init`"));
@@ -759,8 +759,8 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
 
       const stateAfterRecovery = (await apiGet("/api/state")).json;
       assert.ok(
-        stateAfterRecovery.nodes.some((n) => n.id === "pricing-api"),
-        "pricing-api must be automatically restored onto the Brain after reset"
+        stateAfterRecovery.nodes.some((n) => n.id === "notes-api"),
+        "notes-api must be automatically restored onto the Brain after reset"
       );
     } finally {
       fs.rmSync(collabRoot, { recursive: true, force: true });

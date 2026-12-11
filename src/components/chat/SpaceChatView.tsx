@@ -586,8 +586,8 @@ export function SpaceChatView({
                 text: "@Claude Code What files own token issuance and what exact JWT claims are exposed right now?",
               },
               {
-                label: "Ask @Cursor about Checkout contracts",
-                text: "@Cursor Confirm the latest Checkout exposed contracts and active dead-end guardrails.",
+                label: "Ask @Cursor about Sync Engine contracts",
+                text: "@Cursor Confirm the latest Realtime Sync Engine exposed contracts and active dead-end guardrails.",
               },
               {
                 label: "Ask @Baton Brain for PM Rules status",

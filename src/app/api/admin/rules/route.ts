@@ -8,7 +8,7 @@
  *   constraints as well as updating the workspace `globalGoal`. Every mutation
  *   monotonically increments `GlobalContext.contextVersion`, transitions all
  *   connected pods to `status: "rule_update"`, posts a `rule_broadcast` peer
- *   message, mirrors the announcement into both `#space-checkout` and
+ *   message, mirrors the announcement into both `#space-core` and
  *   `#space-brain`, and logs a `rule_updated` activity event in one atomic
  *   SQLite transaction.
  *
@@ -235,7 +235,7 @@ export async function POST(req: NextRequest) {
     };
 
     // 5. Atomically persist context, flip all pod statuses, record peer broadcast,
-    //    mirror highlighted rule notices into both `#space-checkout` and `#space-brain`,
+    //    mirror highlighted rule notices into both `#space-core` and `#space-brain`,
     //    and log the `rule_updated` activity event.
     runInTransaction(() => {
       saveGlobalContext(updatedCtx);
@@ -245,7 +245,7 @@ export async function POST(req: NextRequest) {
       savePeerMessage(broadcastMessage);
       saveChatMessage({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "brain",
         authorName: "Baton Brain",
         agentKind: "brain",

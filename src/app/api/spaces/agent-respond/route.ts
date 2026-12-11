@@ -13,7 +13,7 @@
  *     - marks the latest open `PeerMessage` addressed to that pod `"answered"`
  *       so its MCP inbox stays clean;
  *     - saves the reply either as a `ChatReply` in `parentMsg`'s thread or as
- *       a top-level `ChatMessage` in `spaceId` (default `"space-checkout"`);
+ *       a top-level `ChatMessage` in `spaceId` (default `"space-core"`);
  *     - appends a `peer_reply` activity event.
  *
  * HTTP CONTRACT / EXPORTS:
@@ -254,14 +254,14 @@ export async function POST(req: NextRequest) {
         };
         saveChatReply(savedReply);
       } else {
-        // Standalone message mode: post directly into the requested Space (defaults to `#space-checkout`).
+        // Standalone message mode: post directly into the requested Space (defaults to `#space-core`).
         savedMessageId = `cmsg-${crypto.randomBytes(4).toString("hex")}`;
         saveChatMessage({
           id: savedMessageId,
           spaceId:
             typeof body.spaceId === "string" && body.spaceId.trim()
               ? body.spaceId.trim()
-              : "space-checkout",
+              : "space-core",
           authorType: "agent",
           authorName: shortAgent,
           authorRole: targetNode.humanOwner,

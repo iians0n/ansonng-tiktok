@@ -233,7 +233,7 @@ export type SpaceKind = "channel" | "brain" | "handoff";
  * Collaborative workspace channel persisted in the `spaces` SQLite table.
  */
 export interface Space {
-  /** Unique Space identifier (e.g. `"space-checkout"`, `"space-brain"`). */
+  /** Unique Space identifier (e.g. `"space-core"`, `"space-brain"`). */
   id: string;
   /** Channel display name shown in the sidebar and header. */
   name: string;

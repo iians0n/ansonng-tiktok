@@ -263,7 +263,7 @@ function getDb(): Database.Database {
     .get() as { count: number };
 
   if (row.count === 0) {
-    // Brand-new database: load the full 5-pod PulseCommerce baseline
+    // Brand-new database: load the full 5-pod Atlas Open Notes baseline
     seedDatabase(db, "real_repos");
   } else {
     // Existing pre-Spaces DB: backfill default Spaces & chat messages non-destructively

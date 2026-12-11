@@ -102,20 +102,20 @@ const ONBOARD_TABS: Record<
       { text: '← { "status": "SYNCED_AND_ACKED", "pmRuleVersion": 4,', tone: "green" },
       { text: '    "recentSpaceMessages": [ "@Claude Code confirm tenant_region claim?" ],', tone: "blue" },
       { text: '    "openPeerInboxQuestions": 1 }', tone: "blue" },
-      { text: '→ Claude Code calls MCP: baton_post_space_message({ spaceId: "space-checkout",', tone: "cmd" },
+      { text: '→ Claude Code calls MCP: baton_post_space_message({ spaceId: "space-core",', tone: "cmd" },
       { text: '    body: "Confirmed in jwt-issuer.ts: key is `tenant_region` (RS256)." })', tone: "green" },
     ],
   },
   peer: {
     label: "3. Cross-user peer Q&A",
-    cmd: 'baton_ask_peer({ fromNodeId: "checkout-engine", toNodeId: "auth-service" })',
+    cmd: 'baton_ask_peer({ fromNodeId: "sync-engine", toNodeId: "auth-service" })',
     note: "Two different human+agent pairs talk live in Spaces without waiting on Slack.",
     lines: [
       { text: "/* Priya's Cursor asks Maya's Claude Code directly through Baton */", tone: "dim" },
       { text: '→ baton_ask_peer({ toNodeId: "auth-service", subject: "EU JWT claim?" })', tone: "blue" },
       { text: "/* Maya's Claude Code reads real jwt-issuer.ts & replies live */", tone: "dim" },
       { text: '→ baton_reply_peer({ reply: "Use `tenant_region` (us-east-1 | eu-central-1)." })', tone: "green" },
-      { text: "★ Reply appears automatically in #Checkout & Auth + Priya's next MCP sync.", tone: "amber" },
+      { text: "★ Reply appears automatically in #Core & Auth + Priya's next MCP sync.", tone: "amber" },
     ],
   },
 };
@@ -298,7 +298,7 @@ export function LandingPage() {
                     <span className="w-2 h-2 rounded-full bg-[#2563EB] absolute top-0.5 left-0.5" />
                     <span className="w-2 h-2 rounded-full bg-[#D97757] absolute bottom-0.5 right-0.5" />
                   </span>
-                  <span className="truncate">Checkout &amp; Auth</span>
+                  <span className="truncate">Core &amp; Auth</span>
                 </div>
                 <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl text-[12px] font-medium text-[#52525B]">
                   <AgentAvatar name="Baton Brain" type="brain" size="xs" />
@@ -331,7 +331,7 @@ export function LandingPage() {
                 <div>
                   <div className="flex items-baseline gap-2">
                     <span className="text-[14px] font-semibold text-[#111114]">
-                      Checkout &amp; Auth
+                      Core &amp; Auth
                     </span>
                     <span className="text-[11px] text-[#9898A3]">Team</span>
                   </div>
@@ -359,7 +359,7 @@ export function LandingPage() {
                       <span className="text-[#9898A3]">09:00</span>
                     </div>
                     <div className="rounded-2xl bg-[#F4F4F5] px-3.5 py-2.5 leading-relaxed">
-                      Wiring EU checkout in parallel.{" "}
+                      Wiring EU sync in parallel.{" "}
                       <MentionChip label="Baton Brain" /> My{" "}
                       <MentionChip label="Cursor" /> has the branch. Can you sync
                       Auth&apos;s JWT claim?
@@ -427,10 +427,10 @@ export function LandingPage() {
                       </div>
                       <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] px-3.5 py-2.5 leading-relaxed">
                         <strong>&lt;30s Release Handoff Ready:</strong> Locked
-                        Redis Lua stock locks +{" "}
+                        Redis Lua revision locks +{" "}
                         <code className="font-mono text-[11px]">tenant_region</code>{" "}
                         JWT claim. <strong>DO NOT REPEAT:</strong> Direct SQL
-                        joins to Payment Ledger.
+                        joins to Search Indexer.
                       </div>
                     </div>
                   </div>
@@ -445,7 +445,7 @@ export function LandingPage() {
                       </div>
                       <div className="rounded-2xl bg-[#F4F4F5] px-3.5 py-2.5 leading-relaxed">
                         Wired <code className="font-mono text-[11px] bg-black/[0.05] px-1 rounded">tenant_region</code>{" "}
-                        validation from Auth&apos;s live MCP contract. Checkout
+                        validation from Auth&apos;s live MCP contract. Sync
                         tests pass: 24/24.
                       </div>
                     </div>
@@ -561,7 +561,7 @@ export function LandingPage() {
             Run one command. Humans never run CLI syncs again.
           </h2>
           <p className="text-sm text-[#52525B]">
-            No desktop installer, no cloud compute billing, no memorizing flags.{" "}
+            No desktop installer, no cloud compute setup, no memorizing flags.{" "}
             <code className="font-mono text-[#111114] bg-[#F4F4F5] px-1.5 py-0.5 rounded">
               baton init .
             </code>{" "}

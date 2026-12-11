@@ -238,7 +238,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
 
     // 4. Mention @Claude Code in Space -> POST /api/spaces/agent-respond produces a real codebase/contract-grounded answer
     const askAuth = await apiPost("/api/spaces/messages", {
-      spaceId: "space-checkout",
+      spaceId: "space-core",
       authorType: "human",
       authorName: "Priya Nair",
       body: "@Claude Code Which files own JWT issuance and what claims are exposed?",
@@ -370,7 +370,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
     try {
       fs.writeFileSync(
         path.join(repoDir, "package.json"),
-        JSON.stringify({ name: "billing-pod", version: "1.0.0" })
+        JSON.stringify({ name: "notes-pod", version: "1.0.0" })
       );
       fs.writeFileSync(
         path.join(repoDir, "CLAUDE.md"),
@@ -387,15 +387,15 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       );
       fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
       fs.writeFileSync(
-        path.join(repoDir, "src", "invoice.ts"),
+        path.join(repoDir, "src", "notes.ts"),
         [
-          "// @contract: POST /v1/invoices accepts { orderId, currency, totalCents }",
-          "// @ruled-out: Synchronous PDF generation inside HTTP checkout request — 900ms latency",
+          "// @contract: POST /v1/notes accepts { docId, title, tags }",
+          "// @ruled-out: Synchronous PDF export inside HTTP sync request — 900ms latency",
           "export const ok = true;",
         ].join("\n")
       );
       execSync(
-        'git init -b main -q && git config user.name "Jordan Lee" && git config user.email "jordan@example.com" && git add -A && git commit -q -m "feat: add invoice service"',
+        'git init -b main -q && git config user.name "Jordan Lee" && git config user.email "jordan@example.com" && git add -A && git commit -q -m "feat: add notes service"',
         { cwd: repoDir }
       );
 
@@ -429,7 +429,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.ok(pod, "Onboarded pod must appear in Brain state");
       assert.equal(pod.status, "active");
       assert.ok(
-        pod.exposedContracts.some((c) => c.includes("POST /v1/invoices"))
+        pod.exposedContracts.some((c) => c.includes("POST /v1/notes"))
       );
       assert.ok(
         json.chatMessages.some(
@@ -524,7 +524,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.equal(podsJson.pmRulesVersion, 5);
       assert.equal(podsJson.parallelPods.length, 5);
 
-      // 3. Checkout agent calls baton_sync_context -> auto-ACKs PM Rules v5!
+      // 3. Sync Engine agent calls baton_sync_context -> auto-ACKs PM Rules v5!
       sendRpc({
         jsonrpc: "2.0",
         id: 4,
@@ -532,8 +532,8 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
         params: {
           name: "baton_sync_context",
           arguments: {
-            nodeId: "checkout-engine",
-            currentTask: "Implementing EU regional tax split in checkout",
+            nodeId: "sync-engine",
+            currentTask: "Implementing EU regional shard routing in sync engine",
           },
         },
       });
@@ -541,7 +541,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.ok(syncRes.result.content[0].text.includes('"ackedNewRules": true'));
       assert.ok(syncRes.result.content[0].text.includes('"pmRuleVersion": 5'));
 
-      // 4. Checkout agent calls baton_ask_peer -> asks Payment Ledger live!
+      // 4. Sync Engine agent calls baton_ask_peer -> asks Search Indexer live!
       sendRpc({
         jsonrpc: "2.0",
         id: 5,
@@ -549,10 +549,10 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
         params: {
           name: "baton_ask_peer",
           arguments: {
-            fromNodeId: "checkout-engine",
-            toNodeId: "payment-ledger",
-            subject: "Does /v1/ledger/capture accept X-Tenant-Region header?",
-            body: "Need confirmation before wiring EU checkout capture calls.",
+            fromNodeId: "sync-engine",
+            toNodeId: "search-indexer",
+            subject: "Does /v1/index/upsert accept X-Tenant-Region header?",
+            body: "Need confirmation before wiring EU sync index upsert calls.",
           },
         },
       });
@@ -561,20 +561,20 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       assert.equal(askJson.status, "SENT_TO_PEER_RELAY");
       const msgId = askJson.messageId;
 
-      // 5. Payment Ledger agent calls baton_sync_context -> sees Checkout's open question in inbox!
+      // 5. Search Indexer agent calls baton_sync_context -> sees Sync Engine's open question in inbox!
       sendRpc({
         jsonrpc: "2.0",
         id: 6,
         method: "tools/call",
         params: {
           name: "baton_sync_context",
-          arguments: { nodeId: "payment-ledger" },
+          arguments: { nodeId: "search-indexer" },
         },
       });
-      const ledgerSyncRes = await waitForId(6);
-      assert.ok(ledgerSyncRes.result.content[0].text.includes(msgId));
+      const indexerSyncRes = await waitForId(6);
+      assert.ok(indexerSyncRes.result.content[0].text.includes(msgId));
 
-      // 6. Payment Ledger agent answers autonomously via baton_reply_peer!
+      // 6. Search Indexer agent answers autonomously via baton_reply_peer!
       sendRpc({
         jsonrpc: "2.0",
         id: 7,
@@ -585,9 +585,9 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
             messageId: msgId,
             reply:
               "Yes — pass X-Tenant-Region ('eu-central-1' | 'us-east-1') alongside Idempotency-Key.",
-            repliedBy: "Codex CLI (MCP) • Payment Ledger",
+            repliedBy: "Codex CLI (MCP) • Search Indexer",
             exposedContract:
-              "POST /v1/ledger/capture accepts X-Tenant-Region header",
+              "POST /v1/index/upsert accepts X-Tenant-Region header",
           },
         },
       });
@@ -595,24 +595,24 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       const replyJson = JSON.parse(replyRes.result.content[0].text);
       assert.equal(replyJson.status, "ANSWERED");
 
-      // 7. Checkout agent calls baton_sync_context -> receives Ledger's live answer!
+      // 7. Sync Engine agent calls baton_sync_context -> receives Search Indexer's live answer!
       sendRpc({
         jsonrpc: "2.0",
         id: 8,
         method: "tools/call",
         params: {
           name: "baton_sync_context",
-          arguments: { nodeId: "checkout-engine" },
+          arguments: { nodeId: "sync-engine" },
         },
       });
-      const checkoutSync2 = await waitForId(8);
+      const syncEngineSync2 = await waitForId(8);
       assert.ok(
-        checkoutSync2.result.content[0].text.includes(
+        syncEngineSync2.result.content[0].text.includes(
           "pass X-Tenant-Region ('eu-central-1' | 'us-east-1')"
         )
       );
 
-      // 8. Checkout agent calls baton_publish_update -> publishes ADR & contract live
+      // 8. Sync Engine agent calls baton_publish_update -> publishes ADR & contract live
       sendRpc({
         jsonrpc: "2.0",
         id: 9,
@@ -620,15 +620,15 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
         params: {
           name: "baton_publish_update",
           arguments: {
-            nodeId: "checkout-engine",
-            currentTask: "Finished EU regional header forwarding to Ledger",
+            nodeId: "sync-engine",
+            currentTask: "Finished EU regional header forwarding to Search Indexer",
             exposedContract:
-              "POST /v1/checkout forwards X-Tenant-Region to Ledger",
+              "POST /v1/sync/commit forwards X-Tenant-Region to Search Indexer",
             newAdr: {
-              title: "Regional Capture Header Forwarding",
+              title: "Regional Index Header Forwarding",
               decision:
-                "Forward verified X-Tenant-Region from JWT to Payment Ledger capture.",
-              rationale: "Confirmed with Payment Ledger pod via Baton Peer Relay.",
+                "Forward verified X-Tenant-Region from JWT to Search Indexer upsert.",
+              rationale: "Confirmed with Search Indexer pod via Baton Peer Relay.",
             },
           },
         },
@@ -644,9 +644,9 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
         params: {
           name: "baton_log_dead_end",
           arguments: {
-            nodeId: "checkout-engine",
-            approach: "Caching Stripe payment intents in browser sessionStorage",
-            reasonRejected: "Failed PCI compliance review",
+            nodeId: "sync-engine",
+            approach: "Caching raw CRDT snapshots in browser sessionStorage",
+            reasonRejected: "Exceeded 5MB quota on multi-document workspaces",
             author: "Cursor Composer (MCP)",
           },
         },
@@ -659,7 +659,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
         method: "tools/call",
         params: {
           name: "baton_get_handoff",
-          arguments: { nodeId: "checkout-engine", mode: "replay" },
+          arguments: { nodeId: "sync-engine", mode: "replay" },
         },
       });
       const handoffRes = await waitForId(11);
@@ -671,7 +671,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       // 10. Real bidirectional Web Space <-> Stdio MCP loop:
       // Human mentions @Claude Code in Space -> MCP baton_sync_context receives unreadSpaceMentions -> MCP baton_post_space_message replies directly into that exact thread!
       const mentionMsg = await apiPost("/api/spaces/messages", {
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "human",
         authorName: "Priya Nair",
         body: "@Claude Code Please verify JWKS overlap window from local repo.",
@@ -777,7 +777,7 @@ describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
       );
 
       const askMsg = await apiPost("/api/spaces/messages", {
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "human",
         authorName: "Priya Nair",
         body: "@Session Vault What value is MAX_SESSION_TTL in store.ts right now?",

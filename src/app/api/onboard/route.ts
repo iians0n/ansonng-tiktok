@@ -8,7 +8,7 @@
  *   an architectural summary, ADRs, exposed contracts, ruled-out approaches,
  *   and cross-pod dependencies (via Live LLM or deterministic replay), then
  *   non-destructively merges and persists the resulting `DomainNode` in SQLite,
- *   announces the connection in `#space-checkout`, logs an `onboard` activity
+ *   announces the connection in `#space-core`, logs an `onboard` activity
  *   event, and returns rendered `.baton/CURRENT_CONTEXT.md` markdown.
  *
  * HTTP CONTRACT / EXPORTS:
@@ -377,7 +377,7 @@ export async function POST(req: NextRequest) {
       const lowerAgent = shortAgent.toLowerCase();
       saveChatMessage({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "agent",
         authorName: shortAgent,
         authorRole: node.humanOwner,

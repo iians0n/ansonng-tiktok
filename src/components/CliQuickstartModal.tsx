@@ -373,7 +373,7 @@ export function CliQuickstartModal({
                       </code>{" "}
                       &amp;{" "}
                       <code className="font-mono text-[#1E40AF]">
-                        checkout-notifier
+                        realtime-notifier
                       </code>
                       ), writes{" "}
                       <code className="font-mono text-[#1E40AF]">
@@ -427,7 +427,7 @@ export function CliQuickstartModal({
                       required
                       value={repoPath}
                       onChange={(e) => setRepoPath(e.target.value)}
-                      placeholder="/Users/you/projects/payments-api"
+                      placeholder="/Users/you/projects/notes-api"
                       className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs font-mono text-[#111114] focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>

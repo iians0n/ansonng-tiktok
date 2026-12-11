@@ -7,7 +7,7 @@
  *   `GET` lists recent peer messages (optionally filtered to a specific
  *   `nodeId` plus `"all"` broadcasts). `POST` sends a direct question or
  *   broadcast notice from one pod to another (or `"all"`), atomically saves
- *   the `PeerMessage`, mirrors an `@mention` message into `#space-checkout`,
+ *   the `PeerMessage`, mirrors an `@mention` message into `#space-core`,
  *   flags the recipient pod with `needs_input` (without overwriting a stale
  *   `rule_update` status), and logs a `peer_question` activity event.
  *
@@ -27,7 +27,7 @@
  *
  * WHEN TO TOUCH THIS FILE:
  *   - Adding new `PeerMessageKind` routing rules, changing how peer questions
- *     mirror into `#space-checkout`, or adjusting recipient pod status flags.
+ *     mirror into `#space-core`, or adjusting recipient pod status flags.
  *
  * WHEN NOT TO TOUCH THIS FILE:
  *   - Answering an existing peer question — use
@@ -207,7 +207,7 @@ export async function POST(req: NextRequest) {
       createdAt: now,
     };
 
-    // 4. Atomically save the peer message, mirror it into `#space-checkout`, flag target pod, and log activity.
+    // 4. Atomically save the peer message, mirror it into `#space-core`, flag target pod, and log activity.
     runInTransaction(() => {
       savePeerMessage(msg);
 
@@ -218,7 +218,7 @@ export async function POST(req: NextRequest) {
       const fromAgentLower = fromNode.activeAgent.toLowerCase();
       saveChatMessage({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
-        spaceId: "space-checkout",
+        spaceId: "space-core",
         authorType: "agent",
         authorName: fromNode.activeAgent.replace(/\s*\(MCP\)$/i, ""),
         authorRole: fromNode.humanOwner,

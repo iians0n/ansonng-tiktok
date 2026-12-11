@@ -286,7 +286,7 @@ export async function POST(req: NextRequest) {
 
     // Provide a brief ambient feed of the last 8 messages from the primary team Space.
     const recentSpaceMessages = allSpaceMsgs
-      .filter((m) => m.spaceId === "space-checkout")
+      .filter((m) => m.spaceId === "space-core")
       .slice(-8)
       .map((m) => ({
         id: m.id,
