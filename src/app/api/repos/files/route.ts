@@ -42,12 +42,29 @@
  * ============================================================================
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getDomainNode } from "@/lib/db";
 import { listSafeRepoFiles, readSafeRepoFile } from "@/lib/repo-reader";
 
 // Never cache live disk inspection responses.
 export const dynamic = "force-dynamic";
+
+/** In hosted cloud mode (`BATON_CLOUD_MODE=1`), restrict disk reads strictly to sandboxed `/tmp/baton-demo`. */
+function isAllowedDiskPathInCloud(repoPath: string): boolean {
+  const cloudMode =
+    process.env.BATON_CLOUD_MODE === "1" ||
+    process.env.BATON_CLOUD_MODE === "true";
+  if (!cloudMode) return true;
+  try {
+    const demoRoot = fs.realpathSync("/tmp/baton-demo");
+    const target = fs.realpathSync(repoPath);
+    return target === demoRoot || target.startsWith(`${demoRoot}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * GET /api/repos/files?nodeId=<id>[&path=<relPath>]
@@ -76,8 +93,9 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 3. Graceful fallback for remote/seeded pods without a bound local `repoPath`.
-    if (!node.repoPath) {
+    // 3. Graceful fallback for remote/seeded pods without a bound local `repoPath`
+    //    (or non-sandboxed paths when running in hosted cloud mode).
+    if (!node.repoPath || !isAllowedDiskPathInCloud(node.repoPath)) {
       return NextResponse.json({
         nodeId: node.id,
         connectedOnDisk: false,

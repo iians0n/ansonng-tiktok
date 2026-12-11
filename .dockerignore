@@ -1,0 +1,11 @@
+node_modules
+.next
+data
+.git
+.gitignore
+.DS_Store
+.env
+.env.*
+docs/*.mp4
+tests
+*.log

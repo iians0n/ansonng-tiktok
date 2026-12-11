@@ -416,7 +416,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 2b. Single local repo branch: require non-empty `repoPath`.
+    // 2b. Single local repo branch: disabled in cloud deployments so public visitors
+    // cannot scan or write arbitrary folders on the hosted container filesystem.
+    const cloudMode =
+      process.env.BATON_CLOUD_MODE === "1" ||
+      process.env.BATON_CLOUD_MODE === "true";
+    if (cloudMode) {
+      return NextResponse.json(
+        {
+          error:
+            `Direct server-folder paths are disabled in hosted cloud mode. Connect your own local repository from your terminal with: baton init . --url ${origin} (or click "Try with 2 Real Local Repos").`,
+        },
+        { status: 403 }
+      );
+    }
+
+    // Require non-empty `repoPath`.
     if (
       !body ||
       typeof body.repoPath !== "string" ||
