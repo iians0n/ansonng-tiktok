@@ -32,6 +32,8 @@
 
 ## Documentation & Architecture
 
+- **Review the demo:** [Reviewer walkthrough](docs/REVIEWER_WALKTHROUGH.md) — what to try, how the handoff travels through the code, and what the tests prove.
+
 - **Codebase Architecture & Ownership Guide:** [`docs/CODEBASE_GUIDE.md`](docs/CODEBASE_GUIDE.md) — file-by-file map of what every file handles, when to touch it, when NOT to touch it, and security invariants (every source file also contains its own top-of-file guide and detailed inline comments).
 - **Testing & Regression Guide:** [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) — breakdown of the automated suites (functionality, security, edge cases, protocol resilience, and regressions) and expected output.
 
