@@ -500,7 +500,8 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
     const stateRes = await apiGet("/api/state");
     assert.equal(stateRes.status, 200);
     assert.equal(stateRes.json.nodes.length, 0);
-    assert.equal(stateRes.json.spaces.length, 2, "Clean Slate keeps the 2 pinned Spaces (Core & Auth + Baton Brain)");
+    assert.equal(stateRes.json.spaces.length, 2, "Clean Slate keeps the 2 pinned channels (General + Baton Brain)");
+    assert.equal(stateRes.json.spaces[0].name, "General");
     assert.ok(stateRes.json.mermaidDiagram.startsWith("flowchart TD"));
 
     // Agent respond returns honest 404 when 0 pods are connected
