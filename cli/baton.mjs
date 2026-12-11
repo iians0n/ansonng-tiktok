@@ -263,6 +263,7 @@ ${ANSI.bold}Optional Utilities:${ANSI.reset}
 
 ${ANSI.bold}Common Options:${ANSI.reset}
   --url <url>          Orchestrator Brain URL (default: http://localhost:3000)
+  --token <passcode>   Workspace passcode when Brain enables BATON_ACCESS_TOKEN (or env BATON_TOKEN)
   --node <id>          Override detected pod node ID
   --agent <name>       Active coding agent label (default: "Claude Code (MCP)")
   --owner <name>       Override git user.name
@@ -302,6 +303,7 @@ function parseCli(argv) {
     command,
     positionals: [],
     serverUrl: process.env.BATON_URL || "",
+    authToken: process.env.BATON_TOKEN || "",
     mode: "auto",
     activeAgent: "Claude Code (MCP)",
     ownerOverride: null,
@@ -326,6 +328,8 @@ function parseCli(argv) {
       opts.help = true;
     } else if (arg === "--url" && rest[i + 1]) {
       opts.serverUrl = rest[++i].replace(/\/+$/, "");
+    } else if (arg === "--token" && rest[i + 1]) {
+      opts.authToken = rest[++i].trim();
     } else if (arg === "--mode" && rest[i + 1]) {
       opts.mode = rest[++i];
     } else if (arg === "--live") {
@@ -401,6 +405,9 @@ function readLocalState(targetDir) {
   }
 }
 
+/** Active Bearer token attached to outbound Baton Brain HTTP calls when configured. */
+let activeAuthToken = "";
+
 /**
  * Resolves `(targetDir, localState, serverUrl, nodeId)` by combining explicit CLI
  * flags, `.baton/state.json`, `BATON_URL`, and `process.cwd()` defaults.
@@ -416,6 +423,12 @@ function resolveTargetAndServer(opts, positionalIndex = 0) {
     process.env.BATON_URL ||
     "http://localhost:3000"
   ).replace(/\/+$/, "");
+  activeAuthToken = (
+    opts.authToken ||
+    localState?.authToken ||
+    process.env.BATON_TOKEN ||
+    ""
+  ).trim();
   const nodeId =
     opts.nodeId || localState?.nodeId || slugify(path.basename(targetDir));
   return { targetDir, localState, serverUrl, nodeId };
@@ -544,9 +557,13 @@ function upsertMcpJsonConfig(filePath, serverUrl) {
       ? { ...existing.mcpServers }
       : {};
 
+  const mcpArgs = [MCP_SERVER_SCRIPT, "--url", serverUrl];
+  if (activeAuthToken) {
+    mcpArgs.push("--token", activeAuthToken);
+  }
   mcpServers.baton = {
     command: "node",
-    args: [MCP_SERVER_SCRIPT, "--url", serverUrl],
+    args: mcpArgs,
   };
 
   const next = {
@@ -587,6 +604,7 @@ function installLocalSkillAndMcp(
     nodeId: node.id,
     name: node.name,
     serverUrl,
+    ...(activeAuthToken ? { authToken: activeAuthToken } : {}),
     status: node.status,
     ackedContextVersion: node.ackedContextVersion,
     contextVersion: globalContext.contextVersion,
@@ -885,10 +903,15 @@ function extractRecentCommits(rootDir) {
  * error message and exiting with code 1 on network failure or non-2xx responses.
  */
 async function fetchJsonOrExit(url, init = {}) {
+  const headers = { ...(init.headers || {}) };
+  if (activeAuthToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${activeAuthToken}`;
+  }
   let response;
   try {
     response = await fetch(url, {
       ...init,
+      headers,
       signal: AbortSignal.timeout(30_000),
     });
   } catch {
@@ -946,12 +969,19 @@ async function runInit(opts) {
     process.exit(1);
   }
 
+  const priorState = readLocalState(targetDir);
   const serverUrl = (
     opts.serverUrl ||
-    readLocalState(targetDir)?.serverUrl ||
+    priorState?.serverUrl ||
     process.env.BATON_URL ||
     "http://localhost:3000"
   ).replace(/\/+$/, "");
+  activeAuthToken = (
+    opts.authToken ||
+    priorState?.authToken ||
+    process.env.BATON_TOKEN ||
+    ""
+  ).trim();
 
   const repoName = path.basename(targetDir);
   const owner =
@@ -1087,9 +1117,12 @@ async function runConnect(opts) {
   } else {
     // Check if the pod exists on the server (e.g. after workspace reset); re-init automatically if 404
     try {
+      const probeHeaders = activeAuthToken
+        ? { Authorization: `Bearer ${activeAuthToken}` }
+        : {};
       const probe = await fetch(
         `${serverUrl}/api/context/${encodeURIComponent(nodeId)}`,
-        { signal: AbortSignal.timeout(8_000) }
+        { headers: probeHeaders, signal: AbortSignal.timeout(8_000) }
       );
       if (probe.status === 404) {
         console.log(
@@ -1424,12 +1457,15 @@ function runMcpConfig(opts) {
     process.env.BATON_URL ||
     "http://localhost:3000"
   ).replace(/\/+$/, "");
+  const token = (opts.authToken || process.env.BATON_TOKEN || "").trim();
+  const args = [MCP_SERVER_SCRIPT, "--url", serverUrl];
+  if (token) args.push("--token", token);
 
   const config = {
     mcpServers: {
       baton: {
         command: "node",
-        args: [MCP_SERVER_SCRIPT, "--url", serverUrl],
+        args,
       },
     },
   };

@@ -73,6 +73,23 @@ function parseServerUrl(argv) {
 }
 
 /**
+ * Resolves an optional workspace passcode from `--token <passcode>` CLI args or
+ * `BATON_TOKEN` environment variable (used when the Brain sets `BATON_ACCESS_TOKEN`).
+ */
+function parseAuthToken(argv) {
+  let token = process.env.BATON_TOKEN || "";
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--token" && argv[i + 1]) {
+      token = argv[++i];
+    }
+  }
+  return token.trim();
+}
+
+/** Active Bearer token attached to outbound Baton Brain HTTP calls when configured. */
+let activeAuthToken = "";
+
+/**
  * Complete catalog of 8 MCP tools returned by `tools/list`.
  * Descriptions double as behavioral instructions for autonomous coding agents.
  */
@@ -341,8 +358,13 @@ const TOOLS = [
  * timeout and surfacing structured API error messages cleanly back to the agent.
  */
 async function fetchJson(url, init = {}) {
+  const headers = { ...(init.headers || {}) };
+  if (activeAuthToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${activeAuthToken}`;
+  }
   const res = await fetch(url, {
     ...init,
+    headers,
     signal: AbortSignal.timeout(25_000),
   });
   const text = await res.text();
@@ -711,6 +733,7 @@ async function executeTool(serverUrl, name, args = {}) {
  */
 export function startMcpServer(argv = process.argv.slice(2)) {
   const serverUrl = parseServerUrl(argv);
+  activeAuthToken = parseAuthToken(argv);
 
   /** Writes a single newline-delimited JSON-RPC 2.0 response frame to stdout. */
   function writeMessage(msg) {
