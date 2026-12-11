@@ -179,6 +179,9 @@ export function LandingPage() {
             <a href="#features" className="hover:text-[#111114] transition-colors">
               Capabilities
             </a>
+            <Link href="/docs" className="hover:text-[#111114] transition-colors">
+              Docs
+            </Link>
           </nav>
 
           <div className="flex items-center gap-2.5">
@@ -722,6 +725,9 @@ export function LandingPage() {
             <span>Human + Local Agent Collaboration Hub</span>
           </div>
           <div className="flex items-center gap-4 font-mono">
+            <Link href="/docs" className="hover:text-[#111114]">
+              /docs
+            </Link>
             <Link href="/dashboard" className="hover:text-[#111114]">
               /dashboard
             </Link>

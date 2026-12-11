@@ -46,6 +46,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
+  BookOpen,
   ChevronDown,
   Cpu,
   FileCode2,
@@ -231,6 +232,17 @@ export function SpacesSidebar({
           >
             <Cpu className="w-[18px] h-[18px]" />
           </button>
+
+          <Link
+            href="/docs"
+            target="_blank"
+            rel="noreferrer"
+            title="Baton Docs & Real-Project Playbook"
+            aria-label="Baton Docs and Playbook"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-[#6E6E77] hover:bg-black/[0.04] hover:text-[#00A8A3] transition-colors"
+          >
+            <BookOpen className="w-[18px] h-[18px]" />
+          </Link>
         </div>
 
         {/* Bottom Active Human Persona Switcher & Popover */}

@@ -63,6 +63,12 @@ describe("Baton Passcode Gate & Cloud-Mode Security Suite", () => {
     const landingHtml = await landing.text();
     assert.ok(landingHtml.includes("Launch Live Orchestrator Hub"));
 
+    const docs = await fetch(`${BASE_URL}/docs`);
+    assert.equal(docs.status, 200);
+    const docsHtml = await docs.text();
+    assert.ok(docsHtml.includes("Everything Baton Can Do"));
+    assert.ok(docsHtml.includes("baton_sync_context"));
+
     const health = await fetch(`${BASE_URL}/api/health`);
     assert.equal(health.status, 200);
     const healthJson = await health.json();
