@@ -1,73 +1,92 @@
-# ⚡ Baton — Human + Local Agent Collaboration Hub
+# Baton
 
-**Baton** is a real, working 4-pane Human + Local Agent collaboration workspace (`Baton Channels` · `Messages & Threads` · `Context & Handoff` · `Members`) backed by **clean zero-demo-data quick onboarding**, **real local disk repository binding**, a **live `baton connect` daemon**, an **autonomous 10-tool stdio MCP server**, optional **real local CLI (`claude` / `codex` / `gemini`) & Live LLM execution**, **explicit PM / Admin Global Rules**, and **`<30s` Dual-Mode Handoffs**.
+Baton gives developers and their coding agents a shared place to ask another team for context, record a decision, and hand work over without replaying the whole conversation. A **pod** is a person, their agent, and the repo or area of code they own.
 
----
+**Start here:** [Run Baton](#quick-start) · [Follow a request through the app](#architecture) · [Find a file](docs/CODEBASE_GUIDE.md) · [Walk through the demo](docs/REVIEWER_WALKTHROUGH.md)
 
-## Core Capabilities
+## The problem
 
-1. **Clean Quick Onboarding & Configuration by Default (`/dashboard`)**
-   - Fresh workspaces boot on a spotless **Clean Onboarding Slate** (`General` + `Baton Brain`, `0/0 · v1` — zero pre-loaded demo clutter).
-   - Displays an inline **Quick Onboarding & Configuration** panel right in `# General`:
-     - **Detected Local CLIs:** Live detection pills for installed `claude`, `codex`, and `gemini` binaries.
-     - **1-Command Terminal Setup:** Copyable `baton init . --agent "Claude Code"` and `baton connect . --live-cli`.
-     - **Inline Folder Connector:** Connect any local folder on your machine (`Claude Code`, `Gemini`, `Codex`, `Cursor`, or `Antigravity`) directly from the UI.
-     - **Optional Showcase Loaders:** Explicit 1-click buttons to **Try with 2 Real Local Repos** (`/tmp/baton-demo/session-vault` & `realtime-notifier`) or **Load 5-Pod Sample** (`Atlas Open Notes`), switchable anytime from the top-right workspace menu.
+Imagine the backend agent changes a checkout response and mentions it in one thread. Meanwhile, the frontend agent still has yesterday's instructions and starts working against the old shape. Someone coming in later needs to know which decision is current, who owns the follow-up, and what the team already tried. That context gets scattered across chat, issues and agent sessions.
 
-2. **4-Pane Human + Local Agent Chat Workspace**
-   - **Baton Sidebar:** `[⚡] Baton` brand header, pinned/recent channels, inline `+` channel creator, live `MCP Live` pod sync counter, and teammate persona switcher.
-   - **Auto-Reply `@mentions` & Threaded Chat:** Mention `@Baton Brain`, `@Claude Code`, `@Gemini`, `@Codex`, `@Cursor`, `@Antigravity`, or any connected repo pod (`@Session Vault`, `@Realtime Notifier`). With `Auto-reply @agents` ON, agents scan their live files on disk and answer in-thread; toggle `Local CLI` ON to invoke your installed `claude`, `codex`, or `gemini` binary inside that repo.
-   - **Members Tree (`Organization` + `People & Agents`):** Expandable teammates with their paired local coding agents nested underneath, live sync status dots, emerald `disk` badges on filesystem-bound pods, and 1-click `@mention` or Handoff jump.
-   - **Context & Handoff Tab + Live Disk File Inspector:** Browse and read real live files directly from any connected pod's local `repoPath` (protected by strict `realpathSync` path-traversal & symlink-escape containment), rescan on demand, compile `<30s` Human Briefs & copyable Agent Context Payloads, and inspect light-mode **Parallel Pods Graph** and **Mermaid Architecture** views.
+Baton preserves the things the next teammate needs to act: the latest rules, published interfaces, unresolved questions, assigned tasks and decisions not to repeat. The files and commits stay in Git. A human can see how the work was handed over and review what the agents report.
 
-3. **Effortless CLI (`baton init` & `baton connect`) + 10-Tool Stdio MCP Server (`cli/baton-mcp.mjs`)**
-   - `baton init .` scans your repo, merges `.mcp.json` & `.cursor/mcp.json` non-destructively, installs the Autonomous Baton Skill (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/baton.mdc`, `.baton/SKILL.md`), and announces the pod live.
-   - `baton connect . [--live-cli]` stays connected to Baton Brain, automatically rewrites local skill files whenever PM rules bump (`vN`), and auto-answers `@mentions` and peer questions from live disk code or local CLIs.
-   - Autonomous 10-tool stdio MCP server: `baton_sync_context`, `baton_publish_update`, `baton_post_space_message`, `baton_ask_peer`, `baton_reply_peer`, `baton_list_pods`, `baton_log_dead_end`, `baton_get_handoff`, `baton_delegate_task`, and `baton_complete_task`.
+## Quick start
 
-4. **Explicit PM / Admin Global Rules + Dual-Mode Handoff**
-   - PMs add, edit, or retire rules directly in the Brain (`Rules vN`), broadcasting into chat and queueing automatic MCP ACK across every connected pod.
+Requires Git and Node.js 20 or later. No provider key or global CLI install is needed for the offline walkthrough. The [step-by-step setup](docs/SETUP.md) covers first-time access, two disposable pods and optional live agent setup.
 
----
-
-## Documentation & Architecture
-
-- **Review the demo:** [Reviewer walkthrough](docs/REVIEWER_WALKTHROUGH.md) — what to try, how the handoff travels through the code, and what the tests prove.
-
-- **Codebase Architecture & Ownership Guide:** [`docs/CODEBASE_GUIDE.md`](docs/CODEBASE_GUIDE.md) — file-by-file map of what every file handles, when to touch it, when NOT to touch it, and security invariants (every source file also contains its own top-of-file guide and detailed inline comments).
-- **Testing & Regression Guide:** [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) — breakdown of the automated suites (functionality, security, edge cases, protocol resilience, and regressions) and expected output.
-
----
-
-## Quick Start
-
-On a fresh clone with Node.js 20 or later:
-
-```bash
+```sh
+git clone https://github.com/iians0n/ansonng-tiktok.git
+cd ansonng-tiktok
 npm ci
-npm run dev -- --hostname 127.0.0.1
+npm run build
+BATON_DB_PATH="$(mktemp -d)/baton.db" npm start -- --hostname 127.0.0.1 --port 3000
 ```
 
-Open [the workspace](http://127.0.0.1:3000/dashboard). No provider key or global CLI install is needed to inspect the dashboard or load the sample workspace. In the fresh **# General** view, choose **Load 5-Pod Sample** to populate the sample, then open a pod in **Context & Handoff**. Use replay mode for an offline handoff, not as evidence of a live model call.
+1. Open [the dashboard](http://127.0.0.1:3000/dashboard). A new workspace starts with **General** and **Baton Brain**, without sample pods.
+2. In **# General**, choose **Load 5-Pod Sample**, then open a pod in **Context & Handoff** and compile in **Replay** mode.
+3. Compare the **Human Brief** with the **Agent Context Payload**. The first is a short status and next step; the second is a copyable set of file boundaries, constraints, and instructions.
+4. Open **Graph** or **Mermaid** to see the same workspace relationships in two views. For a concrete human → first pod → peer walkthrough, see [Reviewer walkthrough](docs/REVIEWER_WALKTHROUGH.md).
 
-If you want to inspect the CLI without installing it globally, run `npm run baton -- --help`. Only run `baton init` against a disposable repo for an initial demo; it writes agent configuration and context files.
+**Use a fresh or disposable workspace for the sample.** Loading a sample or resetting the workspace replaces the current data. Use a temporary `BATON_DB_PATH` if you already have a workspace you want to keep.
 
-### Run Build, Typecheck & Full Regression Suite
+## Architecture
 
-```bash
-npm run build && npm run typecheck && npm test
+```mermaid
+flowchart LR
+  Browser["Human: dashboard"]
+  Terminal["Developer: Baton CLI / hook"]
+  Agent["Agent: stdio MCP client"]
+  API["Next.js routes"]
+  Runtime["Agent runtime and handoff compiler"]
+  Store[("SQLite workspace state")]
+  Repo["Repo on the server's filesystem"]
+  Provider["Optional: local agent CLI or model API"]
+
+  Browser <-->|"HTTP JSON"| API
+  Terminal <-->|"HTTP JSON"| API
+  Agent <-->|"JSON-RPC over stdio"| Bridge["Baton MCP bridge"]
+  Bridge <-->|"HTTP JSON"| API
+  API <--> Store
+  API --> Runtime
+  Runtime <--> Store
+  API -->|"List or read files"| Repo
+  Runtime -->|"Ground replies in code"| Repo
+  Runtime -.->|"Only when configured and selected"| Provider
 ```
 
-Individual test scripts:
-- `npm run test:core` — 11 core full-stack CLI, Spaces, PM Rules & MCP tests (`tests/baton.test.mjs`)
-- `npm run test:edge` — 11 deep edge-case, symlink-security, MCP framing & daemon recovery tests (`tests/edge-cases.test.mjs`)
-- `npm run test:regression` — runs the full suite, including workspace auth and two-hop collaboration
+- **Browser:** [`BatonApp.tsx`](src/components/BatonApp.tsx) posts messages, runs agents and refreshes `GET /api/state`. Visible tabs poll every two seconds; unchanged snapshots skip a state update.
+- **API and persistence:** [`src/app/api/`](src/app/api/) validates requests and applies workspace changes. [`db.ts`](src/lib/db.ts) stores pods, rules, threads, peer questions, tasks and cached handoffs in SQLite. It also builds the snapshot used by the dashboard and both graph views.
+- **Agents:** [`agent-runtime.ts`](src/lib/agent-runtime.ts) runs a pod turn and records its tool calls. An installed MCP client talks to [`baton-mcp.mjs`](cli/baton-mcp.mjs) over stdio; the bridge forwards supported calls to the same API. The server-side turn uses in-process tool handlers, not a second stdio session.
+- **Repositories and providers:** [`repo-reader.ts`](src/lib/repo-reader.ts) reads from the machine running the server. A path on a remote teammate's laptop does not grant the server access to their disk. [`llm.ts`](src/lib/llm.ts) handles replay, optional live providers and local agent CLI replies. The dashed arrow is optional; the sample works without it.
 
-### Connect a Real Local Repository
+**Read the [architecture walkthrough](docs/ARCHITECTURE.md)** for the message, sync, handoff and diagram-rendering flows, with each step tied to code. The [codebase guide](docs/CODEBASE_GUIDE.md) links to every tracked file without making this page a directory listing.
 
-```bash
-cd /path/to/your-repo
-baton init . --agent "Claude Code"        # 1-time MCP + Skill setup
-baton connect .                           # Optional live background sync & auto-reply bridge
-baton connect . --live-cli                # Same bridge powered by real local claude / codex / gemini CLI
+## Connect a disposable local repo
+
+Run these from the Baton checkout while the dashboard server is running. Replace `/path/to/demo-repo` with a local test folder. For a same-machine test, you can also choose **Try with 2 Real Local Repos** in the dashboard.
+
+```sh
+npm run baton -- --help
+npm run baton -- init /path/to/demo-repo --agent "Claude Code" --dry-run
+npm run baton -- init /path/to/demo-repo --agent "Claude Code"
+npm run baton -- status /path/to/demo-repo
+npm run baton -- connect /path/to/demo-repo --once
 ```
+
+- **Dry run** prints the bounded repo snapshot without registering the pod or writing configuration. **Init** sends that snapshot to the selected Baton server; it writes local context files and, unless opted out, agent instructions, hook and MCP configuration. Review both the snapshot and generated changes before using a real repo.
+- **Connect** without `--once` polls for new rules and inbox work. `--live-cli` requests a supported installed CLI (Claude Code, Codex or Gemini) for replies. Provider setup, sign-in and permissions are separate.
+- **Replay** does not call a live model. **Live handoff** requires a configured provider. **Local CLI** is a separate opt-in route for replies. See [execution modes](docs/ARCHITECTURE.md#execution-modes) before interpreting a demo trace.
+
+## Verify
+
+```sh
+npm run build
+npm run typecheck
+npm test
+```
+
+[Testing guide](docs/TESTING_GUIDE.md) explains what the 29 regression tests cover, including two-pod collaboration, auth, repo boundaries, and the replay fallback. The suite uses isolated local state. A passing offline run is not proof of live-provider execution or a cross-device deployment.
+
+## Deployment boundary
+
+For local trials, bind to loopback as above. If hosting remotely, set `BATON_ACCESS_TOKEN`, use HTTPS, and put `BATON_DB_PATH` on persistent storage. The token gates a shared workspace; the named personas in the UI are not isolated user accounts. Keep any provider credentials and generated local agent state out of Git. [Architecture and deployment notes](docs/ARCHITECTURE.md#state-and-deployment) explain what the code supports and what it does not.
