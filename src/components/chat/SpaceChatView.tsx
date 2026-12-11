@@ -53,6 +53,11 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   AtSign,
+  Check,
+  Copy,
+  Cpu,
+  FolderGit2,
+  FolderOpen,
   Loader2,
   MessageCircle,
   Plus,
@@ -62,7 +67,13 @@ import {
   Terminal,
   Zap,
 } from "lucide-react";
-import type { ChatMessage, DomainNode, GlobalContext, Space } from "@/lib/types";
+import type {
+  ChatMessage,
+  DomainNode,
+  GlobalContext,
+  LocalRuntimeStatus,
+  Space,
+} from "@/lib/types";
 import {
   AgentAvatar,
   formatClockTime,
@@ -98,6 +109,17 @@ interface SpaceChatViewProps {
   onToggleUseLocalCli: () => void;
   /** True when at least one local agent CLI binary was detected on the host. */
   hasLocalCli: boolean;
+  /** Detected local CLI binary status (`claude`, `codex`, `gemini`) for inline onboarding. */
+  runtimeStatus?: LocalRuntimeStatus;
+  /** Callback after inline folder onboarding connects one or more local repositories. */
+  onReposConnected?: (
+    nodes: DomainNode[],
+    openInspectorForNodeId?: string
+  ) => Promise<void>;
+  /** Optional explicit action to load the 5-pod sample workspace from the empty onboarding view. */
+  onLoadSampleWorkspace?: () => Promise<void>;
+  /** Opens the full Connect Local Agent & MCP Setup modal. */
+  onOpenMcpModal?: () => void;
   /** Opens `ThreadPane` for the specified parent `messageId`. */
   onOpenThread: (messageId: string) => void;
   /** Posts a new human message to the active Space (and optionally runs auto-replies). */
@@ -128,6 +150,10 @@ export function SpaceChatView({
   useLocalCli,
   onToggleUseLocalCli,
   hasLocalCli,
+  runtimeStatus,
+  onReposConnected,
+  onLoadSampleWorkspace,
+  onOpenMcpModal,
   onOpenThread,
   onSendMessage,
   onRunAgentResponse,
@@ -148,6 +174,22 @@ export function SpaceChatView({
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   /** In-flight lock for the top PM Rules pending-sync banner button. */
   const [syncingAll, setSyncingAll] = useState(false);
+  /** Inline quick-onboarding folder path input (shown when 0 pods are connected). */
+  const [inlineRepoPath, setInlineRepoPath] = useState("");
+  /** Optional inline quick-onboarding owner name override. */
+  const [inlineOwner, setInlineOwner] = useState("");
+  /** Paired local agent chosen inside the inline onboarding form. */
+  const [inlineAgent, setInlineAgent] = useState("Claude Code");
+  /** Loading lock for the inline folder connect form. */
+  const [inlineConnecting, setInlineConnecting] = useState(false);
+  /** Loading lock for the 1-click 2-repo local scaffold button. */
+  const [inlineDemoLoading, setInlineDemoLoading] = useState(false);
+  /** Loading lock for the optional 5-pod sample workspace loader. */
+  const [inlineSampleLoading, setInlineSampleLoading] = useState(false);
+  /** Inline onboarding error banner text. */
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  /** Tracks which copyable CLI command pill (`"init"` | `"connect"`) was just copied. */
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   /** Anchor element at the bottom of the stream used for smooth auto-scroll. */
   const scrollEndRef = useRef<HTMLDivElement>(null);
   /** Textarea ref focused programmatically after inserting a mention or template. */
@@ -257,6 +299,85 @@ export function SpaceChatView({
     }
   };
 
+  /** Copies a quick onboarding terminal command to the clipboard with brief visual feedback. */
+  const copyQuickCmd = (key: string, text: string) => {
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopiedCmd(key);
+        setTimeout(() => setCopiedCmd((prev) => (prev === key ? null : prev)), 1600);
+      })
+      .catch(() => {});
+  };
+
+  /** Connects an arbitrary local directory directly from the inline onboarding card. */
+  const handleInlineConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineRepoPath.trim() || inlineConnecting) return;
+    setInlineError(null);
+    setInlineConnecting(true);
+    try {
+      const res = await fetch("/api/repos/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repoPath: inlineRepoPath.trim(),
+          owner: inlineOwner.trim() || undefined,
+          activeAgent: inlineAgent,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setInlineError(data.error || "Could not connect that folder.");
+        return;
+      }
+      setInlineRepoPath("");
+      const connectedNodes = ((data.connected || []) as { node: DomainNode }[]).map(
+        (c) => c.node
+      );
+      if (onReposConnected) {
+        await onReposConnected(connectedNodes);
+      }
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : "Network error connecting folder."
+      );
+    } finally {
+      setInlineConnecting(false);
+    }
+  };
+
+  /** Creates & connects 2 real local Git repos on disk directly from the inline onboarding card. */
+  const handleInlineCreateLocalRepos = async () => {
+    if (inlineDemoLoading) return;
+    setInlineError(null);
+    setInlineDemoLoading(true);
+    try {
+      const res = await fetch("/api/repos/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ createDemo: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setInlineError(data.error || "Failed to scaffold local repos.");
+        return;
+      }
+      const connectedNodes = ((data.connected || []) as { node: DomainNode }[]).map(
+        (c) => c.node
+      );
+      if (onReposConnected) {
+        await onReposConnected(connectedNodes);
+      }
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : "Network error creating local repos."
+      );
+    } finally {
+      setInlineDemoLoading(false);
+    }
+  };
+
   /**
    * Inspects a human message's non-Brain `@mentions` and returns the first
    * matching pod that has not yet replied in `msg.replies`, powering the
@@ -333,8 +454,248 @@ export function SpaceChatView({
 
       {/* Scrollable Message Stream */}
       <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
-        {messages.length === 0 ? (
-          /* Empty Space Onboarding Prompt */
+        {messages.length === 0 && nodes.length === 0 ? (
+          /* Clean Interactive Quick Onboarding & Configuration Canvas (Zero Fake Data) */
+          <div className="max-w-2xl mx-auto py-4 space-y-4">
+            {/* Hero Header + Detected Local CLIs */}
+            <div className="rounded-2xl bg-[#FAFAFB] border border-black/[0.08] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#18181B] text-white inline-flex items-center justify-center shrink-0 shadow-xs">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 className="text-[15px] font-semibold text-[#111114] tracking-[-0.01em]">
+                      Quick Onboarding &amp; Configuration
+                    </h2>
+                    <p className="text-xs text-[#6E6E77]">
+                      Wire any local repo into Baton in one command or connect a folder below — zero pre-loaded demo clutter.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 text-[10.5px] font-mono text-[#6E6E77]">
+                  <span>Detected CLIs:</span>
+                  {[
+                    { name: "claude", ok: Boolean(runtimeStatus?.claudeCli) },
+                    { name: "codex", ok: Boolean(runtimeStatus?.codexCli) },
+                    { name: "gemini", ok: Boolean(runtimeStatus?.geminiCli) },
+                  ].map((cli) => (
+                    <span
+                      key={cli.name}
+                      className={`px-1.5 py-0.5 rounded-md border ${
+                        cli.ok
+                          ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
+                          : "bg-white border-black/[0.08] text-[#9898A3]"
+                      }`}
+                    >
+                      {cli.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Step 1: 1-Command Terminal Setup */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div className="rounded-xl bg-white border border-black/[0.07] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-[#111114]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
+                      1. Auto-wire MCP + Skill
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyQuickCmd("init", 'baton init . --agent "Claude Code"')
+                      }
+                      className="text-[10.5px] font-mono text-[#2563EB] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedCmd === "init" ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#10B981]" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="rounded-lg bg-[#18181B] px-2.5 py-2 font-mono text-[11px] text-white truncate">
+                    baton init . --agent &quot;Claude Code&quot;
+                  </div>
+                  <p className="text-[11px] text-[#6E6E77] leading-snug">
+                    Merges <code className="font-mono text-[#111114]">.mcp.json</code> &amp; installs{" "}
+                    <code className="font-mono text-[#111114]">CLAUDE.md</code> /{" "}
+                    <code className="font-mono text-[#111114]">AGENTS.md</code>.
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white border border-black/[0.07] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-[#111114]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Cpu className="w-3.5 h-3.5 text-[#059669]" />
+                      2. Live Local Bridge (Optional)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyQuickCmd("connect", "baton connect . --live-cli")
+                      }
+                      className="text-[10.5px] font-mono text-[#2563EB] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedCmd === "connect" ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#10B981]" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="rounded-lg bg-[#18181B] px-2.5 py-2 font-mono text-[11px] text-white truncate">
+                    baton connect . --live-cli
+                  </div>
+                  <p className="text-[11px] text-[#6E6E77] leading-snug">
+                    Auto-syncs PM rules onto disk &amp; replies to{" "}
+                    <code className="font-mono text-[#111114]">@mentions</code> live.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Step 2: Connect Any Local Folder Inline */}
+            <form
+              onSubmit={handleInlineConnect}
+              className="rounded-2xl bg-white border border-black/[0.08] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
+                  <FolderOpen className="w-4 h-4 text-[#2563EB]" />
+                  <span>Connect a local folder right now</span>
+                </div>
+                {onOpenMcpModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenMcpModal}
+                    className="text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer"
+                  >
+                    View 8 MCP tools &amp; JSON →
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={inlineRepoPath}
+                  onChange={(e) => setInlineRepoPath(e.target.value)}
+                  placeholder="/Users/you/projects/my-repo"
+                  className="sm:col-span-6 rounded-xl bg-[#F7F7F8] border border-black/[0.09] px-3 py-2 text-xs font-mono text-[#111114] focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+                <input
+                  type="text"
+                  value={inlineOwner}
+                  onChange={(e) => setInlineOwner(e.target.value)}
+                  placeholder="Owner (optional)"
+                  className="sm:col-span-3 rounded-xl bg-[#F7F7F8] border border-black/[0.09] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+                <select
+                  value={inlineAgent}
+                  onChange={(e) => setInlineAgent(e.target.value)}
+                  aria-label="Choose local coding agent"
+                  className="sm:col-span-3 rounded-xl bg-[#F7F7F8] border border-black/[0.09] px-2.5 py-2 text-xs text-[#111114] focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                >
+                  <option value="Claude Code">Claude Code</option>
+                  <option value="Gemini">Gemini</option>
+                  <option value="Codex">Codex</option>
+                  <option value="Cursor">Cursor</option>
+                  <option value="Antigravity">Antigravity</option>
+                </select>
+              </div>
+
+              {inlineError && (
+                <div className="rounded-lg bg-[#FFF1F2] border border-[#FECDD3] px-3 py-2 text-xs text-[#9F1239]">
+                  {inlineError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <button
+                  type="submit"
+                  disabled={inlineConnecting || !inlineRepoPath.trim()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  {inlineConnecting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Cpu className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {inlineConnecting
+                      ? "Scanning & wiring MCP…"
+                      : "Scan, Wire MCP & Connect"}
+                  </span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={inlineDemoLoading}
+                    onClick={() => void handleInlineCreateLocalRepos()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {inlineDemoLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FolderGit2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>Try with 2 Real Local Repos</span>
+                  </button>
+
+                  {onLoadSampleWorkspace && (
+                    <button
+                      type="button"
+                      disabled={inlineSampleLoading}
+                      onClick={async () => {
+                        setInlineSampleLoading(true);
+                        try {
+                          await onLoadSampleWorkspace();
+                        } finally {
+                          setInlineSampleLoading(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#52525B] text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {inlineSampleLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>Load 5-Pod Sample</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
+          </div>
+        ) : messages.length === 0 ? (
+          /* Empty Channel Prompt (when pods exist in workspace) */
           <div className="max-w-md mx-auto mt-14 text-center space-y-2">
             <div className="w-10 h-10 rounded-2xl bg-[#F4F4F5] mx-auto flex items-center justify-center text-[#6E6E77]">
               <Sparkles className="w-5 h-5" />
@@ -344,10 +705,10 @@ export function SpaceChatView({
             </h3>
             <p className="text-xs text-[#6E6E77] leading-relaxed">
               Mention <code className="font-mono">@Baton Brain</code> to pull
-              live PM rules or handoffs, or mention any local agent (
+              live PM rules or handoffs, or mention any connected agent (
               <code className="font-mono">@Claude Code</code>,{" "}
-              <code className="font-mono">@Cursor</code>) to route context
-              straight to their MCP inbox.
+              <code className="font-mono">@Gemini</code>,{" "}
+              <code className="font-mono">@Codex</code>) to query live disk code.
             </p>
           </div>
         ) : (

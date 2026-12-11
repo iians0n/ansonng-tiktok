@@ -166,29 +166,13 @@ export function SpacesSidebar({
     <div className="flex h-full shrink-0 select-none">
       {/* Pane 1: Far-Left Slim Icon Rail (52px fixed width) */}
       <aside className="w-[52px] bg-[#F7F7F8] border-r border-[#E8E8EC] flex flex-col items-center py-3 justify-between">
-        {/* Top Navigation Icons: Brand Home, View Mode Switchers, Modal Triggers */}
-        <div className="flex flex-col items-center gap-2">
-          <Link
-            href="/"
-            title="Back to Baton Overview"
-            className="w-8 h-8 rounded-[10px] bg-[#18181B] text-white flex items-center justify-center shadow-sm hover:opacity-90 transition-opacity mb-2"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </Link>
-
+        {/* Top Navigation Icons: View Mode Switchers & Modal Triggers (Brand Home is `[⚡] Baton` in header) */}
+        <div className="flex flex-col items-center gap-2 pt-1">
           <button
             type="button"
             onClick={() => onChangeRailMode("spaces")}
-            title="Spaces (Human + Agent Chat)"
-            aria-label="Spaces"
+            title="Baton Channels (Human + Agent Chat)"
+            aria-label="Baton Channels"
             className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
               activeRailMode === "spaces"
                 ? "bg-white text-[#111114] shadow-[0_1px_3px_rgba(0,0,0,0.08)] border border-black/[0.06]"
@@ -263,7 +247,7 @@ export function SpacesSidebar({
           {personaOpen && (
             <div className="absolute bottom-10 left-1 w-56 rounded-2xl bg-white border border-black/[0.09] shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-1.5 z-50">
               <div className="px-2.5 py-1.5 text-[10.5px] font-medium text-[#6E6E77]">
-                Post in Spaces as…
+                Post in Baton as…
               </div>
               {personas.map((p) => (
                 <button
@@ -293,25 +277,42 @@ export function SpacesSidebar({
         </div>
       </aside>
 
-      {/* Pane 2: Spaces Channel Column (208px fixed width) */}
+      {/* Pane 2: Baton Channel Column (208px fixed width) */}
       <aside className="w-[208px] bg-[#F7F7F8] border-r border-[#E8E8EC] flex flex-col">
-        {/* Spaces Column Header + New Space Toggle */}
+        {/* Baton Brand Header (Logo + Wordmark) + New Channel Toggle */}
         <div className="h-[52px] px-3.5 flex items-center justify-between border-b border-transparent">
-          <span className="text-[14px] font-semibold text-[#111114] tracking-[-0.01em]">
-            Spaces
-          </span>
+          <Link
+            href="/"
+            title="Baton — Human + Local Agent Hub"
+            className="flex items-center gap-2 hover:opacity-85 transition-opacity min-w-0"
+          >
+            <span className="w-6 h-6 rounded-[7px] bg-[#18181B] text-white inline-flex items-center justify-center shrink-0 shadow-2xs">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+            <span className="text-[14.5px] font-semibold text-[#111114] tracking-[-0.015em] truncate">
+              Baton
+            </span>
+          </Link>
           <button
             type="button"
             onClick={() => setCreatingSpace((v) => !v)}
-            title="New Space"
-            aria-label="New Space"
-            className="w-6 h-6 rounded-md text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] flex items-center justify-center transition-colors cursor-pointer"
+            title="New Channel"
+            aria-label="New Channel"
+            className="w-6 h-6 rounded-md text-[#6E6E77] hover:text-[#111114] hover:bg-black/[0.05] flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Inline New Space Input Form */}
+        {/* Inline New Channel Input Form */}
         {creatingSpace && (
           <form onSubmit={handleCreate} className="px-2.5 pb-2">
             <input
@@ -319,7 +320,7 @@ export function SpacesSidebar({
               autoFocus
               value={newSpaceName}
               onChange={(e) => setNewSpaceName(e.target.value)}
-              placeholder="New space name..."
+              placeholder="New channel name..."
               className="w-full rounded-lg bg-white border border-black/[0.12] px-2.5 py-1.5 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
             />
           </form>

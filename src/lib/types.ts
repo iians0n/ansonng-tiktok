@@ -244,7 +244,7 @@ export interface Space {
   /** Pinned spaces sort to the top of `listSpaces()` in `src/lib/db.ts`. */
   pinned: boolean;
   /** Access/display badge shown in the Space header. */
-  visibility: "Team" | "Invite only" | "MCP Hub";
+  visibility: "Team" | "Invite only" | "MCP Hub" | "Workspace";
   /** ISO-8601 creation timestamp. */
   createdAt: string;
 }

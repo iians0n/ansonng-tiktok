@@ -455,8 +455,9 @@ export function CliQuickstartModal({
                         className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
                       >
                         <option value="Claude Code">Claude Code</option>
-                        <option value="Cursor">Cursor</option>
+                        <option value="Gemini">Gemini</option>
                         <option value="Codex">Codex</option>
+                        <option value="Cursor">Cursor</option>
                         <option value="Antigravity">Antigravity</option>
                       </select>
                     </div>

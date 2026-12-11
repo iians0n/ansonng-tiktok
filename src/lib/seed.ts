@@ -664,7 +664,16 @@ export function createSeedSpaces(
   ];
 
   if (profile === "empty") {
-    return [base[0], base[1]];
+    return [
+      {
+        ...base[0],
+        name: "General",
+        description:
+          "Connect local repositories via `baton init .` or inline onboarding to collaborate with your coding agents.",
+        visibility: "Workspace",
+      },
+      base[1],
+    ];
   }
   return base;
 }

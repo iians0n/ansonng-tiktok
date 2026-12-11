@@ -282,8 +282,19 @@ export function LandingPage() {
             {/* Mockup Pane 1: Spaces Sidebar */}
             <div className="hidden lg:flex lg:col-span-2 bg-[#F7F7F8] border-r border-[#E8E8EC] flex-col p-3 select-none">
               <div className="flex items-center justify-between px-1.5 pb-3">
-                <span className="text-[13px] font-semibold text-[#111114]">
-                  Spaces
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#111114]">
+                  <span className="w-5 h-5 rounded-md bg-[#18181B] text-white inline-flex items-center justify-center">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M14.5 2L5.5 13H12L10.5 22L19.5 11H13L14.5 2Z"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <span>Baton</span>
                 </span>
                 <Plus className="w-3.5 h-3.5 text-[#6E6E77]" />
               </div>

@@ -127,7 +127,7 @@ export function BatonApp() {
   /** Active sub-tab inside a Space: live chat stream vs. Context & Handoff compiler. */
   const [centerTab, setCenterTab] = useState<"messages" | "context">("messages");
   /** Parent message ID currently open in `ThreadPane`, or null when closed. */
-  const [activeThreadId, setActiveThreadId] = useState<string | null>("cmsg-2");
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   /** Whether the right-hand `MembersPane` is expanded. */
   const [membersOpen, setMembersOpen] = useState<boolean>(true);
   /** Active pod ID inspected in `ContextHandoffTab` and highlighted in `DynamicGraphView`. */
@@ -793,7 +793,7 @@ export function BatonApp() {
       <div className="h-screen w-screen bg-white flex flex-col items-center justify-center gap-2.5 text-[#111114]">
         <Loader2 className="w-6 h-6 text-[#2563EB] animate-spin" />
         <div className="text-xs font-medium text-[#6E6E77]">
-          Loading Baton Spaces…
+          Loading Baton…
         </div>
       </div>
     );
@@ -883,10 +883,25 @@ export function BatonApp() {
                     </button>
 
                     {resetMenuOpen && (
-                      <div className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-white border border-black/[0.09] shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-1.5 z-50">
+                      <div className="absolute right-0 mt-1.5 w-60 rounded-2xl bg-white border border-black/[0.09] shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-1.5 z-50">
                         <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#6E6E77]">
-                          Reset Workspace
+                          Workspace Mode
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetMenuOpen(false);
+                            void handleResetWorkspace("empty");
+                          }}
+                          className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-[#111114] hover:bg-[#F4F4F5] cursor-pointer"
+                        >
+                          <div className="font-medium">
+                            Clean Onboarding Slate (Default)
+                          </div>
+                          <div className="text-[11px] text-[#6E6E77]">
+                            Start fresh for quick setup &amp; baton init
+                          </div>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -896,23 +911,10 @@ export function BatonApp() {
                           className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-[#111114] hover:bg-[#F4F4F5] cursor-pointer"
                         >
                           <div className="font-medium">
-                            5-Pod Parallel Baseline
+                            5-Pod Sample Workspace (Optional)
                           </div>
                           <div className="text-[11px] text-[#6E6E77]">
-                            Seeded Spaces, threads &amp; PM rules v4
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResetMenuOpen(false);
-                            void handleResetWorkspace("empty");
-                          }}
-                          className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-[#111114] hover:bg-[#F4F4F5] cursor-pointer"
-                        >
-                          <div className="font-medium">Clean Slate (Empty)</div>
-                          <div className="text-[11px] text-[#6E6E77]">
-                            Onboard fresh repos with baton init
+                            Pre-populated multi-pod showcase &amp; rules v4
                           </div>
                         </button>
                       </div>
@@ -979,6 +981,10 @@ export function BatonApp() {
                 useLocalCli={useLocalCli}
                 onToggleUseLocalCli={() => setUseLocalCli((v) => !v)}
                 hasLocalCli={hasLocalCli}
+                runtimeStatus={state.runtimeStatus}
+                onReposConnected={handleReposConnected}
+                onLoadSampleWorkspace={() => handleResetWorkspace("real_repos")}
+                onOpenMcpModal={() => setMcpModalOpen(true)}
                 onOpenThread={(id) => setActiveThreadId(id)}
                 onSendMessage={handleSendMessage}
                 onRunAgentResponse={handleRunAgentResponse}

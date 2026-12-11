@@ -263,15 +263,15 @@ function getDb(): Database.Database {
     .get() as { count: number };
 
   if (row.count === 0) {
-    // Brand-new database: load the full 5-pod Atlas Open Notes baseline
-    seedDatabase(db, "real_repos");
+    // Brand-new database: start on a clean onboarding slate with zero fake demo pods
+    seedDatabase(db, "empty");
   } else {
-    // Existing pre-Spaces DB: backfill default Spaces & chat messages non-destructively
+    // Existing pre-Spaces DB: backfill default channels non-destructively
     const spacesRow = db
       .prepare("SELECT COUNT(*) as count FROM spaces")
       .get() as { count: number };
     if (spacesRow.count === 0) {
-      seedSpacesOnly(db, "real_repos");
+      seedSpacesOnly(db, "empty");
     }
   }
 
