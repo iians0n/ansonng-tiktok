@@ -1,7 +1,52 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/repos/files/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Read-only live source file browser endpoint for connected local pods.
+ *   Given a `nodeId`, lists up to 80 source/config files inside that pod's
+ *   `repoPath` (or falls back to `node.ownedFiles` with `connectedOnDisk: false`
+ *   for pods without a local folder). When `&path=<relPath>` is supplied, reads
+ *   that file safely through `readSafeRepoFile` with strict symlink-aware
+ *   path-traversal containment.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `GET /api/repos/files?nodeId=<id>[&path=<relPath>]`:
+ *     - Response `200` (unconnected pod): `{ nodeId, connectedOnDisk: false, repoPath: null, files: string[] }`
+ *     - Response `200` (list mode): `{ nodeId, connectedOnDisk: true, repoPath, files: string[] }`
+ *     - Response `200` (read mode): `{ nodeId, connectedOnDisk: true, repoPath, file: { path, content, bytes, truncated } }`
+ *     - Response `400`: missing `nodeId` query param.
+ *     - Response `404`: pod not found, or requested `path` missing / outside
+ *       `repoPath` containment root (traversal blocked and returned as 404).
+ *     - Response `500`: unexpected filesystem or DB error.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adjusting the directory listing cap (`80`) or adding metadata fields to
+ *     the file-inspector JSON response.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing ignored directories, allowed source extensions, byte truncation
+ *     limit (24KB), or `realpathSync` traversal checks — edit
+ *     `resolveContainedFile`, `listSafeRepoFiles`, and `readSafeRepoFile` in
+ *     `src/lib/repo-reader.ts`.
+ *   - Security invariant: NEVER bypass `readSafeRepoFile` with raw `fs.readFileSync`
+ *     or accept arbitrary `repoPath` from query params — files may ONLY be read
+ *     from a registered pod's stored `node.repoPath` inside its realpath root.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `src/components/chat/ContextHandoffTab.tsx` (Live Repo Files
+ *     inspector) and `tests/baton.test.mjs` (including `../../etc/passwd`
+ *     traversal security tests).
+ *   - Depends on `getDomainNode` (`src/lib/db.ts`) and `listSafeRepoFiles` /
+ *     `readSafeRepoFile` (`src/lib/repo-reader.ts`).
+ * ============================================================================
+ */
+
 import { NextRequest, NextResponse } from "next/server";
 import { getDomainNode } from "@/lib/db";
 import { listSafeRepoFiles, readSafeRepoFile } from "@/lib/repo-reader";
 
+// Never cache live disk inspection responses.
 export const dynamic = "force-dynamic";
 
 /**
@@ -11,6 +56,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
   try {
+    // 1. Extract query parameters and validate mandatory `nodeId`.
     const nodeId = req.nextUrl.searchParams.get("nodeId")?.trim();
     const relPath = req.nextUrl.searchParams.get("path")?.trim();
 
@@ -21,6 +67,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // 2. Look up pod in SQLite; 404 if unregistered.
     const node = getDomainNode(nodeId);
     if (!node) {
       return NextResponse.json(
@@ -29,6 +76,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // 3. Graceful fallback for remote/seeded pods without a bound local `repoPath`.
     if (!node.repoPath) {
       return NextResponse.json({
         nodeId: node.id,
@@ -38,6 +86,8 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    // 4a. File-read mode: `readSafeRepoFile` enforces `realpathSync` containment inside `node.repoPath`
+    //     and returns `null` for traversal attempts (e.g. `../../etc/passwd`), directories, or missing files.
     if (relPath) {
       const read = readSafeRepoFile(node.repoPath, relPath);
       if (!read) {
@@ -54,6 +104,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    // 4b. Directory-list mode: walks `node.repoPath` (max depth 5, max 80 source/config files).
     const files = listSafeRepoFiles(node.repoPath, 80);
     return NextResponse.json({
       nodeId: node.id,

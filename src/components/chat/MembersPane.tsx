@@ -1,5 +1,45 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/chat/MembersPane.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Fixed-width (`232px`) right-hand "Members" directory pane inspired by
+ *   OpenMeld's Organization + People & Agents hierarchy. Displays Baton Brain
+ *   at the top, followed by collapsible human owners with their paired local
+ *   coding agents indented underneath, live search filtering, MCP rule sync
+ *   indicators (`vN`), disk-repo badges, and quick actions to `@mention` an
+ *   agent, sync rules, or jump to Context & Handoff.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - globalContext / nodes: Drives total member count (`1 + nodes.length * 2`),
+ *     rule sync dots (green vs. amber), and owner-grouped pod tree.
+ *   - onMentionInChat: Disambiguates mentions (uses `node.name` if multiple
+ *     pods share the same agent name, otherwise uses the agent short name).
+ *   - onSelectPodForHandoff / onSyncPodViaMcp / onOpenBrainSpace / onOpenMcpModal:
+ *     Navigation and MCP action callbacks coordinated by `BatonApp`.
+ *   - groupedByOwner (`useMemo`): Filters nodes by search query across human
+ *     owner, agent name, and pod name, then groups pods under each owner.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adjusting the Members directory layout, search behavior, owner collapse
+ *     interaction, per-pod status badges, or quick-action icons.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing what happens when an `@mention` is inserted into the composer
+ *     (`SpaceChatView.tsx`) or how MCP sync updates SQLite (`POST /api/mcp/sync`).
+ *   - Preserve the pane width invariant (`w-[232px] shrink-0`) and light-mode
+ *     chrome (`bg-white`, `border-l border-[#E8E8EC]`) so the 4-pane dashboard
+ *     fits cleanly alongside `ThreadPane` (`308px`).
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/BatonApp.tsx` (Pane 4B when `membersOpen` is true).
+ *   - Calls: `AgentAvatar` / `inferAgentKind` from `./AgentAvatar` and parent
+ *     callbacks in `BatonApp`; no direct `fetch`.
+ * ============================================================================
+ */
+
 import React, { useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -13,17 +53,30 @@ import {
 import type { DomainNode, GlobalContext } from "@/lib/types";
 import { AgentAvatar, inferAgentKind } from "./AgentAvatar";
 
+/** Props passed from `BatonApp` into the right-hand Members tree pane. */
 interface MembersPaneProps {
+  /** Brain metadata providing `contextVersion` to flag out-of-sync pods. */
   globalContext: GlobalContext;
+  /** All registered human+agent pods rendered in the directory tree. */
   nodes: DomainNode[];
+  /** Collapses the Members pane (`setMembersOpen(false)` in `BatonApp`). */
   onClose: () => void;
+  /** Appends `@<label>` into the Space chat composer and switches to Messages. */
   onMentionInChat: (label: string) => void;
+  /** Selects `nodeId` and switches the center stage to Context & Handoff. */
   onSelectPodForHandoff: (nodeId: string) => void;
+  /** Runs `POST /api/mcp/sync` for a single pod behind PM rules. */
   onSyncPodViaMcp: (nodeId: string) => Promise<void>;
+  /** Navigates to the `space-brain` Space when clicking Baton Brain. */
   onOpenBrainSpace: () => void;
+  /** Opens `CliQuickstartModal` from the bottom "Add Agent" button. */
   onOpenMcpModal: () => void;
 }
 
+/**
+ * Right-hand hierarchical directory listing Baton Brain and collapsible
+ * Human -> Local Coding Agent pod pairings.
+ */
 export function MembersPane({
   globalContext,
   nodes,
@@ -34,11 +87,16 @@ export function MembersPane({
   onOpenBrainSpace,
   onOpenMcpModal,
 }: MembersPaneProps) {
+  /** Toggles the inline member filter input below the pane header. */
   const [searchOpen, setSearchOpen] = useState(false);
+  /** Live case-insensitive filter matched against owner, agent, and pod name. */
   const [query, setQuery] = useState("");
+  /** Tracks which human owners currently have their nested agent list collapsed. */
   const [collapsedOwners, setCollapsedOwners] = useState<Record<string, boolean>>({});
+  /** Pod ID currently undergoing an MCP sync call (drives row spinner). */
   const [syncingId, setSyncingId] = useState<string | null>(null);
 
+  /** Filters pods by `query` and groups them under each `humanOwner` preserving order. */
   const groupedByOwner = useMemo(() => {
     const map = new Map<string, DomainNode[]>();
     const q = query.trim().toLowerCase();
@@ -58,12 +116,15 @@ export function MembersPane({
     return Array.from(map.entries());
   }, [nodes, query]);
 
+  /** Count displayed in header: 1 Organization Brain + 2 members (human + agent) per pod. */
   const totalMembersCount = 1 + nodes.length * 2;
 
+  /** Expands or collapses the nested coding agents under a human teammate. */
   const toggleOwner = (owner: string) => {
     setCollapsedOwners((prev) => ({ ...prev, [owner]: !prev[owner] }));
   };
 
+  /** Wraps `onSyncPodViaMcp` with per-row loading spinner state. */
   const handleSync = async (nodeId: string) => {
     setSyncingId(nodeId);
     try {
@@ -75,7 +136,7 @@ export function MembersPane({
 
   return (
     <aside className="w-[232px] shrink-0 bg-white border-l border-[#E8E8EC] flex flex-col h-full select-none">
-      {/* Header matching OpenMeld's "Members 5  🔍  ×" */}
+      {/* Pane Header: Member Count + Search Toggle + Close Button */}
       <div className="h-[52px] px-4 border-b border-[#E8E8EC] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1.5">
           <span className="text-[14px] font-semibold text-[#111114]">
@@ -105,6 +166,7 @@ export function MembersPane({
         </div>
       </div>
 
+      {/* Expandable Inline Search Filter */}
       {searchOpen && (
         <div className="px-3 py-2 border-b border-[#F0F0F3]">
           <input
@@ -118,8 +180,9 @@ export function MembersPane({
         </div>
       )}
 
+      {/* Scrollable Members Directory Body */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
-        {/* Organization: Baton Brain */}
+        {/* Section 1: Organization (Baton Brain Hub Entry) */}
         <div>
           <div className="px-1.5 pb-1.5 text-[11px] font-medium text-[#6E6E77]">
             Organization
@@ -146,7 +209,7 @@ export function MembersPane({
           </button>
         </div>
 
-        {/* People & Agents Tree (OpenMeld Signature Hierarchy!) */}
+        {/* Section 2: People & Agents Collapsible Tree */}
         <div>
           <div className="px-1.5 pb-1.5 text-[11px] font-medium text-[#6E6E77]">
             People &amp; Agents
@@ -157,7 +220,7 @@ export function MembersPane({
               const isCollapsed = Boolean(collapsedOwners[owner]);
               return (
                 <div key={owner} className="space-y-0.5">
-                  {/* Human Row */}
+                  {/* Human Owner Accordion Row */}
                   <button
                     type="button"
                     onClick={() => toggleOwner(owner)}
@@ -178,13 +241,14 @@ export function MembersPane({
                     </span>
                   </button>
 
-                  {/* Indented Local Coding Agents under their paired Human */}
+                  {/* Indented Local Coding Agents Paired with This Human */}
                   {!isCollapsed &&
                     ownerNodes.map((node) => {
                       const shortAgent = node.activeAgent.replace(
                         /\s*\(MCP\)$/i,
                         ""
                       );
+                      // Disambiguate @mention target: use specific pod name if >1 pod runs this agent brand.
                       const sharedAgentCount = nodes.filter(
                         (x) =>
                           x.activeAgent
@@ -203,6 +267,7 @@ export function MembersPane({
                           className="ml-5 rounded-xl px-2 py-1.5 hover:bg-[#F4F4F5] transition-colors group"
                         >
                           <div className="flex items-center justify-between gap-1.5">
+                            {/* Primary Click Target: Inserts @mention into Space Chat */}
                             <button
                               type="button"
                               onClick={() => onMentionInChat(mentionLabel)}
@@ -242,6 +307,7 @@ export function MembersPane({
                               </div>
                             </button>
 
+                            {/* Secondary Row Actions: Single-Pod MCP Sync & Context Handoff Jump */}
                             <div className="flex items-center gap-0.5 shrink-0">
                               {needsSync && (
                                 <button
@@ -278,7 +344,7 @@ export function MembersPane({
         </div>
       </div>
 
-      {/* Bottom Quick Add Local Agent Button */}
+      {/* Footer: Quick "Add Agent (baton init)" Modal Trigger */}
       <div className="p-3 border-t border-[#E8E8EC]">
         <button
           type="button"

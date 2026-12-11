@@ -1,3 +1,49 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/messages/[id]/reply/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Peer question resolution endpoint (`baton_reply_peer`). Marks an open
+ *   `PeerMessage` as `"answered"`, mirrors the verified answer into
+ *   `#space-checkout`, optionally prepends a newly confirmed `exposedContract`
+ *   onto the answering pod, clears `needs_input` status on both the answering
+ *   and asking pods once no other open messages remain (reverting to
+ *   `rule_update` if their PM rules are stale), and logs a `peer_reply`
+ *   activity event inside one atomic SQLite transaction.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `POST /api/messages/[id]/reply`:
+ *     - Path param: `id` (URL-encoded `PeerMessage.id`).
+ *     - Request JSON: `{ reply: string, repliedBy?: string,
+ *       exposedContract?: string }`.
+ *     - Response `200`: `{ message: PeerMessage, updatedNode: DomainNode | null }`.
+ *     - Response `400`: empty `id`, invalid JSON, or missing `reply`.
+ *     - Response `404`: `PeerMessage` not found.
+ *     - Response `500`: unexpected DB error.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Changing how answering a peer question updates pod statuses, publishes
+ *     contracts, or formats the `#space-checkout` mirror message.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Posting a thread reply on a Space `ChatMessage` — use
+ *     `src/app/api/spaces/messages/[id]/replies/route.ts`.
+ *   - Triggering an LLM-synthesized agent reply from the Web UI — use
+ *     `src/app/api/spaces/agent-respond/route.ts`.
+ *   - Critical invariant: when clearing `needs_input` on `toNode` or
+ *     `fromNode`, ALWAYS check `remainingOpen` and `ackedContextVersion <
+ *     globalContext.contextVersion` so a pod with another unanswered question
+ *     or un-ACKed PM rule is never prematurely marked `"active"`.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `cli/baton-mcp.mjs` (`baton_reply_peer` MCP tool).
+ *   - Depends on `src/lib/db.ts` (`getPeerMessage`, `getGlobalContext`,
+ *     `getDomainNode`, `listPeerMessages`, `runInTransaction`,
+ *     `savePeerMessage`, `saveChatMessage`, `upsertDomainNode`,
+ *     `addActivityEvent`).
+ * ============================================================================
+ */
+
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -13,6 +59,7 @@ import {
 } from "@/lib/db";
 import type { DomainNode, PeerMessage } from "@/lib/types";
 
+// Never cache peer-reply mutations.
 export const dynamic = "force-dynamic";
 
 /**
@@ -25,6 +72,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    // 1. Decode and validate path param `[id]`.
     const { id } = await context.params;
     const messageId = decodeURIComponent(id || "").trim();
     if (!messageId) {
@@ -34,6 +82,7 @@ export async function POST(
       );
     }
 
+    // 2. Parse JSON body and enforce mandatory non-empty `reply`.
     let body: {
       reply?: unknown;
       repliedBy?: unknown;
@@ -55,6 +104,7 @@ export async function POST(
       );
     }
 
+    // 3. Look up target PeerMessage in SQLite; 404 if missing.
     const existingMsg = getPeerMessage(messageId);
     if (!existingMsg) {
       return NextResponse.json(
@@ -63,6 +113,7 @@ export async function POST(
       );
     }
 
+    // 4. Resolve answering (`toNode`) and asking (`fromNode`) pods and compose answered PeerMessage.
     const now = new Date().toISOString();
     const globalContext = getGlobalContext();
     const toNode =
@@ -86,6 +137,7 @@ export async function POST(
       status: "answered",
     };
 
+    // Snapshot all OTHER open messages so we know whether `toNode`/`fromNode` can safely clear `needs_input`.
     const allMessages = listPeerMessages(100);
     const remainingOpen = allMessages.filter(
       (m) => m.id !== existingMsg.id && m.status === "open"
@@ -93,6 +145,7 @@ export async function POST(
 
     let updatedToNode: DomainNode | null = null;
 
+    // 5. Atomically persist reply, mirror into `#space-checkout`, update both pods' statuses/contracts, and log activity.
     runInTransaction(() => {
       savePeerMessage(updatedMsg);
 
@@ -125,6 +178,7 @@ export async function POST(
         createdAt: now,
       });
 
+      // Optionally record a newly confirmed exposed contract on the answering pod and clear `needs_input` if inbox is now empty.
       if (toNode) {
         const contracts = [...toNode.exposedContracts];
         if (

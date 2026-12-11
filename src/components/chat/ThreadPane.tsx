@@ -1,5 +1,47 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/chat/ThreadPane.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Fixed-width (`308px`) right-hand Thread slide-out pane (`Pane 4A`) shown
+ *   beside `SpaceChatView` whenever a Space message thread is open. Renders
+ *   the parent message, all chronological replies (with MCP tool attribution),
+ *   a smart pod-selector bar to trigger a grounded local agent response on the
+ *   thread, and an inline reply composer with `@mention` autocomplete.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - message / nodes / currentPersona / onClose: Active parent message record,
+ *     selectable responder pods, active human persona, and close callback.
+ *   - useLocalCli / onToggleUseLocalCli / hasLocalCli: Mirrors `BatonApp`'s
+ *     local CLI execution toggle directly in the thread responder bar.
+ *   - defaultPodId (`useMemo`) + responderPodId sync effect: Picks the most
+ *     relevant default pod for the thread (owning `nodeId` -> exact pod name/id
+ *     mention -> disk-bound agent brand mention -> first pod) and updates when
+ *     switching threads.
+ *   - handleSubmit / handleRunGroundedAgent: Post human replies (`onReply`) or
+ *     invoke `onRunAgentResponse` for the selected pod with in-flight locks.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adjusting thread bubble presentation, default responder pod heuristics,
+ *     the thread `@mention` menu, or thread reply keyboard shortcuts.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing backend thread persistence or agent synthesis (`POST
+ *     /api/spaces/messages/:id/replies`, `POST /api/spaces/agent-respond`).
+ *   - Preserve the pane width invariant (`w-[308px] shrink-0`, `bg-white`,
+ *     `border-l border-[#E8E8EC]`) so the 4-pane dashboard maintains clean
+ *     horizontal proportions alongside `MembersPane` (`232px`).
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/BatonApp.tsx` (Pane 4A when `railMode ===
+ *     "spaces"`, `centerTab === "messages"`, and `activeThreadMessage` is non-null).
+ *   - Calls: `AgentAvatar` formatting helpers and parent callbacks (`onReply`,
+ *     `onRunAgentResponse`, `onToggleUseLocalCli`, `onClose`); no direct `fetch`.
+ * ============================================================================
+ */
+
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, AtSign, Bot, Loader2, Terminal, X } from "lucide-react";
 import type { ChatMessage, DomainNode } from "@/lib/types";
@@ -10,18 +52,32 @@ import {
   renderRichChatBody,
 } from "./AgentAvatar";
 
+/** Props passed from `BatonApp` into the right-hand Thread detail pane. */
 interface ThreadPaneProps {
+  /** Parent Space message whose thread is open, or null to render nothing. */
   message: ChatMessage | null;
+  /** All registered workspace pods available in the grounded responder selector. */
   nodes: DomainNode[];
+  /** Active human persona shown in the reply composer placeholder. */
   currentPersona: { name: string; role: string };
+  /** Whether clicking "Run" invokes the real local `claude`/`codex`/`gemini` CLI. */
   useLocalCli: boolean;
+  /** Toggles `useLocalCli` in `BatonApp`. */
   onToggleUseLocalCli: () => void;
+  /** True when the server detected at least one local coding CLI binary. */
   hasLocalCli: boolean;
+  /** Closes the Thread pane (`setActiveThreadId(null)` in `BatonApp`). */
   onClose: () => void;
+  /** Appends a human reply to `parentMessageId`. */
   onReply: (parentMessageId: string, body: string) => Promise<void>;
+  /** Triggers a grounded agent response from `nodeId` on `parentMessageId`. */
   onRunAgentResponse: (nodeId: string, parentMessageId: string) => Promise<void>;
 }
 
+/**
+ * Right-hand conversation thread inspector with a grounded pod-agent runner
+ * and lightweight reply composer.
+ */
 export function ThreadPane({
   message,
   nodes,
@@ -33,13 +89,24 @@ export function ThreadPane({
   onReply,
   onRunAgentResponse,
 }: ThreadPaneProps) {
+  /** Controlled text inside the thread reply textarea. */
   const [draft, setDraft] = useState("");
+  /** In-flight lock while submitting a human thread reply. */
   const [sending, setSending] = useState(false);
+  /** In-flight lock while executing a grounded pod agent response. */
   const [runningAgent, setRunningAgent] = useState(false);
+  /** Visibility toggle for the compact `@mention` picker above the reply composer. */
   const [mentionOpen, setMentionOpen] = useState(false);
+  /** Bottom scroll sentinel keeping the newest reply visible. */
   const endRef = useRef<HTMLDivElement>(null);
 
-  // Pick the most relevant pod for this thread by default
+  /**
+   * Computes the most relevant default pod for this thread:
+   *   1. Message's owning `nodeId` (if still present in `nodes`).
+   *   2. Exact pod `name` or `id` mentioned in `message.mentions`.
+   *   3. Agent brand match in `message.mentions` (preferring disk-bound repos).
+   *   4. Fallback to the first registered pod.
+   */
   const defaultPodId = useMemo(() => {
     if (!message || nodes.length === 0) return "";
     if (message.nodeId && nodes.some((n) => n.id === message.nodeId)) {
@@ -65,22 +132,27 @@ export function ThreadPane({
     return mentioned?.id || nodes[0].id;
   }, [message, nodes]);
 
+  /** User-selected pod ID in the thread responder dropdown (resets on thread change). */
   const [responderPodId, setResponderPodId] = useState(defaultPodId);
 
+  // Sync dropdown selection whenever the active thread's computed default pod changes.
   useEffect(() => {
     setResponderPodId(defaultPodId);
   }, [defaultPodId]);
 
+  // Smoothly scroll to the bottom of the thread whenever switching threads or receiving replies.
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [message?.id, message?.replies.length]);
 
   if (!message) return null;
 
+  // Guard against stale selection if a workspace reset removed the previously chosen pod.
   const effectivePodId = nodes.some((n) => n.id === responderPodId)
     ? responderPodId
     : defaultPodId;
 
+  /** Posts the trimmed thread reply via `onReply` and resets the composer input. */
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!draft.trim() || sending) return;
@@ -93,6 +165,7 @@ export function ThreadPane({
     }
   };
 
+  /** Runs a grounded agent response from `effectivePodId` into this thread. */
   const handleRunGroundedAgent = async () => {
     if (!effectivePodId || runningAgent) return;
     setRunningAgent(true);
@@ -105,7 +178,7 @@ export function ThreadPane({
 
   return (
     <aside className="w-[308px] shrink-0 bg-white border-l border-[#E8E8EC] flex flex-col h-full relative">
-      {/* Header */}
+      {/* Thread Pane Header */}
       <div className="h-[52px] px-4 border-b border-[#E8E8EC] flex items-center justify-between shrink-0">
         <span className="text-[14px] font-semibold text-[#111114]">Thread</span>
         <button
@@ -118,9 +191,9 @@ export function ThreadPane({
         </button>
       </div>
 
-      {/* Thread Stream */}
+      {/* Scrollable Thread Stream: Parent Message + Chronological Replies */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-        {/* Parent Message */}
+        {/* Root Parent Message */}
         <div className="flex items-start gap-2.5">
           <AgentAvatar
             name={message.authorName}
@@ -150,7 +223,7 @@ export function ThreadPane({
           </div>
         </div>
 
-        {/* Threaded Replies */}
+        {/* Threaded Replies List */}
         {message.replies.map((rep) => {
           const isHuman = rep.authorType === "human";
           return (
@@ -192,8 +265,9 @@ export function ThreadPane({
         <div ref={endRef} />
       </div>
 
-      {/* Real Grounded Pod Agent Responder + Thread Composer */}
+      {/* Footer: Grounded Pod Agent Responder Controls + Thread Reply Composer */}
       <div className="px-3.5 pb-3.5 pt-2 border-t border-[#F0F0F3] space-y-2 shrink-0 relative">
+        {/* Compact `@mention` Popover */}
         {mentionOpen && (
           <div className="absolute bottom-[106px] left-3.5 w-60 max-h-48 overflow-y-auto rounded-xl bg-white border border-black/[0.09] shadow-lg p-1 z-30">
             {[
@@ -224,6 +298,7 @@ export function ThreadPane({
           </div>
         )}
 
+        {/* Grounded Pod Agent Responder Selector + CLI Mode Toggle + Run Button */}
         {nodes.length > 0 && (
           <div className="flex items-center gap-1">
             <select
@@ -279,6 +354,7 @@ export function ThreadPane({
           </div>
         )}
 
+        {/* Thread Reply Composer (Enter submits, Shift+Enter adds newline) */}
         <form onSubmit={handleSubmit} className="composer-surface px-3 py-2">
           <textarea
             rows={2}

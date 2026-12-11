@@ -1,3 +1,50 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/admin/rules/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   PM / Admin Global Rules mutation and broadcast endpoint in the Baton
+ *   Orchestrator Brain. Supports adding, updating, or deleting global
+ *   constraints as well as updating the workspace `globalGoal`. Every mutation
+ *   monotonically increments `GlobalContext.contextVersion`, transitions all
+ *   connected pods to `status: "rule_update"`, posts a `rule_broadcast` peer
+ *   message, mirrors the announcement into both `#space-checkout` and
+ *   `#space-brain`, and logs a `rule_updated` activity event in one atomic
+ *   SQLite transaction.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `POST /api/admin/rules`:
+ *     - Request JSON:
+ *       `{ action?: "add" | "update" | "delete" | "update_goal", ruleId?: string,
+ *          rule?: string, severity?: "hard" | "soft", adminName?: string,
+ *          globalGoal?: string }` (unrecognized/omitted `action` defaults to `"add"`).
+ *     - Response `200`: `{ globalContext, nodes, broadcastMessage }`.
+ *     - Response `400`: invalid JSON or missing required fields for the action.
+ *     - Response `404`: `ruleId` not found during `"update"` or `"delete"`.
+ *     - Response `500`: unexpected DB failure.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding new PM/Admin governance actions (e.g., rule reordering, bulk rule
+ *     imports) or changing broadcast targets/copy when rules change.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Pod-side automatic rule acknowledgement (`ackedContextVersion`) — that
+ *     happens in `POST /api/mcp/sync` (`src/app/api/mcp/sync/route.ts`) and
+ *     `POST /api/spaces/agent-respond`.
+ *   - Critical invariants: EVERY rule/goal change MUST increment
+ *     `contextVersion` and mark all pods `status: "rule_update"` inside the
+ *     same SQLite transaction, because downstream handoff caching and MCP
+ *     auto-ACK detection rely on `node.ackedContextVersion < contextVersion`.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `src/components/BatonApp.tsx` (PM Rules Manager modal) and
+ *     `tests/baton.test.mjs`.
+ *   - Depends on `src/lib/db.ts` (`getGlobalContext`, `listDomainNodes`,
+ *     `runInTransaction`, `saveGlobalContext`, `upsertDomainNode`,
+ *     `savePeerMessage`, `saveChatMessage`, `addActivityEvent`).
+ * ============================================================================
+ */
+
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -17,6 +64,7 @@ import type {
   PeerMessage,
 } from "@/lib/types";
 
+// Rule updates must always execute dynamically against live SQLite state.
 export const dynamic = "force-dynamic";
 
 /**
@@ -28,6 +76,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: NextRequest) {
   try {
+    // 1. Parse JSON request payload.
     let body: {
       action?: unknown;
       ruleId?: unknown;
@@ -45,6 +94,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2. Normalize action discriminator (defaults to `"add"`) and admin attribution label.
     const action =
       body?.action === "update" ||
       body?.action === "delete" ||
@@ -64,6 +114,7 @@ export async function POST(req: NextRequest) {
     let summaryHeadline = "";
     let summaryDetail = "";
 
+    // 3. Validate action-specific parameters and compute the next constraints / goal state.
     if (action === "add") {
       if (typeof body.rule !== "string" || !body.rule.trim()) {
         return NextResponse.json(
@@ -72,6 +123,7 @@ export async function POST(req: NextRequest) {
         );
       }
       const ruleText = body.rule.trim().slice(0, 500);
+      // Default newly added PM rules to `"hard"` unless explicitly marked `"soft"`.
       const severity: "hard" | "soft" =
         body.severity === "soft" ? "soft" : "hard";
       const created: GlobalConstraint = {
@@ -81,6 +133,7 @@ export async function POST(req: NextRequest) {
         updatedBy: adminName,
         createdAt: now,
       };
+      // Prepend newest rule so it surfaces immediately at the top of rule lists and prompts.
       nextConstraints = [created, ...nextConstraints];
       summaryHeadline = `PM Rule Added (${severity.toUpperCase()})`;
       summaryDetail = ruleText;
@@ -104,6 +157,7 @@ export async function POST(req: NextRequest) {
         );
       }
       const ruleText = body.rule.trim().slice(0, 500);
+      // Preserve prior severity when the update payload omits `severity`.
       const severity: "hard" | "soft" =
         body.severity === "soft"
           ? "soft"
@@ -147,6 +201,8 @@ export async function POST(req: NextRequest) {
       summaryDetail = nextGoal;
     }
 
+    // 4. Bump monotonic `contextVersion` so every pod's `ackedContextVersion` becomes stale
+    //    and cached handoffs automatically invalidate.
     const nextVersion = currentCtx.contextVersion + 1;
     const updatedCtx: GlobalContext = {
       ...currentCtx,
@@ -156,6 +212,7 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     };
 
+    // Flag every connected pod with `rule_update` (visual amber alert in UI + outward pulse edges).
     const existingNodes = listDomainNodes();
     const updatedNodes: DomainNode[] = existingNodes.map((node) => ({
       ...node,
@@ -163,6 +220,7 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     }));
 
+    // Compose the broadcast PeerMessage surfaced by `baton_sync_context` and the Agent Relay.
     const broadcastMessage: PeerMessage = {
       id: `msg-${crypto.randomBytes(4).toString("hex")}`,
       fromNodeId: "orchestrator-brain",
@@ -176,6 +234,9 @@ export async function POST(req: NextRequest) {
       createdAt: now,
     };
 
+    // 5. Atomically persist context, flip all pod statuses, record peer broadcast,
+    //    mirror highlighted rule notices into both `#space-checkout` and `#space-brain`,
+    //    and log the `rule_updated` activity event.
     runInTransaction(() => {
       saveGlobalContext(updatedCtx);
       for (const node of updatedNodes) {

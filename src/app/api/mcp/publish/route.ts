@@ -1,3 +1,50 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/mcp/publish/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Autonomous agent progress-publishing endpoint (`baton_publish_update`).
+ *   Lets coding agents push real-time task updates, newly exposed API/event
+ *   contracts, versioned Living ADRs (superseding matching active titles),
+ *   owned files, validated dependency edges, and optional broadcast notes into
+ *   the Baton Orchestrator Brain. Atomically updates the pod (setting
+ *   `status: "building"` and auto-ACKing `contextVersion`), optionally emits a
+ *   `contract_update` broadcast PeerMessage, posts a live summary into
+ *   `#space-checkout`, and logs an `agent_update` activity event.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `POST /api/mcp/publish`:
+ *     - Request JSON: `{ nodeId: string, currentTask?: string, summary?: string,
+ *       exposedContract?: string, ownedFiles?: string[], dependencies?: string[],
+ *       broadcastNote?: string, author?: string,
+ *       newAdr?: { title: string, decision: string, rationale?: string,
+ *                  constraints?: string[] } }`.
+ *     - Response `200`: `{ updatedNode, addedAdr, addedContract, broadcastMessage }`.
+ *     - Response `400`: invalid JSON or missing `nodeId`.
+ *     - Response `404`: pod not found via exact / slug / `<slug>-cli` lookup.
+ *     - Response `500`: unexpected DB error.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding new agent-publishable metadata fields, modifying ADR version-bump
+ *     / supersession rules, or tweaking `#space-checkout` update formatting.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Recording ruled-out dead ends — use `src/app/api/node/ruled-out/route.ts`.
+ *   - Asking/answering peer pod questions — use `src/app/api/messages/route.ts`
+ *     and `src/app/api/messages/[id]/reply/route.ts`.
+ *   - Critical invariants: keep dependency filtering against `validIds` and
+ *     `id !== existing.id` (prevents dangling or self-loop graph edges), and
+ *     preserve non-destructive ADR supersession so historical architectural
+ *     decisions are never overwritten in place.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `cli/baton-mcp.mjs` (`baton_publish_update` MCP tool).
+ *   - Depends on `src/lib/db.ts` (`getDomainNode`, `getGlobalContext`,
+ *     `listDomainNodes`, `runInTransaction`, `upsertDomainNode`,
+ *     `savePeerMessage`, `saveChatMessage`, `addActivityEvent`).
+ * ============================================================================
+ */
+
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -12,8 +59,10 @@ import {
 } from "@/lib/db";
 import type { ADR, DomainNode, PeerMessage } from "@/lib/types";
 
+// Ensure agent publish mutations are never cached by Next.js.
 export const dynamic = "force-dynamic";
 
+/** Normalizes arbitrary pod names/IDs into kebab-case for fallback lookup. */
 function slugify(raw: string): string {
   return raw
     .toLowerCase()
@@ -21,6 +70,7 @@ function slugify(raw: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/** Resolves a pod by exact ID, slugified ID, or `<slug>-cli` collision alias. */
 function resolveNode(nodeId: string): DomainNode | null {
   return (
     getDomainNode(nodeId) ||
@@ -37,6 +87,7 @@ function resolveNode(nodeId: string): DomainNode | null {
  */
 export async function POST(req: NextRequest) {
   try {
+    // 1. Parse request JSON and validate mandatory `nodeId`.
     let body: {
       nodeId?: unknown;
       currentTask?: unknown;
@@ -70,6 +121,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2. Resolve target pod; reject with 404 if unregistered.
     const existing = resolveNode(body.nodeId.trim());
     if (!existing) {
       return NextResponse.json(
@@ -81,8 +133,10 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString();
     const globalContext = getGlobalContext();
     const allNodes = listDomainNodes();
+    // Allowed dependency IDs for graph edge integrity (excludes unknown pods & self-loops).
     const validIds = new Set(allNodes.map((n) => n.id));
 
+    // 3. Prepend newly exposed contract (case-insensitive dedupe; capped at 12 when saved).
     const updatedContracts = [...existing.exposedContracts];
     let addedContract: string | null = null;
     if (typeof body.exposedContract === "string" && body.exposedContract.trim()) {
@@ -95,6 +149,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // 4. Living ADR versioning: if an active ADR shares the same title, mark it
+    //    `"superseded"` and insert a new `"active"` ADR at `version + 1`.
     const updatedAdrs: ADR[] = [...existing.adrs];
     let addedAdr: ADR | null = null;
     if (
@@ -150,6 +206,7 @@ export async function POST(req: NextRequest) {
       updatedAdrs.unshift(addedAdr);
     }
 
+    // 5. Merge ownedFiles (new paths first, deduped, max 16) and validated dependency IDs.
     const ownedFiles = Array.isArray(body.ownedFiles)
       ? Array.from(
           new Set([
@@ -173,6 +230,7 @@ export async function POST(req: NextRequest) {
         )
       : existing.dependencies;
 
+    // 6. Construct updated DomainNode: mark `"building"`, auto-ACK latest PM rules, and promote seeded pods to `"mcp_live"`.
     const updatedNode: DomainNode = {
       ...existing,
       status: "building",
@@ -201,6 +259,7 @@ export async function POST(req: NextRequest) {
           ? updatedNode.activeAgent
           : `${updatedNode.activeAgent} (MCP)`;
 
+    // 7. Create a broadcast PeerMessage whenever the agent passed `broadcastNote` OR published a new contract.
     let broadcastMessage: PeerMessage | null = null;
     const broadcastText =
       typeof body.broadcastNote === "string" && body.broadcastNote.trim()
@@ -226,6 +285,7 @@ export async function POST(req: NextRequest) {
       };
     }
 
+    // Build human-readable bullet summary shared across the Space chat post and Activity Feed.
     const changeParts: string[] = [];
     if (typeof body.currentTask === "string" && body.currentTask.trim()) {
       changeParts.push(`task → "${updatedNode.currentTask}"`);
@@ -240,6 +300,7 @@ export async function POST(req: NextRequest) {
       changeParts.push("live heartbeat & state sync");
     }
 
+    // 8. Atomically save pod update, optional contract broadcast, `#space-checkout` message, and activity event.
     runInTransaction(() => {
       upsertDomainNode(updatedNode);
       if (broadcastMessage) {

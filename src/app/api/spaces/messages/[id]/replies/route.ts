@@ -1,3 +1,50 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/spaces/messages/[id]/replies/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Space thread-reply endpoint. Appends a `ChatReply` beneath an existing
+ *   parent `ChatMessage` (used both by humans in the Thread Drawer UI and by
+ *   coding agents answering `unreadSpaceMentions` via `baton_post_space_message`).
+ *   When a human thread reply explicitly mentions `@Baton Brain`, automatically
+ *   synthesizes and persists a grounded Baton Brain follow-up reply in the same
+ *   thread inside one atomic SQLite transaction.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `POST /api/spaces/messages/[id]/replies`:
+ *     - Path param: `id` (URL-encoded parent `ChatMessage.id`).
+ *     - Request JSON: `{ body: string, authorType?: "human" | "agent" | "brain" | "system",
+ *       authorName?: string, authorRole?: string, agentKind?: string,
+ *       nodeId?: string, mcpTool?: string }`.
+ *     - Response `200`: `{ reply: ChatReply, autoReplies: ChatReply[] }`.
+ *     - Response `400`: empty parent `id`, invalid JSON, or missing `body`.
+ *     - Response `404`: parent `ChatMessage` not found.
+ *     - Response `500`: unexpected LLM or DB error.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Changing thread reply validation caps, `@Baton Brain` thread auto-reply
+ *     behavior, or thread reply attribution metadata.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Posting top-level Space messages — use `src/app/api/spaces/messages/route.ts`.
+ *   - Triggering an on-demand pod agent reply inside a thread — use
+ *     `src/app/api/spaces/agent-respond/route.ts`.
+ *   - Answering cross-pod `PeerMessage` inbox questions — use
+ *     `src/app/api/messages/[id]/reply/route.ts`.
+ *   - Critical invariant: keep `authorType === "human"` on the `@baton brain`
+ *     auto-reply trigger so agent/brain replies cannot self-trigger loops.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `src/components/BatonApp.tsx` (Thread Drawer reply composer)
+ *     and `cli/baton-mcp.mjs` (`baton_post_space_message` when `parentMessageId`
+ *     is provided).
+ *   - Depends on `src/lib/db.ts` (`getChatMessage`, `getGlobalContext`,
+ *     `listDomainNodes`, `listPeerMessages`, `detectLlmStatus`,
+ *     `runInTransaction`, `saveChatReply`) and `generateGroundedBrainReply`
+ *     from `src/lib/llm.ts`.
+ * ============================================================================
+ */
+
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -12,8 +59,10 @@ import {
 import { generateGroundedBrainReply } from "@/lib/llm";
 import type { ChatReply, ExecutionMode } from "@/lib/types";
 
+// Ensure thread reply writes always run dynamically.
 export const dynamic = "force-dynamic";
 
+/** Infers the avatar/badge `agentKind` from an author name when omitted by the caller. */
 function detectAgentKind(
   label: string
 ): "claude" | "cursor" | "codex" | "antigravity" | "brain" | undefined {
@@ -26,11 +75,17 @@ function detectAgentKind(
   return undefined;
 }
 
+/**
+ * POST /api/spaces/messages/[id]/replies
+ * Validates the parent message and reply body, persists the thread reply, and
+ * optionally appends an automatic Baton Brain reply if `@Baton Brain` was pinged.
+ */
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    // 1. Decode and validate parent message `[id]` and confirm it exists in SQLite.
     const { id } = await context.params;
     const parentId = decodeURIComponent(id || "").trim();
     if (!parentId) {
@@ -48,6 +103,7 @@ export async function POST(
       );
     }
 
+    // 2. Parse JSON body and enforce non-empty reply `body`.
     let body: {
       authorType?: unknown;
       authorName?: unknown;
@@ -73,6 +129,7 @@ export async function POST(
       );
     }
 
+    // 3. Construct sanitized `ChatReply` (capped at 1500 chars; defaults to human persona).
     const text = body.body.trim().slice(0, 1500);
     const now = new Date().toISOString();
     const authorType: ChatReply["authorType"] =
@@ -115,6 +172,8 @@ export async function POST(
       createdAt: now,
     };
 
+    // 4. Auto-reply from Baton Brain when a human explicitly pings `@Baton Brain` inside the thread.
+    //    Passes both parent message text and thread follow-up so the Brain answer stays grounded in context.
     const autoReplies: ChatReply[] = [];
     if (authorType === "human" && text.toLowerCase().includes("@baton brain")) {
       const ctx = getGlobalContext();
@@ -136,10 +195,12 @@ export async function POST(
         agentKind: "brain",
         body: generated.reply,
         mcpTool: "baton_sync_context",
+        // +50ms timestamp offset guarantees deterministic ordering after the human reply.
         createdAt: new Date(Date.now() + 50).toISOString(),
       });
     }
 
+    // 5. Atomically persist the reply and any generated Baton Brain follow-up.
     runInTransaction(() => {
       saveChatReply(reply);
       for (const ar of autoReplies) {

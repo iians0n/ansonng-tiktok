@@ -1,11 +1,49 @@
 #!/usr/bin/env node
 /**
- * Baton CLI v3 — Zero-Friction Autonomous MCP Setup (`baton init`)
- * Run `baton init` ONCE inside a repository to:
- *   1. Register the human+agent pod with the Baton Orchestrator Brain
- *   2. Wire `.mcp.json` & `.cursor/mcp.json` automatically for Claude Code, Cursor, Codex & Antigravity
- *   3. Install the Autonomous Baton Agent Skill into `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/baton.mdc`, and `.baton/SKILL.md`
- * After `baton init`, the human runs ZERO CLI commands — the coding agent calls Baton MCP tools autonomously!
+ * ============================================================================
+ * FILE: cli/baton.mjs
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Zero-dependency Baton v3 CLI executable (`bin.baton`). Performs one-time
+ *   repository onboarding (`baton init` / `baton join`), runs the live local
+ *   sync & auto-reply bridge daemon (`baton connect`), launches the stdio MCP
+ *   server (`baton mcp`), prints MCP config snippets (`baton mcp-config`), and
+ *   exposes pod inspection/handoff/dead-end utilities (`status`, `handoff`,
+ *   `dead-end`).
+ *
+ * KEY EXPORTS / SECTIONS:
+ *   - Constants & Regexes: Ignore/extension sets, 50KB harvest cap, managed
+ *     Markdown markers, and architectural comment tag extractors.
+ *   - CLI Parsing & Helpers: `parseCli`, `slugify`, `safeGit`, `readLocalState`,
+ *     `resolveTargetAndServer`, `fetchJsonOrExit`, `copyToClipboard`.
+ *   - Local Skill & MCP Installer: `buildAutonomousSkillBlock`, `buildFullSkillFile`,
+ *     `upsertManagedMarkdownFile`, `upsertMcpJsonConfig`, `installLocalSkillAndMcp`.
+ *   - Repository Harvester: `walkRepository`, `sliceUtf8Bytes`,
+ *     `harvestManifestsAndDocs`, `isOutsideStringLiteral`, `grepIntentComments`,
+ *     `extractRecentCommits`.
+ *   - Command Runners: `runInit`, `runConnect`, `runStatus`, `runHandoff`,
+ *     `runDeadEnd`, `runMcpConfig`, and top-level `main()` dispatcher.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding/updating CLI subcommands, flags, terminal formatting, local repo
+ *     harvesting filters, or the files installed by `baton init` / `baton connect`.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Keep `#!/usr/bin/env node` on line 1 and keep this file zero-dependency
+ *     (Node built-ins + `./baton-mcp.mjs` only) so it runs in any external repo.
+ *   - NEVER alter `BATON_START_MARKER` / `BATON_END_MARKER` without matching
+ *     `src/lib/repo-reader.ts`, or managed Markdown upserts will duplicate blocks.
+ *   - NEVER remove `fs.realpathSync(fullPath).toLowerCase()` deduplication in
+ *     `harvestManifestsAndDocs` (prevents double-reading README.md on macOS),
+ *     `isOutsideStringLiteral` in `grepIntentComments`, `MAX_TREE_DEPTH = 3`, or
+ *     ASCII `\x1f` commit field splitting (all guarded by `tests/baton.test.mjs`).
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Dependencies: Node built-ins (`node:child_process`, `node:fs`, `node:os`,
+ *     `node:path`, `node:url`) and `./baton-mcp.mjs` (`startMcpServer`).
+ *   - Called by: `package.json` (`bin.baton`, `npm run init/join/baton`),
+ *     `tests/baton.test.mjs`, and end-user terminals.
+ * ============================================================================
  */
 
 import { execSync, spawnSync } from "node:child_process";
@@ -15,10 +53,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startMcpServer } from "./baton-mcp.mjs";
 
+/** Resolve absolute paths relative to this CLI file so `.mcp.json` always points to `cli/baton-mcp.mjs`. */
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const MCP_SERVER_SCRIPT = path.resolve(__dirname, "baton-mcp.mjs");
 
+/** 24-bit ANSI terminal escape codes for readable CLI output. */
 const ANSI = {
   reset: "\x1b[0m",
   bold: "\x1b[1m",
@@ -32,10 +72,15 @@ const ANSI = {
   gray: "\x1b[90m",
 };
 
+/**
+ * Sentinel comments delimiting the Baton-managed skill block inside `CLAUDE.md`
+ * and `AGENTS.md`. Must stay byte-identical to `src/lib/repo-reader.ts`.
+ */
 const BATON_START_MARKER =
   "<!-- BATON:START (auto-managed by baton — do not hand-edit between markers) -->";
 const BATON_END_MARKER = "<!-- BATON:END -->";
 
+/** Directories excluded during `walkRepository()` so build artifacts and dependencies are never indexed. */
 const IGNORED_DIRS = new Set([
   "node_modules",
   ".git",
@@ -57,6 +102,7 @@ const IGNORED_DIRS = new Set([
   "vendor",
 ]);
 
+/** Noisy lockfiles and incremental build caches excluded from the directory skeleton. */
 const IGNORED_FILES = new Set([
   "package-lock.json",
   "yarn.lock",
@@ -70,6 +116,7 @@ const IGNORED_FILES = new Set([
   ".DS_Store",
 ]);
 
+/** Binary/media/database extensions skipped during repository traversal. */
 const BINARY_EXTENSIONS = new Set([
   ".png",
   ".jpg",
@@ -108,6 +155,7 @@ const BINARY_EXTENSIONS = new Set([
   ".tsbuildinfo",
 ]);
 
+/** Source code extensions scanned by `grepIntentComments()` up to depth `MAX_SOURCE_SCAN_DEPTH`. */
 const SOURCE_EXTENSIONS = new Set([
   ".ts",
   ".tsx",
@@ -135,6 +183,7 @@ const SOURCE_EXTENSIONS = new Set([
   ".yml",
 ]);
 
+/** Ordered list of project manifest files harvested into `IntentSnapshot.manifests`. */
 const MANIFEST_CANDIDATES = [
   "package.json",
   "pyproject.toml",
@@ -148,6 +197,11 @@ const MANIFEST_CANDIDATES = [
   "Dockerfile",
 ];
 
+/**
+ * Top-level documentation candidates harvested into `IntentSnapshot.docs`.
+ * Both `README.md` and `readme.md` are listed for case-sensitive Linux repos, then
+ * deduplicated via `fs.realpathSync().toLowerCase()` on case-insensitive macOS/Windows.
+ */
 const DOC_CANDIDATES = [
   "README.md",
   "readme.md",
@@ -157,16 +211,23 @@ const DOC_CANDIDATES = [
   "ARCHITECTURE.md",
 ];
 
+/** Hard payload & traversal caps keeping `POST /api/onboard` snapshots fast and bounded. */
 const MAX_HARVEST_BYTES = 50 * 1024;
 const MAX_TREE_DEPTH = 3;
 const MAX_SOURCE_SCAN_DEPTH = 8;
 const MAX_SOURCE_FILES = 300;
 
+/**
+ * Architectural annotation extractors for standalone comment lines and trailing inline
+ * comments (supporting `//`, `/*`, `*`, `#`, `--`, and `<!--` comment syntaxes).
+ * Trailing inline matches are further filtered by `isOutsideStringLiteral()`.
+ */
 const LINE_COMMENT_INTENT_REGEX =
   /^\s*(?:\/\/|\/\*+|\*|#|--|<!--)\s*(@intent|@constraint|@contract|@ruled-out)(?:\s*[:\-]\s*|\s+)(.+)$/i;
 const INLINE_COMMENT_INTENT_REGEX =
   /(?:\/\/|\/\*|#|--|<!--)\s*(@intent|@constraint|@contract|@ruled-out)\s*[:\-]\s*(.+)$/i;
 
+/** Valid top-level subcommands; an unrecognized non-flag first arg defaults to `init <repo-path>`. */
 const KNOWN_COMMANDS = new Set([
   "init",
   "join",
@@ -180,6 +241,7 @@ const KNOWN_COMMANDS = new Set([
   "help",
 ]);
 
+/** Prints formatted CLI usage instructions and flag documentation to stdout. */
 function printUsage() {
   console.log(`
 ${ANSI.bold}${ANSI.cyan}⚡ BATON CLI v3${ANSI.reset} ${ANSI.dim}— Autonomous MCP Hub for Parallel Human + Agent Pods${ANSI.reset}
@@ -213,6 +275,12 @@ ${ANSI.bold}Common Options:${ANSI.reset}
 `);
 }
 
+/**
+ * Zero-dependency CLI argv parser.
+ * Disambiguates `--agent` depending on subcommand: boolean raw-Markdown output flag
+ * under `handoff`, versus active agent label string (`--agent "<name>"`) elsewhere.
+ * Clamps `--interval` to at least `500ms` to avoid hammering the Brain server.
+ */
 function parseCli(argv) {
   const rawArgs = argv.slice(2);
   let command = "init";
@@ -225,6 +293,7 @@ function parseCli(argv) {
     command = rawArgs[0];
     rest = rawArgs.slice(1);
   } else if (!rawArgs[0].startsWith("-")) {
+    // Allow shorthand `baton ./my-repo` as an alias for `baton init ./my-repo`
     command = "init";
     rest = rawArgs;
   }
@@ -300,6 +369,7 @@ function parseCli(argv) {
   return opts;
 }
 
+/** Converts a directory basename into a URL-safe lowercase hyphenated pod node ID. */
 function slugify(raw) {
   return String(raw || "")
     .toLowerCase()
@@ -307,6 +377,7 @@ function slugify(raw) {
     .replace(/^-+|-+$/g, "");
 }
 
+/** Runs a fixed read-only Git command inside `cwd`, returning `""` if Git is absent or fails. */
 function safeGit(cmd, cwd) {
   try {
     return execSync(cmd, {
@@ -319,6 +390,7 @@ function safeGit(cmd, cwd) {
   }
 }
 
+/** Reads `.baton/state.json` from a repository directory, returning `null` if missing or malformed. */
 function readLocalState(targetDir) {
   const statePath = path.join(targetDir, ".baton", "state.json");
   if (!fs.existsSync(statePath)) return null;
@@ -329,6 +401,10 @@ function readLocalState(targetDir) {
   }
 }
 
+/**
+ * Resolves `(targetDir, localState, serverUrl, nodeId)` by combining explicit CLI
+ * flags, `.baton/state.json`, `BATON_URL`, and `process.cwd()` defaults.
+ */
 function resolveTargetAndServer(opts, positionalIndex = 0) {
   const targetDir = path.resolve(
     opts.positionals[positionalIndex] || process.cwd()
@@ -345,6 +421,7 @@ function resolveTargetAndServer(opts, positionalIndex = 0) {
   return { targetDir, localState, serverUrl, nodeId };
 }
 
+/** Strips the Baton auto-managed block from Markdown docs before harvesting so Baton ignores its own instructions. */
 function stripManagedBatonBlock(content) {
   const startIdx = content.indexOf(BATON_START_MARKER);
   const endIdx = content.indexOf(BATON_END_MARKER);
@@ -357,6 +434,10 @@ function stripManagedBatonBlock(content) {
   return content;
 }
 
+/**
+ * Builds the marker-delimited Autonomous MCP Skill Markdown block injected into
+ * `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/baton.mdc`, and `.baton/SKILL.md`.
+ */
 function buildAutonomousSkillBlock(node, globalContext, serverUrl) {
   const rules = (globalContext.constraints || []).map(
     (c) => `- **[${c.severity.toUpperCase()}]** ${c.rule}`
@@ -392,6 +473,7 @@ function buildAutonomousSkillBlock(node, globalContext, serverUrl) {
   ].join("\n");
 }
 
+/** Wraps `buildAutonomousSkillBlock()` in YAML frontmatter for `.baton/SKILL.md`. */
 function buildFullSkillFile(node, globalContext, serverUrl) {
   return [
     `---`,
@@ -404,6 +486,11 @@ function buildFullSkillFile(node, globalContext, serverUrl) {
   ].join("\n");
 }
 
+/**
+ * Creates or non-destructively updates a Markdown guide file (`CLAUDE.md` / `AGENTS.md`).
+ * Replaces only content between `BATON_START_MARKER` and `BATON_END_MARKER` (or appends
+ * at the end if markers are absent), preserving every line of user-written team documentation.
+ */
 function upsertManagedMarkdownFile(filePath, managedBlock, defaultHeader) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   if (!fs.existsSync(filePath)) {
@@ -432,6 +519,10 @@ function upsertManagedMarkdownFile(filePath, managedBlock, defaultHeader) {
   return "updated";
 }
 
+/**
+ * Non-destructively merges `mcpServers.baton` into `.mcp.json` or `.cursor/mcp.json`
+ * while preserving any existing user MCP servers (e.g. `github`, `postgres`).
+ */
 function upsertMcpJsonConfig(filePath, serverUrl) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   let existing = {};
@@ -465,6 +556,13 @@ function upsertMcpJsonConfig(filePath, serverUrl) {
   fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
 }
 
+/**
+ * Writes Baton's local workspace files into `targetDir`:
+ *   - Always writes `.baton/CURRENT_CONTEXT.md`, `.baton/SKILL.md`, and `.baton/state.json`.
+ *   - When `syncAgentFiles` is true (default unless `--no-agent-files`), also merges
+ *     `.mcp.json` + `.cursor/mcp.json` and injects the managed Baton Skill into
+ *     `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc`.
+ */
 function installLocalSkillAndMcp(
   targetDir,
   { node, globalContext, localContextMarkdown, serverUrl, syncAgentFiles }
@@ -552,6 +650,12 @@ function installLocalSkillAndMcp(
   return { installedFiles, stateData };
 }
 
+/**
+ * Recursively walks `rootDir` in deterministic sorted order to populate two outputs:
+ *   - `treeOut`: Compact directory skeleton capped strictly at depth < `MAX_TREE_DEPTH` (3).
+ *   - `sourceFilesOut`: Deeper list of source files (up to depth 8, max 300 files)
+ *     so architectural comment annotations in nested `src/app/api/v1/...` trees are found.
+ */
 function walkRepository(rootDir, currentDir, depth, treeOut, sourceFilesOut) {
   if (depth > MAX_SOURCE_SCAN_DEPTH) return;
   let entries;
@@ -589,6 +693,7 @@ function walkRepository(rootDir, currentDir, depth, treeOut, sourceFilesOut) {
   }
 }
 
+/** Truncates a UTF-8 string to fit within `maxBytes` (accounting for the truncation suffix). */
 function sliceUtf8Bytes(str, maxBytes) {
   const buf = Buffer.from(str, "utf8");
   if (buf.length <= maxBytes) return str;
@@ -597,6 +702,14 @@ function sliceUtf8Bytes(str, maxBytes) {
   return buf.subarray(0, budget).toString("utf8") + suffix;
 }
 
+/**
+ * Harvests recognized manifests, top-level docs, and up to 6 `docs/*.md` files
+ * under a shared 50KB (`MAX_HARVEST_BYTES`) UTF-8 budget.
+ *
+ * CRITICAL GUARD: Tracks `fs.realpathSync(fullPath).toLowerCase()` in `seenCanonicalPaths`
+ * so case-insensitive macOS/Windows filesystems never double-harvest `README.md` + `readme.md`
+ * (or symlinked docs). Strips Baton-managed blocks from docs before slicing.
+ */
 function harvestManifestsAndDocs(rootDir) {
   let remainingBytes = MAX_HARVEST_BYTES;
   const manifests = {};
@@ -608,6 +721,7 @@ function harvestManifestsAndDocs(rootDir) {
     try {
       const stat = fs.statSync(fullPath);
       if (!stat.isFile()) return null;
+      // Canonical realpath deduplication prevents case-insensitive double reads (README.md vs readme.md)
       const canonical = fs.realpathSync(fullPath).toLowerCase();
       if (seenCanonicalPaths.has(canonical)) return null;
       seenCanonicalPaths.add(canonical);
@@ -652,13 +766,19 @@ function harvestManifestsAndDocs(rootDir) {
         if (content !== null) docs.push({ filename: `docs/${f}`, content });
       }
     } catch {
-      // ignore
+      // ignore unreadable docs dir
     }
   }
 
   return { manifests, docs };
 }
 
+/**
+ * Lightweight quote/escape state machine verifying that an inline comment match
+ * starts OUTSIDE `"..."`, `'...'`, and `` `...` `` string/template literals.
+ * Prevents false positives when code contains strings describing comment syntax
+ * (e.g. `` const fake = `// ...`; `` or `` export const ok = `don't`; // ... ``).
+ */
 function isOutsideStringLiteral(prefix) {
   let inDouble = false;
   let inSingle = false;
@@ -681,6 +801,11 @@ function isOutsideStringLiteral(prefix) {
   return !inDouble && !inSingle && !inBacktick;
 }
 
+/**
+ * Scans collected source files (skipping files > 160KB, capped at 40 hits total)
+ * for standalone and trailing-inline architectural comment tags (intent, constraint,
+ * contract, and ruled-out annotations).
+ */
 function grepIntentComments(sourceFiles) {
   const comments = [];
   for (const { fullPath, relPath } of sourceFiles) {
@@ -696,6 +821,7 @@ function grepIntentComments(sourceFiles) {
     const lines = raw.split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
+      // Skip Baton's own regex definition lines if onboarding Baton itself
       if (
         line.includes("LINE_COMMENT_INTENT_REGEX") ||
         line.includes("INLINE_COMMENT_INTENT_REGEX")
@@ -733,6 +859,10 @@ function grepIntentComments(sourceFiles) {
   return comments;
 }
 
+/**
+ * Extracts up to 8 recent Git commits using ASCII Unit Separator (`%x1f`) as the
+ * field delimiter so commit subjects containing `|` pipes or commas stay intact.
+ */
 function extractRecentCommits(rootDir) {
   const raw = safeGit('git log -n 8 --pretty=format:"%h%x1f%s%x1f%ai"', rootDir);
   if (!raw) return [];
@@ -750,6 +880,10 @@ function extractRecentCommits(rootDir) {
     .filter((c) => c.hash && c.message);
 }
 
+/**
+ * Calls a Baton Brain JSON endpoint with a 30s timeout, printing a concise ANSI
+ * error message and exiting with code 1 on network failure or non-2xx responses.
+ */
 async function fetchJsonOrExit(url, init = {}) {
   let response;
   try {
@@ -781,6 +915,7 @@ async function fetchJsonOrExit(url, init = {}) {
   return data;
 }
 
+/** Copies `text` to the OS clipboard via `pbcopy` (macOS), `clip` (Windows), or `xclip` (Linux). */
 function copyToClipboard(text) {
   const cmd =
     process.platform === "darwin"
@@ -795,6 +930,15 @@ function copyToClipboard(text) {
 /* =========================================================================
    COMMAND: baton init (alias: baton join)
    ========================================================================= */
+/**
+ * One-time repository onboarding command:
+ *   1. Walks the local repository and harvests skeleton, manifests, docs,
+ *      architectural comment annotations, and recent Git commits into an `IntentSnapshot`.
+ *   2. If `--dry-run`, prints the snapshot JSON and exits without touching disk or network.
+ *   3. Posts the snapshot to `POST /api/onboard` to register/update the pod in SQLite.
+ *   4. Fetches live global context (`GET /api/context/:id`) and installs local `.baton/*`,
+ *      `.mcp.json`, `.cursor/mcp.json`, `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc`.
+ */
 async function runInit(opts) {
   const targetDir = path.resolve(opts.positionals[0] || process.cwd());
   if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
@@ -818,6 +962,7 @@ async function runInit(opts) {
   const branch =
     safeGit("git rev-parse --abbrev-ref HEAD", targetDir) || "main";
 
+  // Step 1: Harvest bounded IntentSnapshot from disk
   const directoryTree = [];
   const sourceFiles = [];
   walkRepository(targetDir, targetDir, 0, directoryTree, sourceFiles);
@@ -840,6 +985,7 @@ async function runInit(opts) {
     ...(opts.mode !== "auto" ? { mode: opts.mode } : {}),
   };
 
+  // Dry-run short-circuit for offline inspection & automated CLI extraction tests
   if (opts.dryRun) {
     console.log(JSON.stringify(snapshot, null, 2));
     return;
@@ -859,12 +1005,14 @@ async function runInit(opts) {
     `   ${ANSI.gray}Harvested:${ANSI.reset}   ${directoryTree.length} paths · ${Object.keys(manifests).length} manifests · ${intentComments.length} @intent annotations · ${(payloadBytes / 1024).toFixed(1)}KB`
   );
 
+  // Step 2: Register pod with the Baton Orchestrator Brain
   const data = await fetchJsonOrExit(`${serverUrl}/api/onboard`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(snapshot),
   });
 
+  // Step 3: Pull live global context and install MCP + Autonomous Skill files locally
   const liveContext = await fetchJsonOrExit(
     `${serverUrl}/api/context/${encodeURIComponent(data.node.id)}`
   );
@@ -906,6 +1054,19 @@ async function runInit(opts) {
 /* =========================================================================
    COMMAND: baton connect (live local bridge daemon)
    ========================================================================= */
+/**
+ * Long-running (or single-pass with `--once`) local repository bridge daemon:
+ *   1. Automatically runs `runInit()` if `.baton/state.json` is absent OR if the
+ *      pod returns 404 on the Brain (e.g. after a workspace reset).
+ *   2. On each polling cycle (`POST /api/mcp/sync`):
+ *      - Rewrites `.baton/*`, `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc`
+ *        on disk whenever PM Global Rules bump to a new version.
+ *      - Auto-answers unread Space mentions via `POST /api/spaces/agent-respond`
+ *        (either live-disk scan + LLM or real installed CLI with `--live-cli`).
+ *      - Auto-answers direct open peer-to-peer questions in the pod's inbox.
+ *   3. Tracks handled message IDs in memory to avoid duplicate replies and shuts
+ *      down cleanly on `SIGINT` / `SIGTERM`.
+ */
 async function runConnect(opts) {
   let { targetDir, localState, serverUrl, nodeId } = resolveTargetAndServer(opts);
   if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
@@ -913,7 +1074,7 @@ async function runConnect(opts) {
     process.exit(1);
   }
 
-  // Ensure repo is initialized & registered on the target Baton server
+  // Step 1: Ensure repo is initialized & registered on the target Baton server
   if (!localState || !localState.nodeId) {
     console.log(
       `${ANSI.dim}No .baton/state.json found — running one-time \`baton init\` first...${ANSI.reset}\n`
@@ -975,6 +1136,7 @@ async function runConnect(opts) {
     );
   }
 
+  // Step 2: Single polling cycle — sync rules onto disk, then answer mentions & direct peer questions
   const runCycle = async () => {
     const syncRes = await fetchJsonOrExit(`${serverUrl}/api/mcp/sync`, {
       method: "POST",
@@ -982,6 +1144,7 @@ async function runConnect(opts) {
       body: JSON.stringify({ nodeId }),
     });
 
+    // 2a. Rewrite local skill & context files whenever PM rules bumped since last local sync
     const latestVersion = syncRes.syncedRuleVersion ?? syncRes.globalContext?.contextVersion ?? 0;
     if (syncRes.ackedNewRules || latestVersion !== lastSyncedRuleVersion) {
       const { installedFiles } = installLocalSkillAndMcp(targetDir, {
@@ -997,6 +1160,7 @@ async function runConnect(opts) {
       );
     }
 
+    // 2b. Answer any unread Space @mentions directed at this pod
     const unreadMentions = Array.isArray(syncRes.unreadSpaceMentions)
       ? syncRes.unreadSpaceMentions
       : [];
@@ -1027,7 +1191,7 @@ async function runConnect(opts) {
       );
     }
 
-    // Handle direct peer-to-peer questions (not already triggered by a Space mention)
+    // 2c. Handle direct peer-to-peer questions (skipping mirrored "Mentioned in Space:" entries handled in 2b)
     const directQuestions = (
       Array.isArray(syncRes.inboxMessages) ? syncRes.inboxMessages : []
     ).filter(
@@ -1074,6 +1238,7 @@ async function runConnect(opts) {
     return;
   }
 
+  // Step 3: Register graceful shutdown handlers and enter polling loop
   const onStop = () => {
     stopped = true;
     console.log(`\n${ANSI.dim}Baton Live Bridge stopped.${ANSI.reset}`);
@@ -1098,6 +1263,7 @@ async function runConnect(opts) {
 /* =========================================================================
    COMMAND: baton status
    ========================================================================= */
+/** Queries `GET /api/context/:nodeId` and prints a concise terminal status card for the pod. */
 async function runStatus(opts) {
   const { serverUrl, nodeId } = resolveTargetAndServer(opts);
   const data = await fetchJsonOrExit(
@@ -1144,6 +1310,11 @@ async function runStatus(opts) {
 /* =========================================================================
    COMMAND: baton handoff
    ========================================================================= */
+/**
+ * Compiles a fresh Dual-Mode Handoff via `POST /api/handoff` (`force: true`) and
+ * prints either raw Agent Context Markdown (`--agent`) or the formatted `<30s`
+ * Human Takeover Brief, with optional `--write` (`.baton/HANDOFF.md`) and `--copy`.
+ */
 async function runHandoff(opts) {
   const { targetDir, serverUrl, nodeId } = resolveTargetAndServer(opts);
   const mode = opts.mode === "live" ? "live" : "replay";
@@ -1154,6 +1325,7 @@ async function runHandoff(opts) {
     body: JSON.stringify({ nodeId, mode, force: true }),
   });
 
+  // Raw Markdown output mode for piping directly into another coding agent
   if (opts.agentFormat && !opts.human) {
     const md = pkg.agentPayload.systemPromptMarkdown;
     if (opts.writeFile) {
@@ -1204,6 +1376,11 @@ async function runHandoff(opts) {
 /* =========================================================================
    COMMAND: baton dead-end
    ========================================================================= */
+/**
+ * Records a DO NOT REPEAT dead end on the current pod via `POST /api/node/ruled-out`.
+ * Passes `positionalIndex = 99` to `resolveTargetAndServer` so positional args 0 & 1
+ * (`<approach>` and optional `<reason>`) are never mistaken for a repository path.
+ */
 async function runDeadEnd(opts) {
   const approach = opts.positionals[0];
   const reason = opts.reason || opts.positionals[1];
@@ -1240,6 +1417,7 @@ async function runDeadEnd(opts) {
 /* =========================================================================
    COMMAND: baton mcp-config
    ========================================================================= */
+/** Prints paste-ready `mcpServers.baton` JSON targeting this installation's `cli/baton-mcp.mjs`. */
 function runMcpConfig(opts) {
   const serverUrl = (
     opts.serverUrl ||
@@ -1258,6 +1436,7 @@ function runMcpConfig(opts) {
   console.log(JSON.stringify(config, null, 2));
 }
 
+/** Top-level CLI entrypoint dispatching subcommands (forwarding `baton mcp` directly to `startMcpServer`). */
 async function main() {
   const opts = parseCli(process.argv);
   if (opts.help || opts.command === "help") {

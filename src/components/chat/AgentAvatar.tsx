@@ -1,10 +1,55 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/chat/AgentAvatar.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Shared visual identity & rich-chat formatting primitives used across the
+ *   entire Baton light-mode UI. Provides branded circular avatars for Baton
+ *   Brain and supported local coding agents (`claude`, `cursor`, `codex`,
+ *   `antigravity`), deterministic pastel initials avatars for humans, inline
+ *   `@MentionChip` pills, lightweight markdown + `@mention` chat parsing
+ *   (`renderRichChatBody`), and 24-hour clock timestamp formatting.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - inferAgentKind(name): Maps an agent/display string to `AgentKind`.
+ *   - AgentAvatar({ name, type, agentKind, size }): Stateless avatar badge
+ *     (`xs` | `sm` | `md` | `lg`).
+ *   - MentionChip({ label }): Inline bordered `@` pill with embedded `xs` avatar.
+ *   - renderRichChatBody(text, extraMentions): Parses newlines, `@mentions`
+ *     (longest-first, regex-escaped), `**bold**`, and `` `inline code` `` into
+ *     safe React nodes without `dangerouslySetInnerHTML`.
+ *   - formatClockTime(iso): Formats ISO timestamps as `HH:MM` (24-hour).
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding visual branding/icons for a new coding agent provider (update
+ *     `AgentKind`, `inferAgentKind`, `AgentAvatar`, and `KNOWN_MENTIONS`).
+ *   - Extending safe inline chat formatting tokens (e.g., links or strikethrough).
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Server-side mention extraction / pod routing (that lives in backend
+ *     message routes under `src/app/api/spaces/*`, not here).
+ *   - Keep this module purely presentational and stateless (no hooks or fetches).
+ *
+ * RENDERED BY / CALLS:
+ *   - Imported by: `LandingPage`, `SpacesSidebar`, `SpaceChatView`,
+ *     `ThreadPane`, `MembersPane`, `ContextHandoffTab`, `DomainServiceNode`,
+ *     `OrchestratorBrainNode`.
+ *   - Calls: Pure helper functions and Lucide icons only; no API calls.
+ * ============================================================================
+ */
+
 import React from "react";
 import { Sparkles, Terminal } from "lucide-react";
 
+/** Supported first-class AI/orchestrator visual avatar identities. */
 export type AgentKind = "claude" | "cursor" | "codex" | "antigravity" | "brain";
 
+/**
+ * Infers an `AgentKind` from an agent or display label (case-insensitive).
+ * Returns `undefined` for human names or unrecognized agent strings.
+ */
 export function inferAgentKind(name: string): AgentKind | undefined {
   const lower = name.toLowerCase();
   if (lower.includes("brain") || lower.includes("baton")) return "brain";
@@ -15,6 +60,7 @@ export function inferAgentKind(name: string): AgentKind | undefined {
   return undefined;
 }
 
+/** Deterministic light-mode pastel badge palettes assigned to human teammates. */
 const HUMAN_TONES = [
   "bg-[#DBEAFE] text-[#1D4ED8] border-[#BFDBFE]",
   "bg-[#FCE7F3] text-[#BE185D] border-[#FBCFE8]",
@@ -23,6 +69,7 @@ const HUMAN_TONES = [
   "bg-[#EDE9FE] text-[#6D28D9] border-[#DDD6FE]",
 ];
 
+/** Unsigned 32-bit string hash used to pick a stable pastel tone per human name. */
 function hashName(name: string): number {
   let h = 0;
   for (let i = 0; i < name.length; i++) {
@@ -31,6 +78,7 @@ function hashName(name: string): number {
   return h;
 }
 
+/** Extracts 1-2 uppercase initials from a teammate's display name (fallback `?`). */
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -38,15 +86,23 @@ function initials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+/**
+ * Circular avatar badge rendering custom brand marks for Baton Brain and
+ * recognized coding agents, or deterministic pastel initials for humans.
+ */
 export function AgentAvatar({
   name,
   type,
   agentKind,
   size = "md",
 }: {
+  /** Display name of the human, agent, or Brain (used for inference & initials). */
   name: string;
+  /** Author category controlling fallback styling when `agentKind` is omitted. */
   type: "human" | "agent" | "brain" | "system";
+  /** Explicit agent brand override; inferred from `name` for non-humans if unset. */
   agentKind?: AgentKind;
+  /** Circular dimension preset: `xs` (16px), `sm` (24px), `md` (28px), `lg` (36px). */
   size?: "xs" | "sm" | "md" | "lg";
 }) {
   const dims =
@@ -58,8 +114,10 @@ export function AgentAvatar({
           ? "w-9 h-9 text-xs"
           : "w-7 h-7 text-[11px]";
 
+  // Never misclassify a human teammate as an agent even if their name contains a keyword.
   const kind = agentKind || (type !== "human" ? inferAgentKind(name) : undefined);
 
+  /* Branded Avatar 1: Baton Brain (blue gradient face/antenna glyph) */
   if (type === "brain" || kind === "brain") {
     return (
       <span
@@ -86,6 +144,7 @@ export function AgentAvatar({
     );
   }
 
+  /* Branded Avatar 2: Claude Code (warm terracotta starburst glyph) */
   if (kind === "claude") {
     return (
       <span
@@ -104,6 +163,7 @@ export function AgentAvatar({
     );
   }
 
+  /* Branded Avatar 3: Codex (indigo terminal icon) */
   if (kind === "codex") {
     return (
       <span
@@ -115,6 +175,7 @@ export function AgentAvatar({
     );
   }
 
+  /* Branded Avatar 4: Cursor (dark charcoal isometric cube glyph) */
   if (kind === "cursor") {
     return (
       <span
@@ -134,6 +195,7 @@ export function AgentAvatar({
     );
   }
 
+  /* Branded Avatar 5: Antigravity (violet sparkle icon) */
   if (kind === "antigravity") {
     return (
       <span
@@ -145,6 +207,7 @@ export function AgentAvatar({
     );
   }
 
+  /* Fallback Avatar: Deterministic pastel initials badge for human teammates */
   const tone = HUMAN_TONES[hashName(name) % HUMAN_TONES.length];
   return (
     <span
@@ -156,6 +219,7 @@ export function AgentAvatar({
   );
 }
 
+/** Inline bordered `@mention` chip pairing an `xs` `AgentAvatar` with the target label. */
 export function MentionChip({ label }: { label: string }) {
   const kind = inferAgentKind(label);
   const type = kind === "brain" ? "brain" : kind ? "agent" : "human";
@@ -168,6 +232,7 @@ export function MentionChip({ label }: { label: string }) {
   );
 }
 
+/** Baseline mention targets highlighted in chat even when `extraMentions` is omitted. */
 const KNOWN_MENTIONS = [
   "Baton Brain",
   "Claude Code",
@@ -182,6 +247,10 @@ const KNOWN_MENTIONS = [
   "Alex (PM)",
 ];
 
+/**
+ * Splits a plain text segment into React fragments, `<strong>` (`**bold**`),
+ * and `<code>` (`` `code` ``) spans without invoking raw HTML injection.
+ */
 function renderFormattingTokens(segment: string, keyPrefix: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
@@ -225,10 +294,17 @@ function renderFormattingTokens(segment: string, keyPrefix: string): React.React
   return out;
 }
 
+/**
+ * Renders multi-line chat and handoff copy with inline `@MentionChip` badges,
+ * `**bold**` text, and `` `inline code` `` spans.
+ * Sorts candidate mentions longest-first and regex-escapes special characters
+ * (such as parentheses in `Alex (PM)`) before scanning each line.
+ */
 export function renderRichChatBody(
   text: string,
   extraMentions: string[] = []
 ): React.ReactNode {
+  // Longest-first ordering ensures multi-word names match before shorter prefixes.
   const mentionList = Array.from(new Set([...extraMentions, ...KNOWN_MENTIONS])).sort(
     (a, b) => b.length - a.length
   );
@@ -252,6 +328,7 @@ export function renderRichChatBody(
           )
         );
       }
+      // Normalize matched casing to the canonical display label from `mentionList`.
       const matched =
         mentionList.find((c) => c.toLowerCase() === m![1].toLowerCase()) || m[1];
       pieces.push(
@@ -272,6 +349,7 @@ export function renderRichChatBody(
   });
 }
 
+/** Formats an ISO-8601 timestamp into a compact 24-hour `HH:MM` clock string. */
 export function formatClockTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";

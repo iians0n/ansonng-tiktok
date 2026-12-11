@@ -1,5 +1,44 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/LandingPage.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Public marketing & interactive product-preview landing page rendered at `/`.
+ *   Showcases Baton's OpenMeld-inspired 4-pane Space workspace via a live
+ *   scenario switcher (`parallel`, `pm_rule`, `handoff`), an interactive
+ *   3-step MCP onboarding terminal demo, a 4-card core capability grid, and
+ *   direct CTAs linking into `/dashboard`.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - No props (self-contained static showcase page).
+ *   - scenario: Controls the 3rd message card and Rules version (`v4` vs `v5`)
+ *     inside the static 4-pane product mockup window.
+ *   - onboardTab: Switches between the 3 scripted CLI/MCP terminal transcripts
+ *     (`init`, `mcp`, `peer`) in `ONBOARD_TABS`.
+ *   - handleCopy + copyTimerRef: Copies the active onboarding command with a
+ *     1.8s visual confirmation and unmount timer cleanup.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Updating landing-page marketing copy, preview mockup scenarios, terminal
+ *     transcript examples, navigation anchor links, or `/dashboard` CTAs.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing actual live workspace behavior (live Spaces, chat, threads,
+ *     MCP sync, and handoffs belong in `BatonApp.tsx` and `src/components/chat/*`).
+ *   - Changing `/?node=<id>` deep-link redirect handling (that happens on the
+ *     server in `src/app/page.tsx` before `<LandingPage />` mounts).
+ *   - Preserve the Fluid Functionalism light-mode palette (`bg-white`,
+ *     `#F7F7F8` surfaces, `#111114` primary ink, `.composer-surface` class).
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/app/page.tsx`.
+ *   - Calls: `AgentAvatar` and `MentionChip` from `./chat/AgentAvatar`;
+ *     navigates to `/dashboard` via Next.js `<Link>`; no API calls.
+ * ============================================================================
+ */
+
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -21,9 +60,16 @@ import {
 } from "lucide-react";
 import { AgentAvatar, MentionChip } from "./chat/AgentAvatar";
 
+/** Interactive preview states shown inside the hero 4-pane Space mockup. */
 type PreviewScenario = "parallel" | "pm_rule" | "handoff";
+
+/** Tab identifiers for the 3-step terminal onboarding walkthrough section. */
 type OnboardTab = "init" | "mcp" | "peer";
 
+/**
+ * Scripted CLI and MCP call transcripts rendered in the `#onboarding` terminal
+ * switcher, along with the single command copied by the "Copy" button.
+ */
 const ONBOARD_TABS: Record<
   OnboardTab,
   {
@@ -74,18 +120,28 @@ const ONBOARD_TABS: Record<
   },
 };
 
+/**
+ * Baton public landing page featuring an interactive Space preview, MCP setup
+ * walkthrough, capability overview, and entry links to `/dashboard`.
+ */
 export function LandingPage() {
+  /** Active scenario pill in the hero 4-pane Space mockup window. */
   const [scenario, setScenario] = useState<PreviewScenario>("parallel");
+  /** Active tab in the `#onboarding` terminal walkthrough card. */
   const [onboardTab, setOnboardTab] = useState<OnboardTab>("init");
+  /** Visual confirmation flag after copying the active onboarding command. */
   const [copied, setCopied] = useState(false);
+  /** Timeout handle resetting `copied` after 1.8s (cleared on unmount). */
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Clear copy-feedback timer if user navigates away before timeout fires.
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
+  /** Copies the selected terminal tab's command string to the system clipboard. */
   const handleCopy = (text: string) => {
     navigator.clipboard
       ?.writeText(text)
@@ -97,11 +153,12 @@ export function LandingPage() {
       .catch(() => {});
   };
 
+  /** Currently displayed onboarding tab definition from `ONBOARD_TABS`. */
   const activeTab = ONBOARD_TABS[onboardTab];
 
   return (
     <div className="min-h-screen bg-white text-[#111114] overflow-x-clip">
-      {/* Crisp Sticky Light Header (Fluid Functionalism) */}
+      {/* Sticky Top Navigation Header (Brand mark, section anchors, quick CTA) */}
       <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-md border-b border-[#EBEBEF]">
         <div className="max-w-6xl mx-auto px-5 h-15 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2.5">
@@ -152,7 +209,7 @@ export function LandingPage() {
         </div>
       </header>
 
-      {/* HERO SECTION */}
+      {/* Hero Section: Headline, Value Prop, Primary CTAs, and 4-Pane Interactive Preview */}
       <section className="max-w-6xl mx-auto px-5 pt-14 pb-16">
         <div className="max-w-3xl mx-auto text-center">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F4F4F5] border border-black/[0.06] text-[11.5px] font-medium text-[#52525B] mb-5">
@@ -194,9 +251,9 @@ export function LandingPage() {
           </div>
         </div>
 
-        {/* INTERACTIVE 4-PANE SPACE PREVIEW (Modeled Directly After OpenMeld!) */}
+        {/* Interactive 4-Pane Space Product Mockup (mirrors BatonApp layout) */}
         <div id="preview" className="space-y-3">
-          {/* Interactive Scenario Switcher Pills */}
+          {/* Scenario Switcher Pills */}
           <div className="flex flex-wrap items-center justify-center gap-2">
             {(
               [
@@ -222,7 +279,7 @@ export function LandingPage() {
 
           {/* 4-Pane Product Mockup Window */}
           <div className="rounded-3xl bg-white border border-black/[0.09] shadow-[0_24px_70px_rgba(17,17,20,0.08)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[470px]">
-            {/* Pane 1: Spaces Sidebar */}
+            {/* Mockup Pane 1: Spaces Sidebar */}
             <div className="hidden lg:flex lg:col-span-2 bg-[#F7F7F8] border-r border-[#E8E8EC] flex-col p-3 select-none">
               <div className="flex items-center justify-between px-1.5 pb-3">
                 <span className="text-[13px] font-semibold text-[#111114]">
@@ -268,7 +325,7 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Pane 2: Center Messages Column */}
+            {/* Mockup Pane 2: Center Messages Column (3rd bubble swaps per selected scenario) */}
             <div className="lg:col-span-5 bg-white flex flex-col border-r border-[#E8E8EC]">
               <div className="px-4 pt-3 border-b border-[#E8E8EC] flex items-center justify-between">
                 <div>
@@ -339,6 +396,7 @@ export function LandingPage() {
                   </div>
                 </div>
 
+                {/* Scenario-dependent 3rd message bubble */}
                 {scenario === "pm_rule" ? (
                   <div className="flex items-start gap-2.5">
                     <AgentAvatar name="Baton Brain" type="brain" size="sm" />
@@ -395,7 +453,7 @@ export function LandingPage() {
                 )}
               </div>
 
-              {/* Clean Mini Composer */}
+              {/* Decorative Mini Composer */}
               <div className="px-4 pb-3 pt-1">
                 <div className="composer-surface px-3 py-2 flex items-center justify-between text-[12px] text-[#6E6E77]">
                   <span className="flex items-center gap-1 truncate">
@@ -412,7 +470,7 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Pane 3: Right Thread Pane */}
+            {/* Mockup Pane 3: Right Thread Pane */}
             <div className="hidden md:flex lg:col-span-3 bg-white flex-col border-r border-[#E8E8EC] p-3.5 space-y-3 text-[12px]">
               <div className="font-semibold text-[13px] pb-2 border-b border-[#EBEBEF]">
                 Thread
@@ -436,7 +494,7 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Pane 4: Right Members Tree (OpenMeld Signature!) */}
+            {/* Mockup Pane 4: Right Members Tree (Organization + Human-Agent Pairs) */}
             <div className="hidden lg:flex lg:col-span-2 bg-white flex-col p-3.5 space-y-3 text-[12px] select-none">
               <div className="font-semibold text-[13px] pb-2 border-b border-[#EBEBEF] flex items-center gap-1.5">
                 <span>Members</span>
@@ -490,7 +548,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* EFFORTLESS 1-COMMAND ONBOARDING & AUTONOMOUS MCP */}
+      {/* Section: Effortless 1-Command Onboarding & Autonomous MCP Terminal Switcher */}
       <section
         id="onboarding"
         className="max-w-5xl mx-auto px-5 py-16 border-t border-[#EBEBEF]"
@@ -548,6 +606,7 @@ export function LandingPage() {
             </button>
           </div>
 
+          {/* Dark Terminal Transcript Preview */}
           <div className="rounded-2xl bg-[#18181B] p-5 font-mono text-xs leading-6 text-white overflow-x-auto">
             {activeTab.lines.map((line, i) => (
               <div
@@ -572,7 +631,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* FOCUSED CORE CAPABILITIES (NO BLOAT) */}
+      {/* Section: 4-Card Core Capabilities Grid */}
       <section
         id="features"
         className="max-w-6xl mx-auto px-5 py-16 border-t border-[#EBEBEF]"
@@ -625,7 +684,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* FINAL CTA */}
+      {/* Section: Final Bottom Call-to-Action Card */}
       <section className="max-w-4xl mx-auto px-5 py-14 text-center">
         <div className="rounded-3xl bg-[#F7F7F8] border border-black/[0.08] p-10">
           <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] mb-3">
@@ -649,6 +708,7 @@ export function LandingPage() {
         </div>
       </section>
 
+      {/* Footer */}
       <footer className="border-t border-[#EBEBEF] py-7 px-5">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-[#6E6E77]">
           <div className="flex items-center gap-2">

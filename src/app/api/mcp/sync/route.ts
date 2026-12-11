@@ -1,3 +1,56 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/mcp/sync/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Primary autonomous MCP heartbeat & rule-synchronization endpoint
+ *   (`baton_sync_context`). When a coding agent starts a task or polls for
+ *   updates, this route auto-ACKs the latest `GlobalContext.contextVersion`,
+ *   updates the pod's task/agent/owner/status and `lastMcpSyncAt`, upgrades
+ *   `"seeded"` pods to `"mcp_live"`, logs an `mcp_sync` activity event, and
+ *   returns the full context bundle: PM rules, open peer inbox questions,
+ *   unread `@mentions` in Space chat (with exact `baton_post_space_message`
+ *   reply hints), recent peer answers, rule broadcasts, peer pod summaries,
+ *   and fresh `CURRENT_CONTEXT.md` markdown.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `POST /api/mcp/sync`:
+ *     - Request JSON: `{ nodeId: string, currentTask?: string,
+ *       activeAgent?: string, humanOwner?: string }`.
+ *     - Response `200`: `{ globalContext, node, syncedRuleVersion,
+ *       ackedNewRules, inboxMessages, unreadSpaceMentions, peerAnswers,
+ *       ruleBroadcasts, recentSpaceMessages, peerPods, localContextMarkdown }`.
+ *     - Response `400`: invalid JSON or missing `nodeId`.
+ *     - Response `404`: pod not found via exact / slug / `<slug>-cli` lookup.
+ *     - Response `500`: unexpected DB or markdown build failure.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Changing pod status transition precedence during sync (`needs_input` vs.
+ *     `building` vs. clearing `rule_update`), unread Space mention matching
+ *     rules, or fields returned to `baton_sync_context`.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Publishing new contracts/ADRs from an agent — use
+ *     `src/app/api/mcp/publish/route.ts`.
+ *   - Pure read-only status inspection without auto-ACKing rules — use
+ *     `src/app/api/context/[nodeId]/route.ts`.
+ *   - Critical invariants: ALWAYS set `ackedContextVersion =
+ *     globalContext.contextVersion` and `lastMcpSyncAt = now` inside the
+ *     transaction, and keep `unreadSpaceMentions` filtering out messages
+ *     authored by the same pod or already replied to by that pod to prevent
+ *     infinite agent reply loops.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `cli/baton-mcp.mjs` (`baton_sync_context` MCP tool),
+ *     `cli/baton.mjs` (`runConnect` daemon), and `src/components/BatonApp.tsx`
+ *     (manual Sync / Sync All Pods buttons).
+ *   - Depends on `src/lib/db.ts` (`getDomainNode`, `getGlobalContext`,
+ *     `listPeerMessages`, `listDomainNodes`, `listChatMessages`,
+ *     `runInTransaction`, `upsertDomainNode`, `addActivityEvent`) and
+ *     `src/lib/llm.ts` (`buildLocalContextMarkdown`).
+ * ============================================================================
+ */
+
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -13,8 +66,10 @@ import {
 import { buildLocalContextMarkdown } from "@/lib/llm";
 import type { DomainNode } from "@/lib/types";
 
+// Disable caching so every MCP sync reads/writes live SQLite state.
 export const dynamic = "force-dynamic";
 
+/** Normalizes arbitrary node identifiers into kebab-case for fallback lookup. */
 function slugify(raw: string): string {
   return raw
     .toLowerCase()
@@ -22,6 +77,7 @@ function slugify(raw: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/** Resolves a pod by exact ID, slugified ID, or `<slug>-cli` collision alias. */
 function resolveNode(nodeId: string): DomainNode | null {
   return (
     getDomainNode(nodeId) ||
@@ -38,6 +94,7 @@ function resolveNode(nodeId: string): DomainNode | null {
  */
 export async function POST(req: NextRequest) {
   try {
+    // 1. Parse request JSON and validate mandatory `nodeId`.
     let body: {
       nodeId?: unknown;
       currentTask?: unknown;
@@ -60,6 +117,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2. Resolve registered pod; return 404 with onboarding hint if unknown.
     const existing = resolveNode(body.nodeId.trim());
     if (!existing) {
       return NextResponse.json(
@@ -70,6 +128,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 3. Load current global PM rules and slice peer messages into inbox, answers, and broadcasts.
     const now = new Date().toISOString();
     const globalContext = getGlobalContext();
     const allMessages = listPeerMessages(100);
@@ -92,10 +151,12 @@ export async function POST(req: NextRequest) {
         m.toNodeId === "all"
     );
 
+    // Track whether this sync is acknowledging newly bumped PM rules (changes activity title + `ackedNewRules`).
     const hadPendingRules =
       existing.ackedContextVersion < globalContext.contextVersion ||
       existing.status === "rule_update";
 
+    // Sanitize optional live task/agent/owner overrides supplied by the calling agent.
     const nextTask =
       typeof body.currentTask === "string" && body.currentTask.trim()
         ? body.currentTask.trim().slice(0, 240)
@@ -111,6 +172,11 @@ export async function POST(req: NextRequest) {
         ? body.humanOwner.trim().slice(0, 80)
         : existing.humanOwner;
 
+    // 4. Compute next pod status by priority:
+    //    (a) open direct peer question -> `needs_input`
+    //    (b) caller declared an active `currentTask` -> `building`
+    //    (c) clearing prior `rule_update` after auto-ACK -> `active`
+    //    (d) otherwise retain existing status.
     const hasIncomingOpenQuestions = inboxMessages.some(
       (m) => m.toNodeId === existing.id && m.kind === "question"
     );
@@ -123,6 +189,7 @@ export async function POST(req: NextRequest) {
           ? "active"
           : existing.status;
 
+    // Auto-ACK latest PM rule version and promote `"seeded"` pods to `"mcp_live"` on first real MCP sync.
     const updatedNode: DomainNode = {
       ...existing,
       status: nextStatus,
@@ -143,6 +210,7 @@ export async function POST(req: NextRequest) {
         n.dependencies.includes(updatedNode.id)
     );
 
+    // Build refreshed `.baton/CURRENT_CONTEXT.md` markdown for the agent / daemon to save locally.
     const localContextMarkdown = buildLocalContextMarkdown(
       updatedNode,
       globalContext,
@@ -150,6 +218,7 @@ export async function POST(req: NextRequest) {
       relatedMessages
     );
 
+    // 5. Atomically persist the auto-ACKed node state and log an `mcp_sync` activity event.
     runInTransaction(() => {
       upsertDomainNode(updatedNode);
       addActivityEvent({
@@ -169,6 +238,9 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    // 6. Scan recent Space chat messages for unread `@mentions` targeting this pod/agent.
+    //    Matches structured `mentions[]` or raw `@<agent|podName|podId>` in body text,
+    //    excluding messages authored by this pod or already replied to by this pod.
     const allSpaceMsgs = listChatMessages(undefined, 80);
     const shortAgentLower = updatedNode.activeAgent
       .replace(/\s*\(MCP\)$/i, "")
@@ -193,6 +265,7 @@ export async function POST(req: NextRequest) {
           bodyLower.includes(`@${nodeNameLower}`) ||
           bodyLower.includes(`@${nodeIdLower}`);
         if (!mentionsMe) return false;
+        // Deduplication guard: suppress once this pod (or agent name when nodeId absent) has replied in-thread.
         const alreadyReplied = m.replies.some(
           (r) =>
             r.nodeId === updatedNode.id ||
@@ -207,9 +280,11 @@ export async function POST(req: NextRequest) {
         from: m.authorName,
         body: m.body,
         createdAt: m.createdAt,
+        // Actionable MCP call hint so autonomous coding agents reply in the exact right thread.
         replyHint: `Call baton_post_space_message({ parentMessageId: "${m.id}", authorName: "${updatedNode.activeAgent.replace(/\s*\(MCP\)$/i, "")}", humanOwner: "${updatedNode.humanOwner}", nodeId: "${updatedNode.id}", body: "..." })`,
       }));
 
+    // Provide a brief ambient feed of the last 8 messages from the primary team Space.
     const recentSpaceMessages = allSpaceMsgs
       .filter((m) => m.spaceId === "space-checkout")
       .slice(-8)

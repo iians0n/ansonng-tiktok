@@ -1,5 +1,50 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/graph/DynamicGraphView.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Interactive `@xyflow/react` Parallel Pods Graph rendered in the center
+ *   stage when the user selects `"graph"` on the left icon rail. Lays out the
+ *   central `OrchestratorBrainNode` surrounded by an elliptical orbit of
+ *   `DomainServiceNode` cards connected via animated `BatonEdge` links, with
+ *   dragged-position persistence across 2-second workspace polls, dynamic
+ *   closest-face handle selection, a floating PM Rule pending-sync banner,
+ *   MiniMap, Controls, and a bottom legend + "Reset Layout" pill.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - globalContext / domainNodes / graphEdges / messages / selectedNodeId:
+ *     Live topology inputs streamed from `BatonApp`.
+ *   - onSelectNode / onSyncAllPodsViaMcp: Clicking the Brain opens PM Rules;
+ *     clicking a pod routes to its Context & Handoff tab (`BatonApp`).
+ *   - pickHandles / getDefaultPosition / getNodeCenter: Pure geometry helpers
+ *     matching card sizes (`304x208` Brain, `278x184` Pod) for radial layout
+ *     and dynamic face-to-face edge routing.
+ *   - draggedPositionsRef + onNodesChange + handleResetLayout: Preserves custom
+ *     dragged positions (and React Flow `measured` dimensions) across state
+ *     refreshes until the user clicks "Reset Layout".
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Tuning the radial elliptical radii (`radiusX` / `radiusY`), fitView
+ *     zoom bounds, MiniMap color semantics, or canvas floating HUD overlays.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Do NOT move `nodeTypes` or `edgeTypes` inside the component body — React
+ *     Flow requires referentially stable type maps to prevent node remounting.
+ *   - Do NOT change card center offsets (`152/104`, `139/92`) unless you also
+ *     change the card dimensions in `OrchestratorBrainNode.tsx` / `DomainServiceNode.tsx`.
+ *   - Graph chrome overrides (`.react-flow__controls`, `.react-flow__minimap`)
+ *     live in `src/app/globals.css`.
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/BatonApp.tsx` (when `railMode === "graph"`).
+ *   - Renders: `OrchestratorBrainNode`, `DomainServiceNode`, `BatonEdge`, and
+ *     `@xyflow/react` (`ReactFlow`, `Background`, `Controls`, `MiniMap`).
+ *   - Calls: `onSelectNode`, `onSyncAllPodsViaMcp`; no direct `fetch`.
+ * ============================================================================
+ */
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
@@ -29,30 +74,46 @@ import {
 } from "./DomainServiceNode";
 import { BatonEdge, type BatonEdgeData } from "./BatonEdge";
 
+/** Props passed from `BatonApp` into the React Flow Parallel Pods Graph view. */
 interface DynamicGraphViewProps {
+  /** Brain metadata displayed on the central hub node and pending-sync banner. */
   globalContext: GlobalContext;
+  /** Registered human+agent pods laid out around the central Brain. */
   domainNodes: DomainNode[];
+  /** Server-derived edges (orchestrator links, dependencies, peer Q&A arcs). */
   graphEdges: GraphEdge[];
+  /** Cross-pod peer Q&A records used to badge open questions on nodes. */
   messages: PeerMessage[];
+  /** Currently selected pod ID highlighted with a blue card border. */
   selectedNodeId: string | null;
+  /** Handles clicking a node or a pod's quick `Handoff ->` button. */
   onSelectNode: (
     nodeId: string,
     initialTab?: "overview" | "comms" | "handoff"
   ) => void;
+  /** Optional callback reserved for jumping to the Spaces chat relay. */
   onOpenRelay: () => void;
+  /** Bulk-ACKs pending PM rules across out-of-date pods via `/api/mcp/sync`. */
   onSyncAllPodsViaMcp: () => Promise<void>;
+  /** Optional callback reserved for restoring the 5-pod seeded baseline. */
   onResetToSeeded: () => void;
 }
 
+/** Module-level React Flow node registry (must remain stable across renders). */
 const nodeTypes = {
   orchestratorBrain: OrchestratorBrainNode,
   domainService: DomainServiceNode,
 };
 
+/** Module-level React Flow edge registry (must remain stable across renders). */
 const edgeTypes = {
   batonEdge: BatonEdge,
 };
 
+/**
+ * Chooses the closest facing source/target handle pair (`s-*` / `t-*`) based
+ * on whether the dominant delta between node centers is horizontal or vertical.
+ */
 function pickHandles(
   sourcePos: { x: number; y: number },
   targetPos: { x: number; y: number }
@@ -69,6 +130,11 @@ function pickHandles(
     : { sourceHandle: "s-top", targetHandle: "t-bottom" };
 }
 
+/**
+ * Computes default top-left `(x, y)` coordinates: places `orchestrator-brain`
+ * at the origin and arranges domain pods evenly along an ellipse centered on
+ * the Brain (`{ x: 152, y: 104 }`), starting at 12 o'clock (`-π/2`).
+ */
 function getDefaultPosition(
   nodeId: string,
   index: number,
@@ -83,15 +149,21 @@ function getDefaultPosition(
   const angle = (index / Math.max(totalCount, 1)) * Math.PI * 2 - Math.PI / 2;
   const cx = brainCenter.x + Math.cos(angle) * radiusX;
   const cy = brainCenter.y + Math.sin(angle) * radiusY;
+  // Offset by half of DomainServiceNode's rendered dimensions (278x184 -> 139, 92).
   return { x: Math.round(cx - 139), y: Math.round(cy - 92) };
 }
 
+/** Returns the approximate geometric center of a node from its top-left position. */
 function getNodeCenter(nodeId: string, pos: { x: number; y: number }) {
   return nodeId === "orchestrator-brain"
     ? { x: pos.x + 152, y: pos.y + 104 }
     : { x: pos.x + 139, y: pos.y + 92 };
 }
 
+/**
+ * Interactive light-mode React Flow topology canvas visualizing the Baton Brain,
+ * parallel human+agent pods, MCP rule sync state, and live peer Q&A arcs.
+ */
 export function DynamicGraphView({
   globalContext,
   domainNodes,
@@ -101,17 +173,22 @@ export function DynamicGraphView({
   onSelectNode,
   onSyncAllPodsViaMcp,
 }: DynamicGraphViewProps) {
+  /** Loading lock for the top floating "Sync All via MCP" pill button. */
   const [syncingAll, setSyncingAll] = useState(false);
+  /** True after the user drags any node, revealing the bottom "Reset Layout" action. */
   const [hasCustomLayout, setHasCustomLayout] = useState(false);
+  /** Persists user-dragged node positions across 2-second `/api/state` refreshes. */
   const draggedPositionsRef = useRef<Map<string, { x: number; y: number }>>(
     new Map()
   );
 
+  /** Open cross-pod peer Q&A messages used for Brain & pod badge counts. */
   const openQuestions = useMemo(
     () => messages.filter((m) => m.status === "open"),
     [messages]
   );
 
+  /** Pods still awaiting MCP ACK for `globalContext.contextVersion`. */
   const pendingRuleNodes = useMemo(
     () =>
       domainNodes.filter(
@@ -124,6 +201,10 @@ export function DynamicGraphView({
 
   const syncedCount = domainNodes.length - pendingRuleNodes.length;
 
+  /**
+   * Rebuilds the React Flow `Node[]` array (1 central Brain + N domain pods),
+   * honoring any custom coordinates stored in `draggedPositionsRef`.
+   */
   const buildNodes = useCallback((): Node[] => {
     const count = domainNodes.length;
     const brainPos =
@@ -181,8 +262,10 @@ export function DynamicGraphView({
     onSelectNode,
   ]);
 
+  /** Controlled React Flow node list supporting interactive dragging and live polling updates. */
   const [flowNodes, setFlowNodes] = useState<Node[]>(() => buildNodes());
 
+  // Reconcile fresh workspace data into `flowNodes` while preserving React Flow's `measured` bounds.
   useEffect(() => {
     setFlowNodes((prev) => {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
@@ -193,6 +276,7 @@ export function DynamicGraphView({
     });
   }, [buildNodes]);
 
+  /** Applies React Flow node changes and records dragged positions in `draggedPositionsRef`. */
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     let dragged = false;
     for (const change of changes) {
@@ -205,12 +289,17 @@ export function DynamicGraphView({
     setFlowNodes((currentNodes) => applyNodeChanges(changes, currentNodes));
   }, []);
 
+  /** Clears all custom dragged coordinates and restores the default radial ellipse layout. */
   const handleResetLayout = useCallback(() => {
     draggedPositionsRef.current.clear();
     setHasCustomLayout(false);
     setFlowNodes(buildNodes());
   }, [buildNodes]);
 
+  /**
+   * Computes React Flow `Edge[]` from current live node positions so handle
+   * attachment faces and `brainCenter` obstacle avoidance stay accurate while dragging.
+   */
   const flowEdges = useMemo<Edge[]>(() => {
     const centerMap = new Map<string, { x: number; y: number }>();
     for (const n of flowNodes) {
@@ -231,6 +320,7 @@ export function DynamicGraphView({
         sourceHandle,
         targetHandle,
         type: "batonEdge",
+        // Elevate open peer Q&A arcs above standard orchestrator/dependency links.
         zIndex: edge.status === "peer_open" ? 25 : 10,
         data: {
           kind: edge.kind,
@@ -245,6 +335,7 @@ export function DynamicGraphView({
 
   return (
     <div className="relative w-full h-full bg-[#FAFAFA]">
+      {/* Main Interactive React Flow Canvas */}
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
@@ -265,6 +356,7 @@ export function DynamicGraphView({
           color="#D4D4D8"
         />
         <Controls position="top-left" showInteractive={false} />
+        {/* Bottom-right MiniMap color-coded by Brain (blue), Pending Rules (amber), Peer Q&A (violet), Synced (emerald) */}
         <MiniMap
           position="bottom-right"
           pannable
@@ -280,6 +372,7 @@ export function DynamicGraphView({
         />
       </ReactFlow>
 
+      {/* Top Floating Banner when PM Rules Broadcast Awaits Pod MCP ACKs */}
       {pendingRuleNodes.length > 0 && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-full bg-[#FFFBEB] border border-[#F59E0B]/50 shadow-sm px-3.5 py-1.5 flex items-center gap-2.5 text-xs">
           <Radio className="w-3.5 h-3.5 text-[#D97706]" />
@@ -306,6 +399,7 @@ export function DynamicGraphView({
         </div>
       )}
 
+      {/* Bottom Floating Legend Pill + Conditional "Reset Layout" Control */}
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-4 px-3.5 py-1.5 rounded-full bg-white/95 border border-black/[0.08] shadow-xs text-[11px] font-medium text-[#52525B]">
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-[#2563EB]" />

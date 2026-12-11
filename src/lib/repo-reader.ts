@@ -1,9 +1,53 @@
+/**
+ * ============================================================================
+ * FILE: src/lib/repo-reader.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Server-side local filesystem bridge for connected repositories. Provides
+ *   strict path-traversal-safe file listing/reading, live disk code search for
+ *   grounded agent replies, local repository snapshot harvesting, installed coding
+ *   CLI detection (`claude`, `codex`, `gemini`), and non-destructive MCP/Skill
+ *   file wiring into local repos.
+ *
+ * KEY EXPORTS / SECTIONS:
+ *   - `detectLocalRuntimeStatus`: Probes & caches installed `claude`/`codex`/`gemini` CLIs.
+ *   - `resolveContainedFile`: Two-stage `realpathSync` containment guard blocking traversal & symlink escapes.
+ *   - `listSafeRepoFiles`: Bounded recursive file lister skipping build/vendor directories.
+ *   - `readSafeRepoFile`: Safe UTF-8 file reader with byte cap and truncation indicator.
+ *   - `LiveCodeMatch` / `searchLiveRepoCode`: Live disk keyword/identifier ranker + Git status probe.
+ *   - `scanLocalRepository`: Harvests manifests, docs, architectural comment tags, and Git commits into an `IntentSnapshot`.
+ *   - `wireLocalRepoMcpAndSkill`: Writes `.baton/*`, merges `.mcp.json`/`.cursor/mcp.json`, and updates `CLAUDE.md`/`AGENTS.md`/`.cursor/rules/baton.mdc`.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Improving live code search scoring/tokenization, adding supported manifest or
+ *     source file extensions, or updating the skill/MCP files written by `/api/repos/connect`.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - NEVER weaken `resolveContainedFile` (`realpathSync` checks on both `repoPath` and
+ *     the target file are a critical security boundary verified by `tests/baton.test.mjs`).
+ *   - NEVER pass user-supplied strings to shell-interpolating `execSync`; `findBinary`
+ *     must remain `execFileSync("which", [bin])`, and `safeGit` only executes fixed
+ *     constant Git commands.
+ *   - CLI-side repo harvesting (for standalone `baton init`) lives in `cli/baton.mjs`
+ *     so the CLI stays zero-dependency; keep marker strings (`BATON_START_MARKER` /
+ *     `BATON_END_MARKER`) identical across both files.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Dependencies: Node built-ins (`node:child_process`, `node:fs`, `node:os`, `node:path`)
+ *     and `src/lib/types.ts`.
+ *   - Called by: `src/lib/db.ts` (`detectLocalRuntimeStatus`), `src/lib/llm.ts`
+ *     (`detectLocalRuntimeStatus`, `searchLiveRepoCode`), `src/app/api/repos/files/route.ts`
+ *     (`listSafeRepoFiles`, `readSafeRepoFile`), and `src/app/api/repos/connect/route.ts`
+ *     (`scanLocalRepository`, `wireLocalRepoMcpAndSkill`).
+ * ============================================================================
+ */
 import { execSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { GlobalContext, IntentSnapshot, LocalRuntimeStatus } from "./types";
 
+/** Directories skipped during recursive traversal to keep scans fast and free of vendor/build noise. */
 const IGNORED_DIRS = new Set([
   "node_modules",
   ".git",
@@ -24,6 +68,7 @@ const IGNORED_DIRS = new Set([
   "vendor",
 ]);
 
+/** Text/source file extensions eligible for listing, live code search, and annotation extraction. */
 const SOURCE_EXTENSIONS = new Set([
   ".ts",
   ".tsx",
@@ -48,6 +93,7 @@ const SOURCE_EXTENSIONS = new Set([
   ".md",
 ]);
 
+/** Dependency/build manifests harvested into `IntentSnapshot.manifests` during `scanLocalRepository()`. */
 const MANIFEST_CANDIDATES = [
   "package.json",
   "pyproject.toml",
@@ -60,17 +106,32 @@ const MANIFEST_CANDIDATES = [
   "Dockerfile",
 ];
 
+/** Top-level engineering docs harvested into `IntentSnapshot.docs` (with managed Baton blocks stripped). */
 const DOC_CANDIDATES = ["README.md", "ARCHITECTURE.md", "CLAUDE.md", "AGENTS.md"];
 
+/**
+ * HTML comment delimiters wrapping Baton's auto-managed skill block inside
+ * `CLAUDE.md` and `AGENTS.md`. Must stay identical to `cli/baton.mjs` so updates
+ * from either the CLI or server API overwrite the same block without touching user text.
+ */
 const BATON_START_MARKER =
   "<!-- BATON:START (auto-managed by baton — do not hand-edit between markers) -->";
 const BATON_END_MARKER = "<!-- BATON:END -->";
 
+/**
+ * Matches standalone comment lines carrying structured architectural tags
+ * (intent, constraint, contract, or ruled-out) across C-style, hash, SQL, and HTML comments.
+ */
 const LINE_COMMENT_INTENT_REGEX =
   /^\s*(?:\/\/|\/\*+|\*|#|--|<!--)\s*(@intent|@constraint|@contract|@ruled-out)(?:\s*[:\-]\s*|\s+)(.+)$/i;
 
+/** Process-lifetime cache for `detectLocalRuntimeStatus()` so `which` is not re-spawned on every `/api/state` poll. */
 let cachedRuntimeStatus: LocalRuntimeStatus | null = null;
 
+/**
+ * Resolves a CLI binary on `PATH` using `execFileSync` (no shell spawned) with a 2s timeout.
+ * Returns the resolved executable path or `null` if unavailable.
+ */
 function findBinary(bin: string): string | null {
   try {
     const out = execFileSync("which", [bin], {
@@ -84,6 +145,10 @@ function findBinary(bin: string): string | null {
   }
 }
 
+/**
+ * Detects whether local `claude`, `codex`, and `gemini` CLI binaries are installed
+ * on the host machine and caches the result for the lifetime of the server process.
+ */
 export function detectLocalRuntimeStatus(): LocalRuntimeStatus {
   if (cachedRuntimeStatus) return cachedRuntimeStatus;
   const claudePath = findBinary("claude");
@@ -100,6 +165,10 @@ export function detectLocalRuntimeStatus(): LocalRuntimeStatus {
   return cachedRuntimeStatus;
 }
 
+/**
+ * Executes a fixed read-only Git command inside `cwd` with a 3-second timeout,
+ * returning trimmed stdout or `""` when the directory is not a Git repository.
+ */
 function safeGit(cmd: string, cwd: string): string {
   try {
     return execSync(cmd, {
@@ -113,6 +182,10 @@ function safeGit(cmd: string, cwd: string): string {
   }
 }
 
+/**
+ * Removes Baton's auto-managed skill section from a doc file before harvesting so
+ * Baton does not re-ingest its own generated prompt text as repository documentation.
+ */
 function stripManagedBatonBlock(content: string): string {
   const startIdx = content.indexOf(BATON_START_MARKER);
   const endIdx = content.indexOf(BATON_END_MARKER);
@@ -125,7 +198,19 @@ function stripManagedBatonBlock(content: string): string {
 }
 
 /**
- * Strictly resolve a relative file path inside repoPath, blocking path traversal.
+ * Strictly resolve a relative file path inside `repoPath`, blocking path traversal
+ * and symlink escapes.
+ *
+ * SECURITY BOUNDARY (two-stage containment check):
+ *   1. Resolve canonical `rootReal = fs.realpathSync(path.resolve(repoPath))` and
+ *      verify the lexical join `path.resolve(rootReal, relPath)` stays inside
+ *      `rootReal + path.sep` (blocks `../` traversal and sibling prefix tricks like
+ *      `/repo` vs `/repo-secret`).
+ *   2. Confirm the target exists and is a regular file, then resolve its canonical
+ *      `candidateReal = fs.realpathSync(candidate)` and verify containment a second
+ *      time (blocks symlinks placed inside the repo pointing outside `rootReal`).
+ *
+ * @returns The canonical absolute file path on disk, or `null` if blocked/missing.
  */
 export function resolveContainedFile(
   repoPath: string,
@@ -133,6 +218,7 @@ export function resolveContainedFile(
 ): string | null {
   if (!repoPath || !relPath) return null;
   try {
+    // Stage 1: Canonicalize repo root and check lexical containment before touching the target
     const rootReal = fs.realpathSync(path.resolve(repoPath));
     const candidate = path.resolve(rootReal, relPath);
     if (
@@ -141,9 +227,11 @@ export function resolveContainedFile(
     ) {
       return null;
     }
+    // Confirm the candidate exists and is a regular file (not a directory or socket)
     if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
       return null;
     }
+    // Stage 2: Resolve symlinks on the target itself and re-verify containment inside rootReal
     const candidateReal = fs.realpathSync(candidate);
     if (
       candidateReal !== rootReal &&
@@ -157,6 +245,11 @@ export function resolveContainedFile(
   }
 }
 
+/**
+ * Recursively lists source, config, and Baton skill files inside `repoPath` up to
+ * depth 5 and capped at `limit` entries (default 80), returning normalized POSIX
+ * relative paths sorted alphabetically per directory.
+ */
 export function listSafeRepoFiles(repoPath: string, limit = 80): string[] {
   const out: string[] = [];
   if (!repoPath || !fs.existsSync(repoPath)) return out;
@@ -177,6 +270,8 @@ export function listSafeRepoFiles(repoPath: string, limit = 80): string[] {
       const rel = path.relative(root, full).split(path.sep).join("/");
       if (e.isDirectory()) {
         if (IGNORED_DIRS.has(e.name)) continue;
+        // Skip hidden directories except `.baton` and `.cursor` (Note: both are in IGNORED_DIRS above,
+        // and key `.baton/*` / `.mcp.json` files are explicitly appended below after the walk.)
         if (e.name.startsWith(".") && e.name !== ".baton" && e.name !== ".cursor") {
           continue;
         }
@@ -196,7 +291,7 @@ export function listSafeRepoFiles(repoPath: string, limit = 80): string[] {
   }
 
   walk(root, 0);
-  // Also include .mcp.json & .baton/SKILL.md if present
+  // Explicitly surface Baton/MCP config & context files so users can inspect them in the drawer
   for (const special of [".mcp.json", ".baton/SKILL.md", ".baton/CURRENT_CONTEXT.md"]) {
     if (
       !out.includes(special) &&
@@ -208,6 +303,11 @@ export function listSafeRepoFiles(repoPath: string, limit = 80): string[] {
   return out.slice(0, limit);
 }
 
+/**
+ * Safely reads a single UTF-8 file inside `repoPath` after passing `resolveContainedFile()`.
+ * Caps returned content at `maxBytes` (default 24KB) and reports original byte length
+ * and whether truncation occurred.
+ */
 export function readSafeRepoFile(
   repoPath: string,
   relPath: string,
@@ -232,6 +332,7 @@ export function readSafeRepoFile(
   }
 }
 
+/** Single ranked line-level match returned by `searchLiveRepoCode()`. */
 export interface LiveCodeMatch {
   file: string;
   line: number;
@@ -239,7 +340,16 @@ export interface LiveCodeMatch {
 }
 
 /**
- * Actually searches live source files on disk inside repoPath for tokens mentioned in a prompt.
+ * Searches LIVE source files on disk inside `repoPath` (never stale DB snapshots)
+ * for code identifiers, filenames, and keywords referenced in a teammate's prompt.
+ *
+ * Ranking heuristics:
+ *   - Preserves original casing first to recognize code identifiers (`snake_case`,
+ *     `camelCase`, `ALL_CAPS_CONST`, dotted filenames like `store.ts`, slash paths).
+ *   - Weights code identifier matches (+14) much higher than generic prose keywords (+2..6),
+ *     plus bonuses for source code files (+5), direct filename matches (+8), and
+ *     architectural comment lines (+2).
+ *   - Also collects live `git rev-parse --abbrev-ref HEAD` and `git status --short`.
  */
 export function searchLiveRepoCode(
   repoPath: string,
@@ -250,10 +360,12 @@ export function searchLiveRepoCode(
     return { matches: [], branch: "main", gitStatusShort: "", fileCount: 0 };
   }
 
+  // Exclude Baton-managed agent instruction files so matches come from real repo code/docs
   const files = listSafeRepoFiles(repoPath, 100).filter(
     (f) => !f.startsWith(".baton/") && !f.startsWith(".cursor/") && f !== "CLAUDE.md" && f !== "AGENTS.md"
   );
 
+  // Common conversational and agent-mention stop words that should not dominate ranking
   const stopWords = new Set([
     "which", "files", "what", "where", "does", "this", "that", "with", "from",
     "have", "about", "check", "please", "could", "would", "should", "claude",
@@ -261,7 +373,7 @@ export function searchLiveRepoCode(
     "currently", "right", "there", "their", "your", "into", "value", "now", "are",
   ]);
 
-  // Extract raw tokens (preserving case to detect code identifiers like MAX_SESSION_TTL or getSessionRegion)
+  // Step 1: Extract raw tokens while preserving case to detect code identifiers like MAX_SESSION_TTL or getSessionRegion
   const rawTokens = prompt
     .replace(/[^A-Za-z0-9_.\-/]+/g, " ")
     .split(/\s+/)
@@ -280,6 +392,7 @@ export function searchLiveRepoCode(
       .map((w) => w.toLowerCase())
   );
 
+  // Deduplicate lowercase query keywords (capped at 14 tokens for predictable O(lines * keywords) scan time)
   const keywords = Array.from(
     new Set(
       rawTokens
@@ -295,6 +408,7 @@ export function searchLiveRepoCode(
 
   const scored: Array<LiveCodeMatch & { score: number }> = [];
 
+  // Step 2: Scan each file on disk (up to 32KB per file) and score matching lines
   for (const rel of files) {
     const read = readSafeRepoFile(repoPath, rel, 32 * 1024);
     if (!read) continue;
@@ -304,6 +418,7 @@ export function searchLiveRepoCode(
     const baseLower = path.basename(rel).toLowerCase();
     const ext = path.extname(rel).toLowerCase();
     const isCodeFile = codeExtSet.has(ext);
+    // Boost files explicitly named in the question (e.g. "in store.ts")
     const directFileHit = keywords.some(
       (k) =>
         (k.includes(".") && baseLower === k) ||
@@ -325,6 +440,7 @@ export function searchLiveRepoCode(
         }
       }
 
+      // Check whether this line carries an architectural annotation comment tag
       const isIntent = /@(intent|contract|constraint|ruled-out)/i.test(line);
       if (keywordMatchCount === 0 && !(directFileHit && (isIntent || i < 4))) {
         continue;
@@ -341,10 +457,12 @@ export function searchLiveRepoCode(
         score,
       });
       fileHits++;
+      // Cap per-file matches so a single repetitive file cannot crowd out other matches
       if (fileHits >= 6) break;
     }
   }
 
+  // Step 3: Sort highest-scoring matches first with deterministic file + line tie-breaking
   scored.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file) || a.line - b.line);
   const matches: LiveCodeMatch[] = scored.slice(0, maxMatches).map(({ file, line, snippet }) => ({
     file,
@@ -352,6 +470,7 @@ export function searchLiveRepoCode(
     snippet,
   }));
 
+  // Step 4: Capture live Git branch and uncommitted working-tree summary
   const branch = safeGit("git rev-parse --abbrev-ref HEAD", repoPath) || "main";
   const gitStatusShort = safeGit("git status --short", repoPath)
     .split(/\r?\n/)
@@ -363,8 +482,9 @@ export function searchLiveRepoCode(
 }
 
 /**
- * Scans a real local repository directory into an IntentSnapshot and writes
- * .mcp.json, .cursor/mcp.json, .baton/SKILL.md, CLAUDE.md, AGENTS.md, and .cursor/rules/baton.mdc.
+ * Scans a real local repository directory on the server into an `IntentSnapshot`
+ * (directory skeleton, manifests, cleaned docs, architectural comment tags, and up
+ * to 8 recent Git commits). Used by `POST /api/repos/connect` for 1-click onboarding.
  */
 export function scanLocalRepository(
   targetDir: string,
@@ -383,17 +503,20 @@ export function scanLocalRepository(
     "Local Engineer";
   const branch = safeGit("git rev-parse --abbrev-ref HEAD", resolved) || "main";
 
+  // Build shallow directory skeleton (depth <= 3, max 120 paths)
   const files = listSafeRepoFiles(resolved, 120);
   const directoryTree = files
     .filter((f) => f.split("/").length <= 3)
     .slice(0, 120);
 
+  // Harvest recognized package/build manifests (up to 8KB each)
   const manifests: Record<string, string> = {};
   for (const m of MANIFEST_CANDIDATES) {
     const read = readSafeRepoFile(resolved, m, 8000);
     if (read) manifests[m] = read.content;
   }
 
+  // Harvest top-level Markdown docs after stripping any Baton auto-managed block
   const docs: { filename: string; content: string }[] = [];
   for (const d of DOC_CANDIDATES) {
     const read = readSafeRepoFile(resolved, d, 8000);
@@ -403,6 +526,7 @@ export function scanLocalRepository(
     }
   }
 
+  // Extract up to 30 standalone architectural comment annotations across source files
   const intentComments: IntentSnapshot["intentComments"] = [];
   for (const rel of files) {
     if (rel.startsWith(".baton/") || rel.startsWith(".cursor/")) continue;
@@ -424,6 +548,7 @@ export function scanLocalRepository(
     if (intentComments.length >= 30) break;
   }
 
+  // Parse up to 8 recent commits using ASCII Unit Separator (\x1f) so pipe chars in commit messages stay intact
   const rawCommits = safeGit(
     'git log -n 8 --pretty=format:"%h%x1f%s%x1f%ai"',
     resolved
@@ -457,6 +582,11 @@ export function scanLocalRepository(
   };
 }
 
+/**
+ * Creates or updates a Markdown file (`CLAUDE.md` / `AGENTS.md`) by replacing only
+ * the text between `BATON_START_MARKER` and `BATON_END_MARKER` (or appending the
+ * block if markers are absent), preserving all surrounding user-authored guidance.
+ */
 function upsertManagedFile(
   filePath: string,
   managedBlock: string,
@@ -486,6 +616,10 @@ function upsertManagedFile(
   }
 }
 
+/**
+ * Non-destructively merges `mcpServers.baton` into an existing `.mcp.json` or
+ * `.cursor/mcp.json` file while preserving any pre-existing user MCP server entries.
+ */
 function upsertMcpJson(filePath: string, mcpScript: string, serverUrl: string): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   let existing: Record<string, unknown> = {};
@@ -517,8 +651,11 @@ function upsertMcpJson(filePath: string, mcpScript: string, serverUrl: string): 
 }
 
 /**
- * Installs real .mcp.json, .cursor/mcp.json, .baton/SKILL.md, CURRENT_CONTEXT.md,
- * CLAUDE.md, AGENTS.md, and .cursor/rules/baton.mdc directly into a local repo.
+ * Installs real `.mcp.json`, `.cursor/mcp.json`, `.baton/SKILL.md`,
+ * `.baton/CURRENT_CONTEXT.md`, `.baton/state.json`, `CLAUDE.md`, `AGENTS.md`,
+ * and `.cursor/rules/baton.mdc` directly into a connected local repository.
+ *
+ * @returns Relative list of installed/updated paths for API response display.
  */
 export function wireLocalRepoMcpAndSkill(
   repoPath: string,
@@ -537,6 +674,7 @@ export function wireLocalRepoMcpAndSkill(
   const batonDir = path.join(root, ".baton");
   fs.mkdirSync(batonDir, { recursive: true });
 
+  // Build marker-delimited Autonomous Skill block embedding current PM rules & pod ID
   const shortAgent = params.activeAgent.replace(/\s*\(MCP\)$/i, "");
   const skillBlock = [
     BATON_START_MARKER,
@@ -555,6 +693,7 @@ export function wireLocalRepoMcpAndSkill(
     BATON_END_MARKER,
   ].join("\n");
 
+  // Step 1: Persist Baton's local context, standalone SKILL.md, and pod state.json
   fs.writeFileSync(
     path.join(batonDir, "CURRENT_CONTEXT.md"),
     params.localContextMarkdown,
@@ -582,12 +721,15 @@ export function wireLocalRepoMcpAndSkill(
     "utf8"
   );
 
+  // Step 2: Merge Baton stdio MCP server config into Claude Code & Cursor MCP JSON files
   upsertMcpJson(path.join(root, ".mcp.json"), mcpScript, params.serverUrl);
   upsertMcpJson(
     path.join(root, ".cursor", "mcp.json"),
     mcpScript,
     params.serverUrl
   );
+
+  // Step 3: Inject/update managed Baton skill block in CLAUDE.md, AGENTS.md, and Cursor .mdc rule
   upsertManagedFile(
     path.join(root, "CLAUDE.md"),
     skillBlock,

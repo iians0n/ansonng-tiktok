@@ -1,5 +1,45 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/PmAdminRulesModal.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Admin dialog for Product Managers / leads to create, edit, retire, or
+ *   one-click broadcast Global Rules (`GlobalConstraint[]`) stored in the
+ *   Baton Brain. Every mutation bumps `contextVersion`, posts a broadcast into
+ *   Spaces, and flags all connected agent pods to ACK the new rules via MCP.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - open / onClose: Controls modal visibility and backdrop/close dismissal
+ *     (Escape key dismissal is coordinated by `BatonApp`).
+ *   - globalContext / totalPods: Displays current `contextVersion`, active
+ *     constraints list, and total pods that will receive the broadcast.
+ *   - onAddRule / onUpdateRule / onDeleteRule: Async mutation callbacks wired
+ *     by `BatonApp.mutatePmRules` -> `POST /api/admin/rules`.
+ *   - handleAdd / handlePresetAdd / startEdit / handleSaveEdit / handleDelete:
+ *     Local form and inline-edit handlers with `submitting` lock and error state.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adjusting the PM Rule authoring UX, severity toggles (`hard` vs `soft`),
+ *     preset picker presentation, or inline edit/retire controls.
+ *   - Adding validation or confirmation UI before retiring a rule.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Editing the preset catalog itself (those live in `PRESET_PM_RULES` inside
+ *     `src/lib/seed.ts`).
+ *   - Changing rule persistence, version bumping, or Space broadcast posting
+ *     logic (handled in `POST /api/admin/rules` and `BatonApp.mutatePmRules`).
+ *   - Keep the Fluid Functionalism light-mode dialog palette (`bg-white`,
+ *     `#F7F7F8` cards, amber hard-rule badges, blue soft-rule badges).
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/BatonApp.tsx`.
+ *   - Calls: `onAddRule`, `onUpdateRule`, `onDeleteRule` (all delegate to
+ *     `BatonApp.mutatePmRules` -> `POST /api/admin/rules`).
+ * ============================================================================
+ */
+
 import React, { useState } from "react";
 import {
   Check,
@@ -14,25 +54,37 @@ import {
 import { PRESET_PM_RULES } from "@/lib/seed";
 import type { GlobalConstraint, GlobalContext } from "@/lib/types";
 
+/** Props passed from `BatonApp` to control the PM / Admin Global Rules dialog. */
 interface PmAdminRulesModalProps {
+  /** Whether the modal overlay is currently visible. */
   open: boolean;
+  /** Callback to close the modal (triggered by backdrop click or close icon). */
   onClose: () => void;
+  /** Current Brain global context containing `contextVersion` and `constraints`. */
   globalContext: GlobalContext;
+  /** Number of connected local agent pods notified on rule version bump. */
   totalPods: number;
+  /** Persists and broadcasts a newly authored or preset PM rule. */
   onAddRule: (
     rule: string,
     severity: "hard" | "soft",
     adminName: string
   ) => Promise<void>;
+  /** Updates an existing constraint's text/severity and broadcasts the bump. */
   onUpdateRule: (
     ruleId: string,
     rule: string,
     severity: "hard" | "soft",
     adminName: string
   ) => Promise<void>;
+  /** Retires (deletes) an existing constraint and broadcasts the bump. */
   onDeleteRule: (ruleId: string, adminName: string) => Promise<void>;
 }
 
+/**
+ * Modal dialog for managing org-wide PM / Admin rules with 1-click presets
+ * and inline CRUD over active constraints.
+ */
 export function PmAdminRulesModal({
   open,
   onClose,
@@ -42,17 +94,27 @@ export function PmAdminRulesModal({
   onUpdateRule,
   onDeleteRule,
 }: PmAdminRulesModalProps) {
+  /** Attribution label recorded in `updatedBy` on rule changes. */
   const [adminName, setAdminName] = useState("Alex (PM / Admin)");
+  /** Draft text for the "Add New Global Rule" form. */
   const [newRule, setNewRule] = useState("");
+  /** Selected enforcement level for the new rule draft. */
   const [newSeverity, setNewSeverity] = useState<"hard" | "soft">("hard");
+  /** ID of the constraint currently open in inline edit mode, or null. */
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** Inline editor draft text for the active `editingId` constraint. */
   const [editRuleText, setEditRuleText] = useState("");
+  /** Inline editor severity selection for the active `editingId` constraint. */
   const [editSeverity, setEditSeverity] = useState<"hard" | "soft">("hard");
+  /** Shared in-flight lock preventing concurrent rule mutations across buttons. */
   const [submitting, setSubmitting] = useState(false);
+  /** Inline API error banner message when a mutation rejects. */
   const [error, setError] = useState<string | null>(null);
 
+  // Unmount dialog DOM completely when closed to keep keyboard focus clean.
   if (!open) return null;
 
+  /** Submits the custom rule form and clears the textarea on success. */
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRule.trim()) return;
@@ -72,6 +134,7 @@ export function PmAdminRulesModal({
     }
   };
 
+  /** Immediately adds and broadcasts one of the pre-authored `PRESET_PM_RULES`. */
   const handlePresetAdd = async (rule: string, severity: "hard" | "soft") => {
     setSubmitting(true);
     setError(null);
@@ -86,12 +149,14 @@ export function PmAdminRulesModal({
     }
   };
 
+  /** Populates inline edit state for a specific existing constraint row. */
   const startEdit = (c: GlobalConstraint) => {
     setEditingId(c.id);
     setEditRuleText(c.rule);
     setEditSeverity(c.severity);
   };
 
+  /** Persists edits for the currently edited constraint and exits edit mode. */
   const handleSaveEdit = async (ruleId: string) => {
     if (!editRuleText.trim()) return;
     setSubmitting(true);
@@ -111,6 +176,7 @@ export function PmAdminRulesModal({
     }
   };
 
+  /** Retires a rule from the Brain and clears edit state if it was being edited. */
   const handleDelete = async (ruleId: string) => {
     setSubmitting(true);
     setError(null);
@@ -125,10 +191,12 @@ export function PmAdminRulesModal({
   };
 
   return (
+    /* Modal Backdrop (clicking outside closes the dialog) */
     <div
       className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
+      {/* Dialog Surface (stops propagation so internal clicks don't dismiss) */}
       <div
         role="dialog"
         aria-modal="true"
@@ -136,6 +204,7 @@ export function PmAdminRulesModal({
         className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-white border border-black/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.16)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Modal Header: Rule version summary + close button */}
         <div className="px-5 py-4 border-b border-[#E8E8EC] bg-[#FAFAFB] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center justify-center text-[#B45309] shrink-0">
@@ -173,14 +242,16 @@ export function PmAdminRulesModal({
           </button>
         </div>
 
+        {/* Scrollable Modal Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Mutation Error Alert */}
           {error && (
             <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2.5 text-xs text-[#9F1239]">
               {error}
             </div>
           )}
 
-          {/* Add New Rule */}
+          {/* Section 1: Add & Broadcast New Custom Rule Form */}
           <form
             onSubmit={handleAdd}
             className="rounded-2xl bg-[#F7F7F8] border border-black/[0.06] p-4 space-y-3"
@@ -208,6 +279,7 @@ export function PmAdminRulesModal({
               className="w-full rounded-xl bg-white border border-black/[0.1] focus:border-[#2563EB] focus:outline-none p-2.5 text-xs text-[#111114] placeholder-[#9898A3] resize-none"
             />
 
+            {/* Severity Selector + Broadcast Submit Button */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <button
@@ -249,7 +321,7 @@ export function PmAdminRulesModal({
             </div>
           </form>
 
-          {/* 1-Click Presets */}
+          {/* Section 2: 1-Click Preset PM Rules (deduped case-insensitively against active constraints) */}
           <div>
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[#52525B] mb-2">
               <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -257,6 +329,7 @@ export function PmAdminRulesModal({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {PRESET_PM_RULES.map((preset) => {
+                // Disable preset button when an identical rule text is already active.
                 const alreadyActive = globalContext.constraints.some(
                   (c) => c.rule.toLowerCase() === preset.rule.toLowerCase()
                 );
@@ -299,7 +372,7 @@ export function PmAdminRulesModal({
             </div>
           </div>
 
-          {/* Active Rules */}
+          {/* Section 3: Active Global Rules List (supports inline edit & retirement) */}
           <div className="space-y-2">
             <div className="text-xs font-semibold text-[#52525B]">
               Active Global Rules ({globalContext.constraints.length})
@@ -312,6 +385,7 @@ export function PmAdminRulesModal({
                   className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] p-3"
                 >
                   {isEditing ? (
+                    /* Inline Edit Form for Selected Rule */
                     <div className="space-y-2">
                       <textarea
                         rows={2}
@@ -365,6 +439,7 @@ export function PmAdminRulesModal({
                       </div>
                     </div>
                   ) : (
+                    /* Read-Only Rule Row with Edit/Retire Action Icons */
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 mb-1">

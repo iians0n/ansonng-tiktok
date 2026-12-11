@@ -1,3 +1,55 @@
+/**
+ * ============================================================================
+ * FILE: src/app/api/onboard/route.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   CLI onboarding ingestion endpoint (`baton init`). Accepts a sanitized
+ *   `IntentSnapshot` collected from a developer's local repository, synthesizes
+ *   an architectural summary, ADRs, exposed contracts, ruled-out approaches,
+ *   and cross-pod dependencies (via Live LLM or deterministic replay), then
+ *   non-destructively merges and persists the resulting `DomainNode` in SQLite,
+ *   announces the connection in `#space-checkout`, logs an `onboard` activity
+ *   event, and returns rendered `.baton/CURRENT_CONTEXT.md` markdown.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - `POST /api/onboard`:
+ *     - Request JSON (`<= 256KB`): `IntentSnapshot`-shaped payload requiring
+ *       non-empty `repoName`, plus optional `repoPath`, `owner`, `branch`,
+ *       `directoryTree` (max 200), `manifests`, `docs` (max 20),
+ *       `intentComments` (max 50), `recentCommits` (max 20), `capturedAt`,
+ *       `activeAgent`, and `mode` (`"live" | "replay"`).
+ *     - Response `200`: `{ node, localContextMarkdown, executionMode, replayed, traceLabel }`
+ *     - Response `413`: payload exceeds `MAX_ONBOARD_BODY_BYTES` (256KB).
+ *     - Response `400`: invalid JSON, missing `repoName`, or `"live"` requested
+ *       when no LLM API key is configured (`LIVE_API_NOT_CONFIGURED`).
+ *     - Response `500`: unexpected synthesis or DB error.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adjusting snapshot payload size caps, field sanitization limits, or
+ *     non-destructive ADR / contract / ruled-out merge rules on re-sync.
+ *   - Changing the onboarding Space chat announcement or `onboard` event format.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Local disk scanning and `.mcp.json` / `SKILL.md` file installation from
+ *     the Web UI — that lives in `src/app/api/repos/connect/route.ts` and
+ *     `src/lib/repo-reader.ts`.
+ *   - LLM prompt construction or deterministic replay synthesis — edit
+ *     `synthesizeOnboardSnapshot` and `buildLocalContextMarkdown` in
+ *     `src/lib/llm.ts`.
+ *   - Security / integrity invariants: NEVER remove the 256KB body cap, the
+ *     `-cli` slug collision guard protecting `"seeded"` nodes, or the
+ *     non-destructive merge that preserves superseded/versioned ADRs on re-init.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Called by `cli/baton.mjs` (`runInit` during `baton init`).
+ *   - Depends on `src/lib/db.ts` (`getDomainNode`, `getGlobalContext`,
+ *     `listDomainNodes`, `listPeerMessages`, `detectLlmStatus`,
+ *     `runInTransaction`, `upsertDomainNode`, `saveChatMessage`,
+ *     `addActivityEvent`) and `src/lib/llm.ts` (`synthesizeOnboardSnapshot`,
+ *     `buildLocalContextMarkdown`).
+ * ============================================================================
+ */
+
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -20,10 +72,16 @@ import type {
   RuledOutItem,
 } from "@/lib/types";
 
+// Never statically cache onboarding mutations.
 export const dynamic = "force-dynamic";
 
+// Hard payload ceiling to prevent huge repo snapshots from exhausting memory or LLM context.
 const MAX_ONBOARD_BODY_BYTES = 256 * 1024; // 256KB safety cap
 
+/**
+ * Normalizes a repository name into a URL/DB-safe kebab-case node ID, falling
+ * back to a random hex suffix when the name contains no ASCII alphanumerics.
+ */
 function slugifyRepoName(name: string): string {
   const slug = name
     .toLowerCase()
@@ -32,12 +90,20 @@ function slugifyRepoName(name: string): string {
   return slug || `repo-${crypto.randomBytes(3).toString("hex")}`;
 }
 
+/** Runtime type guard for non-null, non-array plain JSON objects. */
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
 }
 
+/**
+ * POST /api/onboard
+ * Validates and sanitizes an uploaded `IntentSnapshot`, synthesizes pod
+ * metadata, merges it non-destructively into SQLite, and returns fresh local
+ * context markdown for `.baton/CURRENT_CONTEXT.md`.
+ */
 export async function POST(req: NextRequest) {
   try {
+    // 1. Read raw body first so we can enforce the 256KB byte-length cap before JSON.parse.
     const rawBody = await req.text();
     if (Buffer.byteLength(rawBody, "utf8") > MAX_ONBOARD_BODY_BYTES) {
       return NextResponse.json(
@@ -46,6 +112,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2. Parse JSON and verify the single mandatory field (`repoName`).
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawBody);
@@ -70,6 +137,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 3. Resolve execution mode: honor explicit "live"/"replay", otherwise auto-select based on API key presence.
     const llmStatus = detectLlmStatus();
     const requestedMode: ExecutionMode =
       parsed.mode === "live"
@@ -80,6 +148,7 @@ export async function POST(req: NextRequest) {
             ? "live"
             : "replay";
 
+    // 4. Sanitize and bound all optional IntentSnapshot collections to keep DB rows and prompts compact.
     const manifests: Record<string, string> = {};
     if (isPlainRecord(parsed.manifests)) {
       for (const [k, v] of Object.entries(parsed.manifests)) {
@@ -136,6 +205,7 @@ export async function POST(req: NextRequest) {
           .slice(0, 200)
       : [];
 
+    // Assemble canonical sanitized IntentSnapshot with sensible fallbacks for optional metadata.
     const snapshot: IntentSnapshot = {
       repoName: parsed.repoName.trim().slice(0, 120),
       repoPath:
@@ -168,7 +238,7 @@ export async function POST(req: NextRequest) {
     const globalContext = getGlobalContext();
     const existingNodes = listDomainNodes();
 
-    // Avoid clobbering a seeded baseline service if a local repo shares its slug
+    // 5. Resolve target nodeId: avoid clobbering a seeded baseline service if a local repo shares its slug.
     let nodeId = slugifyRepoName(snapshot.repoName);
     let existingSelf = getDomainNode(nodeId);
     if (existingSelf && existingSelf.dataSource === "seeded") {
@@ -178,6 +248,7 @@ export async function POST(req: NextRequest) {
 
     const otherNodes = existingNodes.filter((n) => n.id !== nodeId);
 
+    // 6. Synthesize domain summary, contracts, ADRs, ruled-out dead ends, and peer dependencies.
     const { result, replayed, traceLabel } = await synthesizeOnboardSnapshot(
       snapshot,
       globalContext,
@@ -187,7 +258,8 @@ export async function POST(req: NextRequest) {
 
     const now = new Date().toISOString();
 
-    // Non-destructive merge of existing ADRs, exposedContracts, and ruledOut items
+    // 7. Non-destructive merge of existing ADRs, exposedContracts, and ruledOut items:
+    //    Keep all superseded ADRs and manually/MCP-evolved (version > 1) ADRs intact across re-syncs.
     const preservedAdrs: ADR[] = existingSelf
       ? existingSelf.adrs.filter(
           (a) => a.status === "superseded" || a.version > 1
@@ -197,6 +269,7 @@ export async function POST(req: NextRequest) {
       preservedAdrs.map((a) => a.title.toLowerCase())
     );
 
+    // Refresh or create active v1 ADRs whose titles aren't already preserved, reusing prior IDs when matched.
     const freshAdrs: ADR[] = result.inferredADRs
       .filter((a) => !preservedTitleSet.has(a.title.toLowerCase()))
       .map((a, idx) => {
@@ -221,6 +294,7 @@ export async function POST(req: NextRequest) {
 
     const adrs: ADR[] = [...preservedAdrs, ...freshAdrs];
 
+    // Deduplicate and cap exposed contracts at 12, retaining previously published contracts.
     const exposedContracts = Array.from(
       new Set([
         ...(existingSelf?.exposedContracts || []),
@@ -228,6 +302,7 @@ export async function POST(req: NextRequest) {
       ])
     ).slice(0, 12);
 
+    // Append newly inferred dead ends without duplicating previously logged ruled-out approaches.
     const ruledOut: RuledOutItem[] = [
       ...(existingSelf?.ruledOut || []),
       ...result.inferredRuledOut
@@ -251,6 +326,7 @@ export async function POST(req: NextRequest) {
       new Set([...(existingSelf?.dependencies || []), ...result.dependencies])
     );
 
+    // Auto-ACK the current GlobalContext version and mark dataSource as "real_cli".
     const node: DomainNode = {
       id: nodeId,
       name: result.name,
@@ -273,6 +349,7 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     };
 
+    // 8. Compile `.baton/CURRENT_CONTEXT.md` scoped to direct dependency neighbors (or all peers if isolated).
     const allMessages = listPeerMessages(60);
     const relatedMessages = allMessages.filter(
       (m) =>
@@ -291,6 +368,7 @@ export async function POST(req: NextRequest) {
       relatedMessages
     );
 
+    // 9. Atomically persist the pod, post a Space join/resync announcement, and append an activity event.
     runInTransaction(() => {
       upsertDomainNode(node);
 
@@ -340,6 +418,7 @@ export async function POST(req: NextRequest) {
       traceLabel,
     });
   } catch (err) {
+    // Map missing-API-key sentinel errors to 400 so CLI callers get an actionable configuration error.
     const message = err instanceof Error ? err.message : "Onboard failed";
     const status = message.startsWith("LIVE_API_NOT_CONFIGURED") ? 400 : 500;
     return NextResponse.json({ error: message }, { status });

@@ -1,28 +1,67 @@
 #!/usr/bin/env node
 /**
- * Baton Autonomous Stdio MCP Server (`baton mcp` / `node ./cli/baton-mcp.mjs`)
- * Zero-dependency Model Context Protocol server (JSON-RPC 2.0 over stdio)
- * giving Claude Code, Cursor, Codex, and Antigravity full autonomous access
- * to the Baton Orchestrator Brain:
- *   1. baton_sync_context   — Pull latest PM rules (auto-ACK) & peer inbox/answers before building
- *   2. baton_publish_update — Auto-update the Brain in real time with tasks, ADRs & exposed contracts
- *   3. baton_ask_peer       — Ask a live question directly to another parallel human-agent pod
- *   4. baton_reply_peer     — Answer another pod's question from live codebase truth
- *   5. baton_list_pods      — Discover all parallel pods, current tasks, contracts & open Q&As
- *   6. baton_log_dead_end   — Persist a ruled-out approach so no agent or human repeats it
- *   7. baton_get_handoff    — Compile a Dual-Mode Handoff (Human Brief + Agent Context Payload)
+ * ============================================================================
+ * FILE: cli/baton-mcp.mjs
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Zero-dependency Model Context Protocol (MCP) stdio server implementing
+ *   JSON-RPC 2.0 over stdin/stdout so local coding agents (Claude Code, Cursor,
+ *   Codex, Antigravity) can autonomously coordinate with the Baton Orchestrator
+ *   Brain HTTP API using 8 structured MCP tools.
+ *
+ * KEY EXPORTS / SECTIONS:
+ *   - `TOOLS`: JSON Schema definitions for all 8 Baton MCP tools:
+ *       1. `baton_sync_context`        -> POST `/api/mcp/sync`
+ *       2. `baton_publish_update`      -> POST `/api/mcp/publish`
+ *       3. `baton_ask_peer`            -> POST `/api/messages`
+ *       4. `baton_reply_peer`          -> POST `/api/messages/:id/reply`
+ *       5. `baton_list_pods`           -> GET  `/api/state`
+ *       6. `baton_log_dead_end`        -> POST `/api/node/ruled-out`
+ *       7. `baton_get_handoff`         -> POST `/api/handoff`
+ *       8. `baton_post_space_message`  -> POST `/api/spaces/messages` (or `/replies`)
+ *   - `executeTool`: Translates MCP `tools/call` requests into Baton Brain REST calls.
+ *   - `startMcpServer`: Exported JSON-RPC 2.0 stdio transport supporting BOTH
+ *     newline-delimited JSON and LSP `Content-Length` byte framing.
+ *   - Direct-run entry guard (`isDirectRun`): Uses `fs.realpathSync` so this file
+ *     can run standalone (`node ./cli/baton-mcp.mjs`) OR be imported by `cli/baton.mjs`.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding a new MCP tool, evolving tool input schemas, or adapting responses
+ *     when a Baton Brain `/api/**` endpoint changes shape.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - NEVER write logs or debug text via `console.log` to `process.stdout`! Stdout
+ *     is exclusively reserved for JSON-RPC 2.0 protocol frames; any stray text
+ *     breaks MCP clients immediately.
+ *   - Keep this file zero-dependency (Node built-ins only) so it launches cleanly
+ *     from `.mcp.json` / `.cursor/mcp.json` in any external repository directory.
+ *   - Preserve exact UTF-8 `Buffer` byte slicing in the `Content-Length` parser;
+ *     switching to JS string lengths breaks multi-byte UTF-8 emojis/symbols.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Dependencies: Node built-ins (`node:fs`, `node:url`, global `fetch`).
+ *   - Called by: `cli/baton.mjs` (`baton mcp`), `.mcp.json` / `.cursor/mcp.json`
+ *     (written by `cli/baton.mjs` and `src/lib/repo-reader.ts`), `package.json`
+ *     (`npm run mcp`), and `tests/baton.test.mjs`.
+ * ============================================================================
  */
 
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
+/** MCP `initialize` server identity metadata verified by MCP clients and tests. */
 const SERVER_INFO = {
   name: "baton-orchestrator",
   version: "3.0.0",
 };
 
+/** Fallback MCP protocol revision returned when the client omits `params.protocolVersion`. */
 const PROTOCOL_VERSION = "2024-11-05";
 
+/**
+ * Resolves the Baton Brain base URL from `--url <url>` CLI args or `BATON_URL`
+ * environment variable (defaulting to `http://localhost:3000`), stripping trailing slashes.
+ */
 function parseServerUrl(argv) {
   let url = process.env.BATON_URL || "http://localhost:3000";
   for (let i = 0; i < argv.length; i++) {
@@ -33,7 +72,12 @@ function parseServerUrl(argv) {
   return url.replace(/\/+$/, "");
 }
 
+/**
+ * Complete catalog of 8 MCP tools returned by `tools/list`.
+ * Descriptions double as behavioral instructions for autonomous coding agents.
+ */
 const TOOLS = [
+  // Tool 1: Sync latest PM rules (auto-ACK), unread Space mentions, peer Q&As & CURRENT_CONTEXT.md
   {
     name: "baton_sync_context",
     description:
@@ -65,6 +109,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 2: Push live task updates, exposed API/event contracts, Living ADRs & broadcasts
   {
     name: "baton_publish_update",
     description:
@@ -128,6 +173,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 3: Send a direct cross-pod contract/schema question (or broadcast to "all")
   {
     name: "baton_ask_peer",
     description:
@@ -158,6 +204,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 4: Resolve an open question in your pod's inbox and optionally publish a contract
   {
     name: "baton_reply_peer",
     description:
@@ -188,6 +235,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 5: Discover every connected pod, current PM rule version, contracts & open Q&As
   {
     name: "baton_list_pods",
     description:
@@ -198,6 +246,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 6: Persist a rejected engineering approach into DO NOT REPEAT dead-end memory
   {
     name: "baton_log_dead_end",
     description:
@@ -226,6 +275,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 7: Compile a Dual-Mode Handoff (returns Agent Context Payload + provenance comment)
   {
     name: "baton_get_handoff",
     description:
@@ -247,6 +297,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  // Tool 8: Post a top-level message or threaded reply directly into a shared Human+Agent Space
   {
     name: "baton_post_space_message",
     description:
@@ -285,6 +336,10 @@ const TOOLS = [
   },
 ];
 
+/**
+ * HTTP JSON helper used by all MCP tool handlers, enforcing a 25-second abort
+ * timeout and surfacing structured API error messages cleanly back to the agent.
+ */
 async function fetchJson(url, init = {}) {
   const res = await fetch(url, {
     ...init,
@@ -305,7 +360,12 @@ async function fetchJson(url, init = {}) {
   return parsed;
 }
 
+/**
+ * Dispatches a single MCP `tools/call` invocation to its corresponding Baton Brain
+ * REST API endpoint and formats the result as an MCP `{ content: [{ type: "text", text }] }` payload.
+ */
 async function executeTool(serverUrl, name, args = {}) {
+  // 1. baton_sync_context: Auto-ACK latest PM rules, fetch unread mentions/inbox & live Markdown
   if (name === "baton_sync_context") {
     const nodeId = String(args.nodeId || "").trim();
     if (!nodeId) throw new Error("nodeId is required.");
@@ -321,6 +381,7 @@ async function executeTool(serverUrl, name, args = {}) {
       }),
     });
 
+    // Shape a structured summary JSON block above the full CURRENT_CONTEXT.md section
     const summary = {
       status: "SYNCED_AND_ACKED",
       nodeId: data.node.id,
@@ -360,6 +421,7 @@ async function executeTool(serverUrl, name, args = {}) {
     return { content: [{ type: "text", text: output }] };
   }
 
+  // 2. baton_publish_update: Persist task progress, exposed contracts, ADRs & optional peer broadcast
   if (name === "baton_publish_update") {
     const nodeId = String(args.nodeId || "").trim();
     if (!nodeId) throw new Error("nodeId is required.");
@@ -399,6 +461,7 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  // 3. baton_ask_peer: Route a question to a specific peer pod (or broadcast contract_update to "all")
   if (name === "baton_ask_peer") {
     const fromNodeId = String(args.fromNodeId || "").trim();
     const toNodeId = String(args.toNodeId || "").trim();
@@ -442,6 +505,7 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  // 4. baton_reply_peer: Answer an open peer question and optionally publish an exposed contract
   if (name === "baton_reply_peer") {
     const messageId = String(args.messageId || "").trim();
     const reply = String(args.reply || "").trim();
@@ -483,6 +547,7 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  // 5. baton_list_pods: Project `/api/state` into a compact workspace directory for agent discovery
   if (name === "baton_list_pods") {
     const state = await fetchJson(`${serverUrl}/api/state`);
     const summary = {
@@ -521,6 +586,7 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  // 6. baton_log_dead_end: Append a rejected approach to DO NOT REPEAT memory
   if (name === "baton_log_dead_end") {
     const nodeId = String(args.nodeId || "").trim();
     const approach = String(args.approach || "").trim();
@@ -544,6 +610,7 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  // 7. baton_get_handoff: Compile Dual-Mode Handoff and return the strict Agent Context Payload Markdown
   if (name === "baton_get_handoff") {
     const nodeId = String(args.nodeId || "").trim();
     if (!nodeId) throw new Error("nodeId is required.");
@@ -563,6 +630,7 @@ async function executeTool(serverUrl, name, args = {}) {
     };
   }
 
+  // 8. baton_post_space_message: Post either a thread reply (when parentMessageId is given) or a new Space message
   if (name === "baton_post_space_message") {
     const bodyText = String(args.body || "").trim();
     if (!bodyText) throw new Error("body is required.");
@@ -573,6 +641,7 @@ async function executeTool(serverUrl, name, args = {}) {
       ? String(args.parentMessageId).trim()
       : "";
 
+    // Branch A: Threaded reply inside an existing Space message (e.g. answering an unread @mention)
     if (parentMessageId) {
       const res = await fetchJson(
         `${serverUrl}/api/spaces/messages/${encodeURIComponent(parentMessageId)}/replies`,
@@ -603,6 +672,7 @@ async function executeTool(serverUrl, name, args = {}) {
       };
     }
 
+    // Branch B: Top-level message posted into `spaceId` (defaults to `#Checkout & Auth`)
     const spaceId = String(args.spaceId || "space-checkout").trim();
     const res = await fetchJson(`${serverUrl}/api/spaces/messages`, {
       method: "POST",
@@ -634,23 +704,34 @@ async function executeTool(serverUrl, name, args = {}) {
   throw new Error(`Unknown tool: ${name}`);
 }
 
+/**
+ * Starts the stdio JSON-RPC 2.0 MCP server loop on `process.stdin` / `process.stdout`.
+ * Exported so `cli/baton.mjs` (`baton mcp`) can start the server in-process without
+ * spawning a second Node child process.
+ */
 export function startMcpServer(argv = process.argv.slice(2)) {
   const serverUrl = parseServerUrl(argv);
 
+  /** Writes a single newline-delimited JSON-RPC 2.0 response frame to stdout. */
   function writeMessage(msg) {
     process.stdout.write(`${JSON.stringify(msg)}\n`);
   }
 
+  /**
+   * Handles a single parsed JSON-RPC 2.0 request object (`initialize`, `ping`,
+   * `tools/list`, `tools/call`). Notifications (no `id`) are silently ignored per spec.
+   */
   async function handleRequest(msg) {
     if (!msg || typeof msg !== "object") return;
     const { id, method, params } = msg;
 
-    // JSON-RPC notifications (no id) require no response
+    // JSON-RPC notifications (no id, e.g. `notifications/initialized`) require no response
     if (id === undefined || id === null) {
       return;
     }
 
     try {
+      // MCP handshake: negotiate protocol version and advertise `tools` capability
       if (method === "initialize") {
         writeMessage({
           jsonrpc: "2.0",
@@ -667,11 +748,13 @@ export function startMcpServer(argv = process.argv.slice(2)) {
         return;
       }
 
+      // Liveness probe
       if (method === "ping") {
         writeMessage({ jsonrpc: "2.0", id, result: {} });
         return;
       }
 
+      // Tool discovery: return all 8 Baton tool descriptors
       if (method === "tools/list") {
         writeMessage({
           jsonrpc: "2.0",
@@ -681,6 +764,7 @@ export function startMcpServer(argv = process.argv.slice(2)) {
         return;
       }
 
+      // Tool execution: return tool-level failures inside `result.isError: true` so the session stays alive
       if (method === "tools/call") {
         const toolName = params?.name;
         const toolArgs = params?.arguments || {};
@@ -708,12 +792,14 @@ export function startMcpServer(argv = process.argv.slice(2)) {
         return;
       }
 
+      // Unknown JSON-RPC method (-32601 Method not found)
       writeMessage({
         jsonrpc: "2.0",
         id,
         error: { code: -32601, message: `Method not found: ${method}` },
       });
     } catch (err) {
+      // Unexpected server-side dispatch error (-32603 Internal error)
       writeMessage({
         jsonrpc: "2.0",
         id,
@@ -725,22 +811,24 @@ export function startMcpServer(argv = process.argv.slice(2)) {
     }
   }
 
-  // Standard MCP stdio newline-delimited JSON-RPC 2.0 + optional Content-Length LSP framing (exact UTF-8 byte lengths)
+  // Standard MCP stdio transport: supports BOTH newline-delimited JSON-RPC 2.0
+  // AND optional LSP-style `Content-Length` framing using exact UTF-8 byte lengths.
   let byteBuf = Buffer.alloc(0);
   process.stdin.on("data", (chunk) => {
     const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
     byteBuf = Buffer.concat([byteBuf, incoming]);
 
     while (byteBuf.length > 0) {
+      // Framing Mode 1: LSP-style `Content-Length: <bytes>\r\n\r\n<json-body>`
       if (byteBuf.subarray(0, 15).toString("utf8") === "Content-Length:") {
         const sepIdx = byteBuf.indexOf("\r\n\r\n");
-        if (sepIdx === -1) break;
+        if (sepIdx === -1) break; // Wait for full header block
         const header = byteBuf.subarray(0, sepIdx).toString("utf8");
         const lenMatch = header.match(/Content-Length:\s*(\d+)/i);
         const contentLen = lenMatch ? Number(lenMatch[1]) : 0;
         const bodyStart = sepIdx + 4;
         const bodyEnd = bodyStart + contentLen;
-        if (byteBuf.length < bodyEnd) break;
+        if (byteBuf.length < bodyEnd) break; // Wait for full byte-counted body
         const bodyStr = byteBuf.subarray(bodyStart, bodyEnd).toString("utf8");
         byteBuf = byteBuf.subarray(bodyEnd);
         try {
@@ -751,8 +839,9 @@ export function startMcpServer(argv = process.argv.slice(2)) {
         continue;
       }
 
+      // Framing Mode 2: Standard MCP newline-delimited JSON (`0x0a` = '\n')
       const nlIdx = byteBuf.indexOf(0x0a);
-      if (nlIdx === -1) break;
+      if (nlIdx === -1) break; // Wait for end of line
       const line = byteBuf.subarray(0, nlIdx).toString("utf8").trim();
       byteBuf = byteBuf.subarray(nlIdx + 1);
       if (!line) continue;
@@ -767,7 +856,9 @@ export function startMcpServer(argv = process.argv.slice(2)) {
   process.stdin.resume();
 }
 
-// Allow running directly: `node ./cli/baton-mcp.mjs --url http://localhost:3000`
+// Direct-execution guard: resolves symlinks via `fs.realpathSync` so running
+// `node ./cli/baton-mcp.mjs --url http://localhost:3000` starts the server, while
+// importing `startMcpServer` from `cli/baton.mjs` does not auto-start on import.
 let isDirectRun = false;
 if (process.argv[1]) {
   try {

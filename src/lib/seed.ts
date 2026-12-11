@@ -1,3 +1,44 @@
+/**
+ * ============================================================================
+ * FILE: src/lib/seed.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Provides deterministic workspace seed data and one-click PM rule presets for
+ *   Baton. Supports two profiles:
+ *     - `"real_repos"`: The default 5-pod "PulseCommerce Core" multi-agent workspace
+ *       (Edge API Gateway, Auth & Identity, Checkout & Cart, Payment Ledger, Event
+ *       Telemetry) at PM Rules v4, complete with ADRs, ruled-out dead ends, peer Q&A
+ *       messages, 4 collaborative Spaces, and threaded Human+Agent chat history.
+ *     - `"empty"`: Clean-slate workspace for onboarding brand-new local repositories.
+ *
+ * KEY EXPORTS / SECTIONS:
+ *   - `PRESET_PM_RULES`: One-click PM/Admin global rule templates shown in the rules modal.
+ *   - `createSeedGlobalContext`: Seeds the singleton `global_context` row (v4 or clean v1).
+ *   - `createSeedNodes`: Seeds the 5 parallel Human+Agent baseline pods (or `[]` for empty).
+ *   - `createSeedMessages`: Seeds initial open & answered cross-pod Agent Relay Q&As.
+ *   - `createSeedEvents`: Seeds the initial orchestration activity timeline.
+ *   - `createSeedSpaces`: Seeds default Spaces (`#Checkout & Auth`, `Baton Brain`, etc.).
+ *   - `createSeedChatMessages`: Seeds initial Space chat messages and nested thread replies.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Updating demo copy, preset PM rule templates, or adding baseline Spaces/pods
+ *     for clean-machine demos and resets (`POST /api/reset`).
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Do NOT rename the 5 baseline pod IDs (`api-gateway`, `auth-service`,
+ *     `checkout-engine`, `payment-ledger`, `telemetry-pipeline`), `contextVersion: 4`,
+ *     `space-checkout`, or `auth-service`'s `jwt-issuer.ts` / `tenant_region` entries
+ *     without updating `data/recorded-run.json` and `tests/baton.test.mjs`, which
+ *     assert on these exact identifiers and contracts.
+ *   - Keep `createdAt` timestamps strictly ascending across seeded nodes (`minutesAgo(30)`
+ *     to `minutesAgo(26)`) so radial graph layout order stays deterministic.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Dependencies: `src/lib/types.ts` (type-only).
+ *   - Called by: `src/lib/db.ts` (`seedDatabase`, `seedSpacesOnly`) and
+ *     `src/components/PmAdminRulesModal.tsx` (`PRESET_PM_RULES`).
+ * ============================================================================
+ */
 import type {
   ActivityEvent,
   ChatMessage,
@@ -8,6 +49,10 @@ import type {
   Space,
 } from "./types";
 
+/**
+ * Curated PM/Admin Global Rule templates rendered as one-click chips inside
+ * `PmAdminRulesModal.tsx` to demonstrate instant workspace-wide rule broadcasts.
+ */
 export const PRESET_PM_RULES: PresetPmRule[] = [
   {
     id: "eu-pii-residency",
@@ -43,10 +88,19 @@ export const PRESET_PM_RULES: PresetPmRule[] = [
   },
 ];
 
+/**
+ * Computes an ISO-8601 timestamp `mins` minutes before `Date.now()` so seeded
+ * timelines, sync ages, and chat threads always appear fresh after a reset.
+ */
 function minutesAgo(mins: number): string {
   return new Date(Date.now() - mins * 60_000).toISOString();
 }
 
+/**
+ * Creates the initial singleton `GlobalContext` row for the requested seed profile:
+ * - `"empty"`: Clean slate at `contextVersion: 1` with 1 foundational contract rule.
+ * - `"real_repos"`: "PulseCommerce Core" at `contextVersion: 4` with 3 baseline PM rules.
+ */
 export function createSeedGlobalContext(
   profile: "real_repos" | "empty" = "real_repos"
 ): GlobalContext {
@@ -104,6 +158,12 @@ export function createSeedGlobalContext(
   };
 }
 
+/**
+ * Creates the baseline `DomainNode[]` pods seeded into `domain_nodes`.
+ * Returns an empty array for `"empty"`, or the 5 PulseCommerce Core pods
+ * (each starting at `ackedContextVersion: 4`, `dataSource: "seeded"`, and
+ * monotonically staggered `createdAt` timestamps for stable SQLite ordering).
+ */
 export function createSeedNodes(
   profile: "real_repos" | "empty" = "real_repos"
 ): DomainNode[] {
@@ -112,6 +172,7 @@ export function createSeedNodes(
   }
 
   return [
+    // Pod 1: Edge API Gateway (Devon Brooks + Cursor Composer) — depends on auth & checkout
     {
       id: "api-gateway",
       name: "Edge API Gateway",
@@ -181,6 +242,7 @@ export function createSeedNodes(
         },
       ],
     },
+    // Pod 2: Auth & Identity Service (Maya Lin + Claude Code) — owns JWKS & tenant_region JWT claim
     {
       id: "auth-service",
       name: "Auth & Identity Service",
@@ -250,6 +312,7 @@ export function createSeedNodes(
         },
       ],
     },
+    // Pod 3: Checkout & Cart Engine (Priya Nair + Cursor Composer) — depends on auth & payment-ledger
     {
       id: "checkout-engine",
       name: "Checkout & Cart Engine",
@@ -307,6 +370,7 @@ export function createSeedNodes(
         },
       ],
     },
+    // Pod 4: Payment & Settlement Ledger (Marcus Alvarez + Codex CLI) — immutable ACID journal
     {
       id: "payment-ledger",
       name: "Payment & Settlement Ledger",
@@ -364,6 +428,7 @@ export function createSeedNodes(
         },
       ],
     },
+    // Pod 5: Event & Funnel Telemetry (Sora Takahashi + Antigravity Agent) — starts in needs_input with open Q&A
     {
       id: "telemetry-pipeline",
       name: "Event & Funnel Telemetry",
@@ -414,6 +479,11 @@ export function createSeedNodes(
   ];
 }
 
+/**
+ * Seeds initial cross-pod Agent Relay messages (`peer_messages` table):
+ * 1 open question (`telemetry-pipeline` -> `checkout-engine`, triggers violet lateral edge)
+ * and 1 already-answered Q&A (`checkout-engine` -> `auth-service`, triggers cyan lateral edge).
+ */
 export function createSeedMessages(
   profile: "real_repos" | "empty" = "real_repos"
 ): PeerMessage[] {
@@ -451,6 +521,10 @@ export function createSeedMessages(
   ];
 }
 
+/**
+ * Seeds initial timeline entries into `activity_events` so the dashboard audit feed
+ * explains the baseline workspace state immediately upon launch.
+ */
 export function createSeedEvents(
   profile: "real_repos" | "empty" = "real_repos"
 ): ActivityEvent[] {
@@ -535,6 +609,12 @@ export function createSeedEvents(
   ];
 }
 
+/**
+ * Seeds collaborative Spaces into the `spaces` table.
+ * In `"empty"` mode, keeps only the two pinned channels (`space-checkout` and `space-brain`);
+ * in `"real_repos"` mode, seeds all four channels (`Checkout & Auth`, `Baton Brain`,
+ * `Release handoff`, and `API contracts`).
+ */
 export function createSeedSpaces(
   profile: "real_repos" | "empty" = "real_repos"
 ): Space[] {
@@ -588,6 +668,11 @@ export function createSeedSpaces(
   return base;
 }
 
+/**
+ * Seeds initial Human + Agent messages and nested thread replies across Spaces
+ * (`chat_messages` and `chat_replies` tables). Demonstrates multi-agent mentions,
+ * MCP tool provenance pills, and threaded human-agent coordination.
+ */
 export function createSeedChatMessages(
   profile: "real_repos" | "empty" = "real_repos"
 ): ChatMessage[] {

@@ -1,5 +1,48 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/chat/SpacesSidebar.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Left-side dual-column navigation shell (Panes 1 & 2 of the dashboard):
+ *   1. Far-left slim icon rail (`52px`) for switching top-level center views
+ *      (`spaces` | `graph` | `mermaid`), opening the PM Rules or MCP modals,
+ *      returning to `/`, and switching the active human posting persona.
+ *   2. Spaces channel list (`208px`) showing Pinned and Recent Spaces, an
+ *      inline `+` Space creator form, and a bottom MCP Live sync status card
+ *      with a 1-click "Connect Local Agent" trigger.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - spaces / activeSpaceId / onSelectSpace / onCreateSpace: Manage channel
+ *     list selection and creation (`POST /api/spaces` via `BatonApp`).
+ *   - activeRailMode / onChangeRailMode: Switch center stage between Spaces,
+ *     React Flow Graph, and Mermaid SVG.
+ *   - currentPersona / personas / onChangePersona: Controls the bottom-left
+ *     human teammate identity switcher popover.
+ *   - globalContext / nodes / onOpenMcpModal / onOpenPmRulesModal: Drive the
+ *     bottom MCP synced-pod counter and quick modal launchers.
+ *   - handleCreate / renderSpaceIcon: Form submission for new Spaces and
+ *     kind/id-based Space icon selection.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding new icon-rail views, customizing Space channel grouping or icons,
+ *     or updating the persona switcher / bottom MCP status card.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing the list of demo personas (`PERSONAS` is defined in `BatonApp.tsx`).
+ *   - Changing Space creation persistence (`POST /api/spaces`).
+ *   - Preserve the fixed sidebar width invariants (`w-[52px]` icon rail +
+ *     `w-[208px]` Spaces column, `bg-[#F7F7F8]`, `border-[#E8E8EC]`) so the
+ *     center chat column retains stable geometry.
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/BatonApp.tsx` (Panes 1 & 2).
+ *   - Calls: `AgentAvatar` from `./AgentAvatar`, Next.js `<Link href="/">`, and
+ *     parent callbacks in `BatonApp`; no direct `fetch`.
+ * ============================================================================
+ */
+
 import React, { useState } from "react";
 import Link from "next/link";
 import {
@@ -16,22 +59,40 @@ import {
 import type { DomainNode, GlobalContext, Space } from "@/lib/types";
 import { AgentAvatar } from "./AgentAvatar";
 
+/** Props passed from `BatonApp` into the dual-column left navigation sidebar. */
 interface SpacesSidebarProps {
+  /** All workspace Spaces partitioned into Pinned and Recent sections. */
   spaces: Space[];
+  /** Currently selected Space ID highlighted in the list. */
   activeSpaceId: string;
+  /** Selects a Space and switches the center stage to its Messages tab. */
   onSelectSpace: (spaceId: string) => void;
+  /** Creates a new Space channel via `POST /api/spaces`. */
   onCreateSpace: (name: string) => Promise<void>;
+  /** Active top-level view controlled by the slim left icon rail. */
   activeRailMode: "spaces" | "graph" | "mermaid";
+  /** Updates the top-level center view mode in `BatonApp`. */
   onChangeRailMode: (mode: "spaces" | "graph" | "mermaid") => void;
+  /** Brain global rules version used to compute `syncedCount`. */
   globalContext: GlobalContext;
+  /** Connected agent pods used to calculate the live MCP sync counter. */
   nodes: DomainNode[];
+  /** Active human teammate identity used when sending chat messages. */
   currentPersona: { name: string; role: string };
+  /** Full selectable persona catalog from `BatonApp`. */
   personas: { name: string; role: string }[];
+  /** Switches the active human persona. */
   onChangePersona: (persona: { name: string; role: string }) => void;
+  /** Opens `CliQuickstartModal` to connect local folders/agents. */
   onOpenMcpModal: () => void;
+  /** Opens `PmAdminRulesModal` to edit/broadcast PM Global Rules. */
   onOpenPmRulesModal: () => void;
 }
 
+/**
+ * Dual-column OpenMeld-inspired left navigation: `52px` icon rail + `208px`
+ * Spaces list with inline creation, persona switcher, and MCP status footer.
+ */
 export function SpacesSidebar({
   spaces,
   activeSpaceId,
@@ -47,19 +108,25 @@ export function SpacesSidebar({
   onOpenMcpModal,
   onOpenPmRulesModal,
 }: SpacesSidebarProps) {
+  /** Toggles the inline new-Space text input beneath the "Spaces" header. */
   const [creatingSpace, setCreatingSpace] = useState(false);
+  /** Controlled draft name for creating a new Space. */
   const [newSpaceName, setNewSpaceName] = useState("");
+  /** Toggles the bottom-left human persona switcher popover. */
   const [personaOpen, setPersonaOpen] = useState(false);
 
+  // Partition Spaces into pinned (top) vs. recent (bottom) groups.
   const pinnedSpaces = spaces.filter((s) => s.pinned);
   const recentSpaces = spaces.filter((s) => !s.pinned);
 
+  // Count pods whose ACKed rules version matches or exceeds the Brain's active version.
   const syncedCount = nodes.filter(
     (n) =>
       n.status !== "rule_update" &&
       n.ackedContextVersion >= globalContext.contextVersion
   ).length;
 
+  /** Submits the inline new-Space form and collapses the input on completion. */
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSpaceName.trim()) return;
@@ -68,6 +135,7 @@ export function SpacesSidebar({
     setCreatingSpace(false);
   };
 
+  /** Picks a contextual 24px icon badge for each Space row based on `kind` or `id`. */
   const renderSpaceIcon = (space: Space) => {
     if (space.kind === "brain") {
       return <AgentAvatar name="Baton Brain" type="brain" size="sm" />;
@@ -96,8 +164,9 @@ export function SpacesSidebar({
 
   return (
     <div className="flex h-full shrink-0 select-none">
-      {/* Far-Left Slim Icon Rail (Modeled on OpenMeld) */}
+      {/* Pane 1: Far-Left Slim Icon Rail (52px fixed width) */}
       <aside className="w-[52px] bg-[#F7F7F8] border-r border-[#E8E8EC] flex flex-col items-center py-3 justify-between">
+        {/* Top Navigation Icons: Brand Home, View Mode Switchers, Modal Triggers */}
         <div className="flex flex-col items-center gap-2">
           <Link
             href="/"
@@ -180,7 +249,7 @@ export function SpacesSidebar({
           </button>
         </div>
 
-        {/* Bottom Active Human Persona Switcher */}
+        {/* Bottom Active Human Persona Switcher & Popover */}
         <div className="relative">
           <button
             type="button"
@@ -224,8 +293,9 @@ export function SpacesSidebar({
         </div>
       </aside>
 
-      {/* Spaces Column (Modeled on OpenMeld) */}
+      {/* Pane 2: Spaces Channel Column (208px fixed width) */}
       <aside className="w-[208px] bg-[#F7F7F8] border-r border-[#E8E8EC] flex flex-col">
+        {/* Spaces Column Header + New Space Toggle */}
         <div className="h-[52px] px-3.5 flex items-center justify-between border-b border-transparent">
           <span className="text-[14px] font-semibold text-[#111114] tracking-[-0.01em]">
             Spaces
@@ -241,6 +311,7 @@ export function SpacesSidebar({
           </button>
         </div>
 
+        {/* Inline New Space Input Form */}
         {creatingSpace && (
           <form onSubmit={handleCreate} className="px-2.5 pb-2">
             <input
@@ -254,6 +325,7 @@ export function SpacesSidebar({
           </form>
         )}
 
+        {/* Scrollable Space Channel Lists (Pinned + Recent) */}
         <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-4">
           {/* Pinned Spaces */}
           <div>
@@ -322,7 +394,7 @@ export function SpacesSidebar({
           )}
         </div>
 
-        {/* Bottom Effortless MCP Onboarding Card */}
+        {/* Bottom MCP Live Sync Card + Connect Local Agent CTA */}
         <div className="p-2.5 border-t border-[#E8E8EC]">
           <div className="rounded-xl bg-white border border-black/[0.07] p-2.5 space-y-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             <div className="flex items-center justify-between text-[11px]">

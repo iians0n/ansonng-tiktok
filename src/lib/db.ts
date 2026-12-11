@@ -1,3 +1,48 @@
+/**
+ * ============================================================================
+ * FILE: src/lib/db.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Single-file SQLite persistence layer (`better-sqlite3`, WAL mode) for the
+ *   Baton Orchestrator Brain. Manages database lifecycle, idempotent schema
+ *   creation & v1->v3 column migrations, atomic transaction wrappers, automatic
+ *   seeding, cache invalidation for Dual-Mode Handoffs, LLM provider env detection,
+ *   and full `WorkspaceStateResponse` assembly for `GET /api/state`.
+ *
+ * KEY EXPORTS / SECTIONS:
+ *   - Transactions & Lifecycle: `runInTransaction`, `resetWorkspace`, `getWorkspaceState`
+ *   - Global PM Governance: `getGlobalContext`, `saveGlobalContext`
+ *   - Domain Pods: `listDomainNodes`, `getDomainNode`, `upsertDomainNode`
+ *   - Peer Relay Q&A: `listPeerMessages`, `getPeerMessage`, `savePeerMessage`
+ *   - Activity & Handoff Cache: `listActivityEvents`, `addActivityEvent`, `saveCachedHandoff`, `getCachedHandoff`
+ *   - Collaborative Spaces: `listSpaces`, `saveSpace`, `listChatMessages`, `getChatMessage`, `saveChatMessage`, `saveChatReply`
+ *   - Provider Detection: `detectLlmStatus`
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding new SQLite tables/columns (pair DDL with an idempotent `PRAGMA table_info`
+ *     migration if modifying an existing table), CRUD helpers, or workspace projections.
+ *   - Adjusting LLM provider resolution order or default model names in `detectLlmStatus`.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - NEVER remove `COALESCE(excluded.repo_path, domain_nodes.repo_path)` in
+ *     `upsertDomainNode`: MCP sync/publish updates omit `repoPath`, so removing
+ *     `COALESCE` would silently erase connected local disk paths!
+ *   - NEVER change `listDomainNodes` ordering (`ORDER BY created_at ASC, rowid ASC`):
+ *     stable insertion order prevents radial graph nodes from teleporting after edits
+ *     (guarded by regression test in `tests/baton.test.mjs`).
+ *   - NEVER disable WAL mode or `busy_timeout = 5000`, which allow parallel MCP
+ *     agents and Next.js API routes to read/write concurrently without `SQLITE_BUSY`.
+ *   - Always invalidate `handoff_cache` whenever global rules, a pod, or peer messages mutate.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Dependencies: `better-sqlite3`, `node:fs`, `node:path`, `src/lib/mermaid.ts`,
+ *     `src/lib/repo-reader.ts`, `src/lib/seed.ts`, `src/lib/types.ts`.
+ *   - Called by: `src/lib/llm.ts` (`detectLlmStatus`) and every route handler under
+ *     `src/app/api/**` (`state`, `reset`, `onboard`, `handoff`, `context/[nodeId]`,
+ *     `admin/rules`, `mcp/sync`, `mcp/publish`, `messages/**`, `node/ruled-out`,
+ *     `repos/connect`, `repos/files`, `spaces/**`).
+ * ============================================================================
+ */
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,10 +69,19 @@ import type {
   WorkspaceStateResponse,
 } from "./types";
 
+/**
+ * Attach the SQLite singleton handle to `globalThis` so Next.js dev hot-reloads
+ * reuse the existing open connection instead of leaking file descriptors.
+ */
 const globalForDb = globalThis as unknown as {
   __batonDb?: Database.Database;
 };
 
+/**
+ * Resolves the SQLite database file path.
+ * Uses `BATON_DB_PATH` when set (e.g. isolated temp DBs in `tests/baton.test.mjs`),
+ * defaulting to `<cwd>/data/baton.db`.
+ */
 function getDbPath(): string {
   if (process.env.BATON_DB_PATH) {
     return path.resolve(process.env.BATON_DB_PATH);
@@ -35,12 +89,25 @@ function getDbPath(): string {
   return path.join(process.cwd(), "data", "baton.db");
 }
 
+/**
+ * Configures SQLite pragmas for concurrent multi-agent access, creates all 8 core
+ * tables if missing, and runs idempotent `ALTER TABLE` migrations on legacy v1 DBs.
+ */
 function initSchema(db: Database.Database): void {
   // @intent: Use local SQLite in WAL mode with busy_timeout so multiple parallel MCP agents and the live UI can read/write concurrently with zero DB setup.
   // @ruled-out: External cloud Postgres or OAuth-gated DB — breaks single-command clean-machine evaluation.
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
 
+  // Core schema:
+  //   1. global_context   — Singleton PM/Admin goal, version counter, and JSON constraint array
+  //   2. domain_nodes     — Connected Human+Agent pods with JSON-serialized contracts, ADRs, dead ends & snapshots
+  //   3. peer_messages    — Asynchronous pod-to-pod Q&A and broadcast relay messages
+  //   4. activity_events  — Chronological orchestration audit timeline
+  //   5. handoff_cache    — Per-pod compiled Dual-Mode Handoff cache (invalidated on mutations)
+  //   6. spaces           — Collaborative Space channels shown in the left navigation rail
+  //   7. chat_messages    — Top-level Space messages (with parsed mentions & MCP tool metadata)
+  //   8. chat_replies     — Threaded replies joined to chat_messages via parent_message_id
   db.exec(`
     CREATE TABLE IF NOT EXISTS global_context (
       id TEXT PRIMARY KEY,
@@ -146,7 +213,7 @@ function initSchema(db: Database.Database): void {
     );
   `);
 
-  // Graceful schema migrations for existing v1 databases
+  // Graceful, idempotent column migrations so existing v1/v2 `baton.db` files upgrade cleanly in place
   const columns = db
     .prepare("PRAGMA table_info(domain_nodes)")
     .all() as { name: string }[];
@@ -176,6 +243,11 @@ function initSchema(db: Database.Database): void {
   }
 }
 
+/**
+ * Lazily opens, initializes, and seeds the singleton SQLite database connection.
+ * If an older pre-Spaces database already has `global_context` rows but zero `spaces`,
+ * backfills only the collaborative Spaces tables without wiping existing pods.
+ */
 function getDb(): Database.Database {
   if (globalForDb.__batonDb) {
     return globalForDb.__batonDb;
@@ -191,8 +263,10 @@ function getDb(): Database.Database {
     .get() as { count: number };
 
   if (row.count === 0) {
+    // Brand-new database: load the full 5-pod PulseCommerce baseline
     seedDatabase(db, "real_repos");
   } else {
+    // Existing pre-Spaces DB: backfill default Spaces & chat messages non-destructively
     const spacesRow = db
       .prepare("SELECT COUNT(*) as count FROM spaces")
       .get() as { count: number };
@@ -205,6 +279,10 @@ function getDb(): Database.Database {
   return db;
 }
 
+/**
+ * Non-destructively (`INSERT OR IGNORE`) populates `spaces`, `chat_messages`, and
+ * `chat_replies` inside a single SQLite transaction when upgrading an older database.
+ */
 function seedSpacesOnly(
   db: Database.Database,
   profile: "real_repos" | "empty"
@@ -273,12 +351,21 @@ function seedSpacesOnly(
   tx();
 }
 
+/**
+ * Executes a synchronous multi-statement callback inside an atomic SQLite
+ * `BEGIN ... COMMIT` transaction (auto-rolling back on thrown errors).
+ * Used by API routes that atomically update global rules, pods, messages, and events together.
+ */
 export function runInTransaction<T>(fn: () => T): T {
   const db = getDb();
   const tx = db.transaction(fn);
   return tx();
 }
 
+/**
+ * Atomically wipes all 8 workspace tables and repopulates them from `src/lib/seed.ts`
+ * for the requested profile (`"real_repos"` or `"empty"`).
+ */
 function seedDatabase(
   db: Database.Database,
   profile: "real_repos" | "empty"
@@ -290,6 +377,7 @@ function seedDatabase(
   const spaces = createSeedSpaces(profile);
   const chatMsgs = createSeedChatMessages(profile);
 
+  // Single transaction ensures concurrent readers never see a half-reset database
   const tx = db.transaction(() => {
     db.prepare("DELETE FROM global_context").run();
     db.prepare("DELETE FROM domain_nodes").run();
@@ -452,6 +540,7 @@ function seedDatabase(
   tx();
 }
 
+/** Fetches the singleton `GlobalContext` record (project goal, PM rule version, and constraints). */
 export function getGlobalContext(): GlobalContext {
   const db = getDb();
   const row = db
@@ -475,6 +564,10 @@ export function getGlobalContext(): GlobalContext {
   };
 }
 
+/**
+ * Upserts the singleton `GlobalContext` row and clears the ENTIRE `handoff_cache`
+ * table because global PM rule changes affect every pod's compiled handoff payload.
+ */
 export function saveGlobalContext(ctx: GlobalContext): void {
   const db = getDb();
   db.prepare(
@@ -494,9 +587,11 @@ export function saveGlobalContext(ctx: GlobalContext): void {
     JSON.stringify(ctx.constraints),
     ctx.updatedAt
   );
+  // Invalidate every cached handoff so no pod serves stale PM Global Rules
   db.prepare("DELETE FROM handoff_cache").run();
 }
 
+/** Snake-case SQLite row shape returned from `SELECT * FROM domain_nodes`. */
 interface RawNodeRow {
   id: string;
   name: string;
@@ -519,6 +614,10 @@ interface RawNodeRow {
   updated_at: string;
 }
 
+/**
+ * Normalizes raw DB status strings into the current v3 `NodeStatus` union,
+ * mapping legacy v1 statuses (`paused`, `conflict`, `pending_review`) to `"rule_update"`.
+ */
 function normalizeNodeStatus(raw: string): DomainNode["status"] {
   if (raw === "building" || raw === "rule_update" || raw === "needs_input") {
     return raw;
@@ -529,11 +628,13 @@ function normalizeNodeStatus(raw: string): DomainNode["status"] {
   return "active";
 }
 
+/** Normalizes raw `data_source` column values into the `DataSource` union. */
 function normalizeDataSource(raw: string): DomainNode["dataSource"] {
   if (raw === "real_cli" || raw === "mcp_live") return raw;
   return "seeded";
 }
 
+/** Converts a raw SQLite `domain_nodes` row (parsing JSON columns) into a typed `DomainNode`. */
 function hydrateNode(row: RawNodeRow): DomainNode {
   return {
     id: row.id,
@@ -560,6 +661,11 @@ function hydrateNode(row: RawNodeRow): DomainNode {
   };
 }
 
+/**
+ * Lists all connected `DomainNode` pods in deterministic creation order.
+ * INVARIANT: `ORDER BY created_at ASC, rowid ASC` ensures updates (`updated_at`)
+ * never reorder pods and cause nodes to teleport in the radial React Flow layout.
+ */
 export function listDomainNodes(): DomainNode[] {
   const db = getDb();
   const rows = db
@@ -568,6 +674,7 @@ export function listDomainNodes(): DomainNode[] {
   return rows.map(hydrateNode);
 }
 
+/** Looks up a single `DomainNode` by its slug `id`, returning `null` if not found. */
 export function getDomainNode(id: string): DomainNode | null {
   const db = getDb();
   const row = db
@@ -576,6 +683,14 @@ export function getDomainNode(id: string): DomainNode | null {
   return row ? hydrateNode(row) : null;
 }
 
+/**
+ * Inserts or updates a `DomainNode` and invalidates its entry in `handoff_cache`.
+ *
+ * CRITICAL INVARIANT (`COALESCE` on `repo_path`):
+ *   `repo_path = COALESCE(excluded.repo_path, domain_nodes.repo_path)` preserves an
+ *   existing local disk repository path whenever subsequent MCP sync or publish calls
+ *   omit `repoPath`, preventing accidental disconnection from live disk scanning.
+ */
 export function upsertDomainNode(node: DomainNode): void {
   const db = getDb();
   db.prepare(
@@ -624,9 +739,11 @@ export function upsertDomainNode(node: DomainNode): void {
     node.createdAt || node.updatedAt,
     node.updatedAt
   );
+  // Invalidate this pod's cached handoff so fresh ADRs, contracts, and dead ends appear immediately
   db.prepare("DELETE FROM handoff_cache WHERE node_id = ?").run(node.id);
 }
 
+/** Snake-case SQLite row shape returned from `SELECT * FROM peer_messages`. */
 interface RawMessageRow {
   id: string;
   from_node_id: string;
@@ -643,6 +760,7 @@ interface RawMessageRow {
   created_at: string;
 }
 
+/** Converts a raw SQLite `peer_messages` row into a camelCase `PeerMessage`. */
 function hydrateMessage(r: RawMessageRow): PeerMessage {
   return {
     id: r.id,
@@ -661,6 +779,7 @@ function hydrateMessage(r: RawMessageRow): PeerMessage {
   };
 }
 
+/** Returns the most recent `limit` cross-pod messages (newest first). */
 export function listPeerMessages(limit = 60): PeerMessage[] {
   const db = getDb();
   const rows = db
@@ -671,6 +790,7 @@ export function listPeerMessages(limit = 60): PeerMessage[] {
   return rows.map(hydrateMessage);
 }
 
+/** Looks up a single cross-pod `PeerMessage` by ID (used when answering via `/api/messages/[id]/reply`). */
 export function getPeerMessage(id: string): PeerMessage | null {
   const db = getDb();
   const row = db
@@ -679,6 +799,11 @@ export function getPeerMessage(id: string): PeerMessage | null {
   return row ? hydrateMessage(row) : null;
 }
 
+/**
+ * Inserts a new `PeerMessage` or updates its reply fields (`reply`, `replied_by`,
+ * `replied_at`, `status`) on conflict, then invalidates `handoff_cache` for both
+ * the asking and answering pods so new Q&As appear immediately in compiled handoffs.
+ */
 export function savePeerMessage(msg: PeerMessage): void {
   const db = getDb();
   db.prepare(
@@ -713,6 +838,7 @@ export function savePeerMessage(msg: PeerMessage): void {
   );
 }
 
+/** Returns up to `limit` recent `ActivityEvent` audit items, newest first. */
 export function listActivityEvents(limit = 60): ActivityEvent[] {
   const db = getDb();
   const rows = db
@@ -744,6 +870,7 @@ export function listActivityEvents(limit = 60): ActivityEvent[] {
   }));
 }
 
+/** Appends a single immutable `ActivityEvent` record to the orchestration timeline. */
 export function addActivityEvent(event: ActivityEvent): void {
   const db = getDb();
   db.prepare(
@@ -763,6 +890,7 @@ export function addActivityEvent(event: ActivityEvent): void {
   );
 }
 
+/** Persists a compiled `HandoffPackage` in `handoff_cache`, replacing any prior cache entry for that pod. */
 export function saveCachedHandoff(pkg: HandoffPackage): void {
   const db = getDb();
   db.prepare(
@@ -774,6 +902,7 @@ export function saveCachedHandoff(pkg: HandoffPackage): void {
   ).run(pkg.nodeId, JSON.stringify(pkg), pkg.generatedAt);
 }
 
+/** Retrieves a cached `HandoffPackage` for `nodeId`, or `null` on cache miss/invalidation. */
 export function getCachedHandoff(nodeId: string): HandoffPackage | null {
   const db = getDb();
   const row = db
@@ -782,11 +911,18 @@ export function getCachedHandoff(nodeId: string): HandoffPackage | null {
   return row ? (JSON.parse(row.package_json) as HandoffPackage) : null;
 }
 
+/** Resets all workspace tables atomically to either the `"real_repos"` baseline or `"empty"` clean slate. */
 export function resetWorkspace(profile: "real_repos" | "empty"): void {
   const db = getDb();
   seedDatabase(db, profile);
 }
 
+/**
+ * Inspects server environment variables to determine whether a live LLM provider is
+ * configured. Respects an explicit `BATON_LLM_PROVIDER` override (`openai` | `gemini` |
+ * `anthropic`), otherwise selects the first available key in OpenAI -> Gemini -> Anthropic order.
+ * Never leaks raw API keys in the returned `LlmStatus` object.
+ */
 export function detectLlmStatus(): LlmStatus {
   const explicit = process.env.BATON_LLM_PROVIDER?.toLowerCase();
 
@@ -824,6 +960,7 @@ export function detectLlmStatus(): LlmStatus {
   return { configured: false, provider: null, model: null };
 }
 
+/** Lists all collaborative Spaces with pinned channels first, then chronological creation order. */
 export function listSpaces(): Space[] {
   const db = getDb();
   const rows = db
@@ -848,6 +985,7 @@ export function listSpaces(): Space[] {
   }));
 }
 
+/** Inserts a new Space channel or updates its display metadata (`name`, `description`, `pinned`, `visibility`). */
 export function saveSpace(space: Space): void {
   const db = getDb();
   db.prepare(
@@ -869,8 +1007,13 @@ export function saveSpace(space: Space): void {
   );
 }
 
+/**
+ * Lists top-level `ChatMessage` rows (optionally filtered to a single `spaceId`),
+ * hydrating every message's nested `replies` array in O(M + R) time via an in-memory Map.
+ */
 export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
   const db = getDb();
+  // Step 1: Fetch top-level messages in chronological order
   const msgRows = (
     spaceId
       ? db
@@ -898,6 +1041,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     created_at: string;
   }[];
 
+  // Step 2: Fetch all thread replies once and bucket them by parent_message_id (avoids N+1 queries)
   const replyRows = db
     .prepare("SELECT * FROM chat_replies ORDER BY created_at ASC, rowid ASC")
     .all() as {
@@ -931,6 +1075,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     repliesByParent.set(r.parent_message_id, list);
   }
 
+  // Step 3: Hydrate camelCase ChatMessage objects with their attached thread replies
   return msgRows.map((m) => ({
     id: m.id,
     spaceId: m.space_id,
@@ -948,11 +1093,13 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
   }));
 }
 
+/** Looks up a single hydrated `ChatMessage` (including its `replies`) by ID, or `null` if not found. */
 export function getChatMessage(id: string): ChatMessage | null {
   const all = listChatMessages(undefined, 500);
   return all.find((m) => m.id === id) || null;
 }
 
+/** Inserts a new top-level `ChatMessage` into `chat_messages`. */
 export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
   const db = getDb();
   db.prepare(
@@ -976,6 +1123,7 @@ export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
   );
 }
 
+/** Inserts a threaded `ChatReply` into `chat_replies` linked to `reply.parentMessageId`. */
 export function saveChatReply(reply: ChatReply): void {
   const db = getDb();
   db.prepare(
@@ -997,6 +1145,11 @@ export function saveChatReply(reply: ChatReply): void {
   );
 }
 
+/**
+ * Assembles the complete `WorkspaceStateResponse` snapshot returned by `GET /api/state`,
+ * combining persisted SQLite state with derived React Flow edges, XSS-safe Mermaid DSL,
+ * LLM configuration status, and cached local CLI runtime availability.
+ */
 export function getWorkspaceState(): WorkspaceStateResponse {
   const globalContext = getGlobalContext();
   const nodes = listDomainNodes();

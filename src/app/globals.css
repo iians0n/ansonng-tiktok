@@ -1,17 +1,71 @@
+/*
+ * ============================================================================
+ * FILE: src/app/globals.css
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Global stylesheet loaded once by `src/app/layout.tsx`. Imports Tailwind CSS
+ *   v4 and `@xyflow/react` base styles, defines Baton's light-mode CSS design
+ *   tokens (`:root`), configures sans/mono typography, styles the reusable
+ *   `.composer-surface` chat input container, customizes minimal scrollbars,
+ *   provides animated SVG edge classes for the Orchestrator Topology graph,
+ *   and overrides React Flow controls/minimap/attribution chrome.
+ *
+ * HTTP CONTRACT / EXPORTS:
+ *   - CSS custom properties on `:root`: `--bg-*`, `--border-*`, `--text-*`,
+ *     and `--accent-*` light-mode palette tokens.
+ *   - Reusable utility classes: `.composer-surface`, `.baton-edge-inward`,
+ *     `.baton-edge-outward`, `.font-mono`.
+ *   - Vendor overrides for `.react-flow__*` canvas chrome.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adjusting global light-mode colors, font stacks, or scrollbar styling.
+ *   - Tuning `.composer-surface` focus ring / border aesthetics shared across
+ *     chat composers and landing-page mockups.
+ *   - Modifying topology graph edge dash/flow animations or React Flow
+ *     controls/minimap light-theme overrides.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Component-local layout or spacing — prefer Tailwind utility classes
+ *     directly inside component TSX files.
+ *   - Do NOT remove `@import "@xyflow/react/dist/style.css";` or the
+ *     `.baton-edge-inward` / `.baton-edge-outward` classes, as
+ *     `src/components/graph/BatonEdge.tsx` references them by class name.
+ *   - Preserve `!important` flags on `.react-flow__*` overrides; React Flow's
+ *     built-in stylesheet has equal/higher specificity depending on bundle order.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Imported by `src/app/layout.tsx`.
+ *   - `.composer-surface` used by `src/components/chat/SpaceChatView.tsx`,
+ *     `src/components/chat/ThreadPane.tsx`, and `src/components/LandingPage.tsx`.
+ *   - `.baton-edge-inward` & `.baton-edge-outward` used by
+ *     `src/components/graph/BatonEdge.tsx`.
+ * ============================================================================
+ */
+
+/* Tailwind v4 entry point + React Flow core layout/node/handle styles */
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
+/* ----------------------------------------------------------------------------
+ * Light-Mode Design Tokens
+ * Semantic canvas surfaces, chat bubbles, hairline borders, typography inks,
+ * and status/brand accent colors shared across the Baton design system.
+ * ---------------------------------------------------------------------------- */
 :root {
+  /* Surfaces & chat message bubbles */
   --bg-canvas: #ffffff;
   --bg-sidebar: #f7f7f8;
   --bg-surface: #fcfcfc;
   --bg-bubble-peer: #f4f4f5;
   --bg-bubble-self: #e8eeff;
+  /* Translucent neutral hairlines */
   --border-subtle: rgba(17, 17, 20, 0.08);
   --border-strong: rgba(17, 17, 20, 0.14);
+  /* Typography hierarchy */
   --text-primary: #111114;
   --text-secondary: #6e6e77;
   --text-tertiary: #9898a3;
+  /* Semantic brand & pod-status accents */
   --accent-blue: #2563eb;
   --accent-emerald: #10b981;
   --accent-amber: #d97706;
@@ -19,10 +73,12 @@
   --accent-rose: #e11d48;
 }
 
+/* Consistent border-box sizing across all elements */
 * {
   box-sizing: border-box;
 }
 
+/* Base document reset, system/Inter sans-serif stack, and smooth anchor scrolling */
 html,
 body {
   margin: 0;
@@ -36,13 +92,18 @@ body {
   scroll-behavior: smooth;
 }
 
+/* Monospace stack for inline code, contracts, terminal snippets, and file paths */
 code,
 pre,
 .font-mono {
   font-family: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
 }
 
-/* OpenMeld-inspired clean composer surface */
+/* ----------------------------------------------------------------------------
+ * OpenMeld-inspired clean composer surface
+ * Shared pill-rounded container for Space chat and Thread reply inputs with a
+ * subtle blue focus ring whenever any nested textarea/input has focus.
+ * ---------------------------------------------------------------------------- */
 .composer-surface {
   background-color: #fcfcfc;
   border: 1px solid rgba(17, 17, 20, 0.09);
@@ -55,7 +116,10 @@ pre,
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
 }
 
-/* Minimal, whisper-quiet scrollbars */
+/* ----------------------------------------------------------------------------
+ * Minimal, whisper-quiet scrollbars (WebKit/Blink)
+ * Keeps split panes (Spaces list, chat timeline, thread drawer) visually calm.
+ * ---------------------------------------------------------------------------- */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -74,7 +138,12 @@ pre,
   background: rgba(17, 17, 20, 0.25);
 }
 
-/* Subtle React Flow light-mode edge animations */
+/* ----------------------------------------------------------------------------
+ * Subtle React Flow light-mode edge animations
+ * Applied to SVG edge paths by `src/components/graph/BatonEdge.tsx`:
+ * - `.baton-edge-inward`: steady ambient data/sync pulse (12px dash period).
+ * - `.baton-edge-outward`: faster broadcast/rule-update pulse (14px dash period).
+ * ---------------------------------------------------------------------------- */
 @keyframes baton-flow-inward {
   from {
     stroke-dashoffset: 24;
@@ -103,7 +172,11 @@ pre,
   animation: baton-blast-outward 0.75s linear infinite;
 }
 
-/* Clean light React Flow chrome */
+/* ----------------------------------------------------------------------------
+ * Clean light React Flow chrome
+ * Overrides default React Flow background, zoom controls, minimap card, and
+ * hides the bottom-right React Flow attribution watermark.
+ * ---------------------------------------------------------------------------- */
 .react-flow__background {
   background-color: #fafafa;
 }
@@ -136,6 +209,7 @@ pre,
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05) !important;
 }
 
+/* Hide React Flow attribution badge to keep the topology canvas uncluttered */
 .react-flow__attribution {
   display: none !important;
 }

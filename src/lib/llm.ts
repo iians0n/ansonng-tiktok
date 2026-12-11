@@ -1,3 +1,53 @@
+/**
+ * ============================================================================
+ * FILE: src/lib/llm.ts
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Dual-mode AI orchestration, prompt assembly, and grounded reply synthesis for
+ *   the Baton Orchestrator Brain. Handles:
+ *     1. Structured JSON calls to OpenAI, Gemini, and Anthropic (with resilient
+ *        JSON extraction and explicit fail-fast errors when keys are absent).
+ *     2. Deterministic/offline replay & synthesis pipelines for clean-machine runs.
+ *     3. Repository onboarding synthesis (`synthesizeOnboardSnapshot`), Dual-Mode
+ *        Handoff compilation (`compileHandoffPackage`), and live context Markdown
+ *        generation (`buildLocalContextMarkdown`).
+ *     4. Grounded Space chat & peer-question replies via real local coding CLIs
+ *        (`runRealLocalCliAgent` using shell-free `execFile`), live LLM + disk scan,
+ *        or deterministic pod/Brain synthesis (`generateGroundedAgentReply`,
+ *        `generateGroundedBrainReply`).
+ *
+ * KEY EXPORTS / SECTIONS:
+ *   - `extractJsonObject`: Resilient JSON object extractor handling code fences & leading prose.
+ *   - `buildLocalContextMarkdown`: Builds `.baton/CURRENT_CONTEXT.md` and MCP sync Markdown.
+ *   - `synthesizeOnboardSnapshot`: Converts an `IntentSnapshot` into a `DomainNode` draft.
+ *   - `compileHandoffPackage`: Compiles `<30s` Human Brief + strict Agent Context Payload.
+ *   - `runRealLocalCliAgent`: Invokes installed `claude`/`codex`/`gemini` CLIs safely via `execFile`.
+ *   - `generateGroundedAgentReply`: 4-tier grounded reply generator for `@Agent` mentions & peer Q&As.
+ *   - `generateGroundedBrainReply`: Dual-mode responder for `@Baton Brain` queries in Spaces.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Refining system prompts, adding a new LLM provider, tuning deterministic
+ *     offline fallbacks, or evolving `CURRENT_CONTEXT.md` / Handoff Markdown format.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - NEVER silently fall back to replay mode inside `callLiveLlmJson` when `mode === "live"`
+ *     and no API key is configured: callers and `tests/baton.test.mjs` require the explicit
+ *     `LIVE_API_NOT_CONFIGURED` error.
+ *   - NEVER replace `execFileAsync` with shell-interpolating `exec` in `runRealLocalCliAgent`:
+ *     user prompts from Space chat are passed directly as argv elements and MUST NOT touch a shell.
+ *   - Do not persist SQLite rows here; keep this module stateless and let API routes handle DB writes.
+ *
+ * CALLED BY / DEPENDENCIES:
+ *   - Dependencies: `node:fs`, `node:path`, `node:child_process` (`execFile`), `node:util`,
+ *     `data/recorded-run.json`, `src/lib/db.ts` (`detectLlmStatus`),
+ *     `src/lib/repo-reader.ts` (`detectLocalRuntimeStatus`, `searchLiveRepoCode`), `src/lib/types.ts`.
+ *   - Called by: `src/app/api/onboard/route.ts`, `src/app/api/repos/connect/route.ts`,
+ *     `src/app/api/context/[nodeId]/route.ts`, `src/app/api/mcp/sync/route.ts`,
+ *     `src/app/api/handoff/route.ts`, `src/app/api/spaces/messages/route.ts`,
+ *     `src/app/api/spaces/messages/[id]/replies/route.ts`, and
+ *     `src/app/api/spaces/agent-respond/route.ts`.
+ * ============================================================================
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -5,6 +55,7 @@ import { promisify } from "node:util";
 import { detectLlmStatus } from "./db";
 import { detectLocalRuntimeStatus, searchLiveRepoCode } from "./repo-reader";
 
+/** Promisified shell-free `execFile` used by `runRealLocalCliAgent` to block command injection. */
 const execFileAsync = promisify(execFile);
 import type {
   ADR,
@@ -18,6 +69,7 @@ import type {
   RuledOutItem,
 } from "./types";
 
+/** Schema of `data/recorded-run.json`, storing pre-captured real LLM handoff traces for offline replay. */
 interface RecordedRunFile {
   metadata: {
     schemaVersion: string;
@@ -36,9 +88,12 @@ interface RecordedRunFile {
   >;
 }
 
+/** Hard network timeout (30s) applied via `AbortSignal.timeout` to every live LLM HTTP call. */
 const LIVE_FETCH_TIMEOUT_MS = 30_000;
+/** Process-level cache for `data/recorded-run.json` to avoid repeated synchronous disk reads. */
 let cachedRecordedRun: RecordedRunFile | null = null;
 
+/** Lazily loads and caches `data/recorded-run.json` for deterministic replay handoffs. */
 function loadRecordedRun(): RecordedRunFile {
   if (cachedRecordedRun) return cachedRecordedRun;
   const filePath = path.join(process.cwd(), "data", "recorded-run.json");
@@ -47,15 +102,21 @@ function loadRecordedRun(): RecordedRunFile {
   return cachedRecordedRun;
 }
 
+/**
+ * Adds a brief synthetic delay during offline replay so UI loading states feel realistic.
+ * Bypassed immediately when `BATON_FAST_REPLAY=1` (used by automated test suites).
+ */
 async function simulateReplayLatency(ms: number): Promise<void> {
   if (process.env.BATON_FAST_REPLAY === "1") return;
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Escapes regex metacharacters so pod IDs and names can be safely matched with word boundaries. */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Safely coerces an unknown LLM JSON field into a trimmed, non-empty `string[]` (or `fallback`). */
 function asStringArray(val: unknown, fallback: string[] = []): string[] {
   if (!Array.isArray(val)) return fallback;
   return val
@@ -63,18 +124,28 @@ function asStringArray(val: unknown, fallback: string[] = []): string[] {
     .map((s) => s.trim());
 }
 
+/**
+ * Extracts and validates the first complete JSON object from raw LLM output.
+ * Handles markdown ```json code fences, direct raw JSON, and models that emit
+ * leading prose containing stray `{` characters before the real JSON object.
+ *
+ * @throws Error if no parseable JSON object exists in `rawText`.
+ */
 export function extractJsonObject(rawText: string): string {
+  // Step 1: Prefer contents inside a markdown code fence if the model wrapped its response
   const trimmed = rawText.trim();
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenceMatch?.[1]?.trim() || trimmed;
 
+  // Step 2: Fast path when the entire candidate is already valid JSON
   try {
     JSON.parse(candidate);
     return candidate;
   } catch {
-    // balanced delimiter scan
+    // Fall through to string-aware balanced brace scanning
   }
 
+  // Step 3: Scan for balanced `{ ... }` blocks while respecting JSON string quotes & backslash escapes
   let searchFrom = 0;
   while (searchFrom < candidate.length) {
     const start = candidate.indexOf("{", searchFrom);
@@ -111,7 +182,7 @@ export function extractJsonObject(rawText: string): string {
         JSON.parse(slice);
         return slice;
       } catch {
-        // advance past non-JSON brace block in leading prose
+        // Advance past non-JSON brace block in leading prose
       }
     }
     searchFrom = start + 1;
@@ -120,6 +191,13 @@ export function extractJsonObject(rawText: string): string {
   throw new Error("Model response contained an incomplete or malformed JSON object.");
 }
 
+/**
+ * Calls the configured live LLM provider (`openai`, `gemini`, or `anthropic`) with
+ * strict JSON-output settings and a 30-second abort timeout.
+ *
+ * @throws Error prefixed with `LIVE_API_NOT_CONFIGURED` if no API key is present
+ *   (so callers never silently fake live responses).
+ */
 async function callLiveLlmJson<T>(
   systemPrompt: string,
   userPrompt: string
@@ -135,6 +213,7 @@ async function callLiveLlmJson<T>(
 
   const signal = AbortSignal.timeout(LIVE_FETCH_TIMEOUT_MS);
 
+  // Provider 1: OpenAI Chat Completions with native `response_format: { type: "json_object" }`
   if (status.provider === "openai") {
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -168,6 +247,7 @@ async function callLiveLlmJson<T>(
     };
   }
 
+  // Provider 2: Google Gemini `generateContent` with `responseMimeType: "application/json"`
   if (status.provider === "gemini") {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       status.model
@@ -201,6 +281,7 @@ async function callLiveLlmJson<T>(
     };
   }
 
+  // Provider 3: Anthropic Messages API with strict JSON-only system instruction
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     signal,
@@ -232,6 +313,12 @@ async function callLiveLlmJson<T>(
   };
 }
 
+/**
+ * Generates the auto-managed Markdown written to `.baton/CURRENT_CONTEXT.md` and
+ * appended to `baton_sync_context` MCP tool outputs. Combines current PM Global Rules,
+ * open peer inbox questions, verified Q&As, exposed contracts, active Living ADRs,
+ * DO NOT REPEAT dead ends, and parallel peer pod contracts.
+ */
 export function buildLocalContextMarkdown(
   node: DomainNode,
   globalContext: GlobalContext,
@@ -265,6 +352,7 @@ export function buildLocalContextMarkdown(
     ``,
   ];
 
+  // Surface unresolved incoming peer questions near the top so the agent answers them promptly
   if (openInbox.length > 0) {
     lines.push(`## 🟣 OPEN QUESTIONS FROM PARALLEL PEER AGENTS`);
     lines.push(
@@ -332,6 +420,11 @@ export function buildLocalContextMarkdown(
   return lines.join("\n");
 }
 
+/**
+ * Assembles the strict Markdown system-prompt handoff payload embedded in
+ * `HandoffPackage.agentPayload.systemPromptMarkdown` (also returned by `baton_get_handoff`
+ * and `baton handoff --agent`).
+ */
 function formatAgentSystemPromptMarkdown(
   node: DomainNode,
   globalContext: GlobalContext,
@@ -365,6 +458,7 @@ function formatAgentSystemPromptMarkdown(
     ``,
   ];
 
+  // Include up to 5 recent open or answered peer Q&As so the incoming agent inherits cross-pod context
   const recentQa = relatedMessages
     .filter((m) => m.status === "answered" || m.status === "open")
     .slice(0, 5);
@@ -399,6 +493,7 @@ function formatAgentSystemPromptMarkdown(
   return sections.join("\n");
 }
 
+/** Converts a hyphen/underscore repository directory name into a human-friendly Title Case service name. */
 function titleCaseRepoName(repoName: string): string {
   return repoName
     .replace(/[-_]+/g, " ")
@@ -406,6 +501,7 @@ function titleCaseRepoName(repoName: string): string {
     .trim();
 }
 
+/** Infers a 1-sentence service description from harvested manifests (`package.json`, `pyproject.toml`, `go.mod`). */
 function detectTechStackSummary(snapshot: IntentSnapshot): string {
   const pkgRaw = snapshot.manifests["package.json"];
   if (pkgRaw) {
@@ -422,7 +518,7 @@ function detectTechStackSummary(snapshot: IntentSnapshot): string {
         return `Node/TypeScript service built with ${notable}, tracked on branch '${snapshot.branch}'.`;
       }
     } catch {
-      // ignore
+      // ignore malformed package.json
     }
   }
   if (snapshot.manifests["pyproject.toml"]) {
@@ -434,6 +530,10 @@ function detectTechStackSummary(snapshot: IntentSnapshot): string {
   return `Repository '${snapshot.repoName}' connected on branch '${snapshot.branch}' with ${snapshot.directoryTree.length} indexed paths.`;
 }
 
+/**
+ * Deduplicates constraint strings case-insensitively while ignoring leading `[HARD]`
+ * or `[SOFT]` severity prefixes so merged PM + ADR rules never duplicate.
+ */
 function dedupeConstraints(items: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -449,6 +549,17 @@ function dedupeConstraints(items: string[]): string[] {
   return out;
 }
 
+/**
+ * Synthesizes a harvested repository `IntentSnapshot` into structured `DomainNode`
+ * metadata (`name`, `summary`, `currentTask`, `exposedContracts`, `ownedFiles`,
+ * `dependencies`, `inferredADRs`, and `inferredRuledOut`).
+ *
+ * - `"live"` mode: Calls `callLiveLlmJson()` and sanitizes every returned field,
+ *   filtering `dependencies` strictly to real existing pod IDs.
+ * - `"replay"` mode: Runs deterministic local synthesis from manifests, architectural
+ *   code comments (intent/contract/constraint/ruled-out tags), recent commits, and
+ *   exact word-boundary dependency matching against `existingNodes`.
+ */
 export async function synthesizeOnboardSnapshot(
   snapshot: IntentSnapshot,
   globalContext: GlobalContext,
@@ -459,6 +570,7 @@ export async function synthesizeOnboardSnapshot(
   replayed: boolean;
   traceLabel: string;
 }> {
+  // Path A: Live LLM synthesis with defensive schema coercion
   if (mode === "live") {
     const systemPrompt = `You are the Baton Orchestrator Brain. Synthesize a repository IntentSnapshot into a clean DomainNode JSON:
 {
@@ -493,6 +605,7 @@ export async function synthesizeOnboardSnapshot(
       Record<string, unknown>
     >(systemPrompt, userPrompt);
 
+    // Prevent LLM hallucinations by restricting dependencies to real existing node IDs
     const existingIds = new Set(existingNodes.map((n) => n.id));
     const rawAdrs = Array.isArray(data.inferredADRs) ? data.inferredADRs : [];
     const safeAdrs: Omit<ADR, "id">[] = rawAdrs
@@ -564,6 +677,7 @@ export async function synthesizeOnboardSnapshot(
     };
   }
 
+  // Path B: Deterministic offline synthesis directly from harvested repository signals
   await simulateReplayLatency(320);
 
   const name = titleCaseRepoName(snapshot.repoName);
@@ -573,6 +687,7 @@ export async function synthesizeOnboardSnapshot(
   const exposedContracts: string[] = [];
   const seenTitles = new Set<string>();
 
+  // Classify each harvested architectural comment tag into dead ends, contracts, and Living ADRs
   for (const comment of snapshot.intentComments) {
     const tagLower = comment.tag.toLowerCase();
     if (tagLower.includes("ruled-out")) {
@@ -586,6 +701,7 @@ export async function synthesizeOnboardSnapshot(
       if (tagLower.includes("contract")) {
         exposedContracts.push(comment.text);
       }
+      // Disambiguate duplicate file+tag ADR titles by appending the source line number
       const baseTitle = `${comment.tag.replace("@", "").toUpperCase()} — ${path.basename(comment.file)}`;
       const uniqueTitle = seenTitles.has(baseTitle.toLowerCase())
         ? `${baseTitle}:${comment.line}`
@@ -603,6 +719,7 @@ export async function synthesizeOnboardSnapshot(
     }
   }
 
+  // Guarantee every onboarded pod has at least one baseline ADR describing its service boundary
   if (inferredADRs.length === 0) {
     inferredADRs.push({
       title: `Primary Service Boundary (${snapshot.repoName})`,
@@ -617,6 +734,7 @@ export async function synthesizeOnboardSnapshot(
     });
   }
 
+  // Infer cross-pod dependencies by scanning manifests and non-ruled-out comments for peer IDs/names
   const structuredCorpus = [
     JSON.stringify(snapshot.manifests),
     snapshot.intentComments
@@ -660,6 +778,15 @@ export async function synthesizeOnboardSnapshot(
   };
 }
 
+/**
+ * Compiles a Dual-Mode Handoff Package (`<30s` `humanBrief` + strict `agentPayload`)
+ * for a specific `DomainNode`, incorporating live PM Global Rules, open/answered peer
+ * Q&As, active Living ADRs, exposed contracts, and DO NOT REPEAT dead ends.
+ *
+ * - `"live"` mode: Invokes `callLiveLlmJson()` and formats `systemPromptMarkdown`.
+ * - `"replay"` mode: Synthesizes deterministically from live SQLite state (referencing
+ *   `data/recorded-run.json` traces when matching the baseline v4 snapshot).
+ */
 export async function compileHandoffPackage(
   node: DomainNode,
   globalContext: GlobalContext,
@@ -673,6 +800,7 @@ export async function compileHandoffPackage(
   );
   const needsRuleSync = node.ackedContextVersion < globalContext.contextVersion;
 
+  // Path A: Live LLM handoff compilation
   if (mode === "live") {
     const systemPrompt = `You are the Baton Dual-Mode Handoff Compiler. Compile live state (including PM Global Rules, peer agent Q&A threads, Living ADRs, and Ruled-Out Dead Ends) into BOTH a <30s Human Takeover Brief and a strict Agent Context Payload. Return strict JSON:
 {
@@ -774,11 +902,12 @@ export async function compileHandoffPackage(
     };
   }
 
-  // Recorded / Deterministic Offline Mode
+  // Path B: Recorded / Deterministic Offline Mode (always reflects latest live SQLite mutations)
   const recorded = loadRecordedRun();
   const trace = recorded.handoffTraces?.[node.id];
   await simulateReplayLatency(380);
 
+  // Build real-time blockers from rule-sync version lag and unresolved incoming peer questions
   const liveBlockers: string[] = [];
   if (needsRuleSync) {
     liveBlockers.push(
@@ -839,6 +968,7 @@ export async function compileHandoffPackage(
     nextActionTask: `Call \`baton_sync_context({ nodeId: "${node.id}" })\` via MCP first, then execute: ${immediateNextStep}`,
   };
 
+  // Label as replayed real trace only when the baseline v4 state matches the recorded trace conditions
   const usedTrace = Boolean(
     trace && globalContext.contextVersion === 4 && openQuestions.length === 0
   );
@@ -866,6 +996,17 @@ export async function compileHandoffPackage(
   };
 }
 
+/**
+ * Invokes an installed real local coding-agent CLI (`claude`, `codex`, or `gemini`)
+ * inside the pod's `repoPath` to answer a teammate question directly from live code.
+ *
+ * SECURITY BOUNDARY:
+ *   Uses `execFileAsync` (direct `execFile`, NO shell invocation) so arbitrary text
+ *   inside `prompt` or `threadHistory` can NEVER trigger shell metacharacter injection.
+ *   Also enforces a 35s timeout, 512KB stdout buffer cap, and `NO_COLOR=1`.
+ *
+ * @returns Trimmed reply text + provenance label, or `null` if no CLI is installed or execution fails.
+ */
 export async function runRealLocalCliAgent(
   node: DomainNode,
   globalContext: GlobalContext,
@@ -874,6 +1015,7 @@ export async function runRealLocalCliAgent(
 ): Promise<{ reply: string; traceLabel: string } | null> {
   const runtime = detectLocalRuntimeStatus();
   const agentLower = node.activeAgent.toLowerCase();
+  // Run inside the pod's connected local repository directory when present on disk
   const cwd =
     node.repoPath && fs.existsSync(node.repoPath) ? node.repoPath : process.cwd();
 
@@ -893,6 +1035,7 @@ export async function runRealLocalCliAgent(
     .filter(Boolean)
     .join("\n\n");
 
+  // Select CLI matching the pod's activeAgent first, falling back to any installed local agent CLI
   if (agentLower.includes("claude") && runtime.claudePath) {
     bin = runtime.claudePath;
     args = ["-p", composedPrompt, "--output-format", "text"];
@@ -931,6 +1074,19 @@ export async function runRealLocalCliAgent(
   }
 }
 
+/**
+ * Generates a codebase- and contract-grounded reply on behalf of a specific pod's
+ * coding agent (`POST /api/spaces/agent-respond` and `baton connect` auto-replies).
+ *
+ * 4-tier execution cascade (highest fidelity first):
+ *   1. Real local CLI (`claude`/`codex`/`gemini`) when `useLocalCli` is enabled.
+ *   2. Live LLM API (`callLiveLlmJson`) when `mode === "live"` and an API key exists,
+ *      grounded with `liveDisk` scan matches and pod SQLite state.
+ *   3. Direct live-disk code citations (`searchLiveRepoCode`) when `node.repoPath`
+ *      exists on disk and matches tokens in `prompt` (guarantees edited files are seen live).
+ *   4. Deterministic SQLite pod synthesis citing `ownedFiles`, `exposedContracts`,
+ *      active ADRs, `ruledOut` guardrails, and PM Global Rules.
+ */
 export async function generateGroundedAgentReply(
   node: DomainNode,
   globalContext: GlobalContext,
@@ -945,10 +1101,12 @@ export async function generateGroundedAgentReply(
   traceLabel: string;
 }> {
   const shortAgent = node.activeAgent.replace(/\s*\(MCP\)$/i, "");
+  // Always scan live disk first when repoPath is connected so edits on disk are immediately visible
   const liveDisk = node.repoPath
     ? searchLiveRepoCode(node.repoPath, prompt, 5)
     : null;
 
+  // Tier 1: Real local CLI runner (--live-cli / UI toggle)
   if (useLocalCli) {
     const cliResult = await runRealLocalCliAgent(
       node,
@@ -965,6 +1123,7 @@ export async function generateGroundedAgentReply(
     }
   }
 
+  // Tier 2: Live LLM API grounded in liveDiskScan + SQLite pod context
   if (mode === "live") {
     const status = detectLlmStatus();
     if (status.configured) {
@@ -1016,7 +1175,7 @@ Return strict JSON:
     }
   }
 
-  // Real live-disk inspection when repoPath is connected on disk!
+  // Tier 3: Real live-disk inspection when repoPath is connected on disk and matched lines exist
   if (liveDisk && liveDisk.matches.length > 0) {
     const cited = liveDisk.matches
       .slice(0, 3)
@@ -1032,7 +1191,7 @@ Return strict JSON:
     };
   }
 
-  // Deterministic live-state synthesis grounded directly in this pod's SQLite data
+  // Tier 4: Deterministic live-state synthesis grounded directly in this pod's SQLite data
   const q = prompt.toLowerCase();
   const activeAdrs = node.adrs.filter((a) => a.status === "active");
   const primaryFile = node.ownedFiles[0] || `${node.id}/src/index.ts`;
@@ -1080,6 +1239,7 @@ Return strict JSON:
     }
   }
 
+  // Default pod status synthesis if no specific keyword facet matched
   if (parts.length === 0) {
     const contractNote = node.exposedContracts[0]
       ? ` Exposed contract: \`${node.exposedContracts[0]}\`.`
@@ -1102,6 +1262,12 @@ Return strict JSON:
   };
 }
 
+/**
+ * Generates an orchestrator-level reply whenever a teammate mentions `@Baton Brain`
+ * in a Space message or thread reply. Uses a configured live LLM in `"live"` mode,
+ * or deterministically routes by intent (handoff, rules, contracts, dead ends,
+ * specific pod lookup, or global status) grounded in live SQLite workspace state.
+ */
 export async function generateGroundedBrainReply(
   prompt: string,
   globalContext: GlobalContext,
@@ -1109,6 +1275,7 @@ export async function generateGroundedBrainReply(
   openPeerMessages: PeerMessage[],
   mode: ExecutionMode
 ): Promise<{ reply: string; replayed: boolean; traceLabel: string }> {
+  // Path A: Live LLM Brain reply when live mode is active and an API key is configured
   if (mode === "live") {
     const status = detectLlmStatus();
     if (status.configured) {
@@ -1148,6 +1315,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     }
   }
 
+  // Path B: Deterministic intent routing over live SQLite workspace state
   const lower = prompt.toLowerCase();
   const syncedCount = nodes.filter(
     (n) =>
@@ -1155,7 +1323,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
       n.ackedContextVersion >= globalContext.contextVersion
   ).length;
 
-  // Match if user asks about a specific pod by name or ID
+  // Match if user asks about a specific pod by slug, full name, or distinctive word (>4 chars)
   const matchedNode = nodes.find(
     (n) =>
       lower.includes(n.id.toLowerCase()) ||
@@ -1166,6 +1334,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
         .some((w) => w.length > 4 && lower.includes(w))
   );
 
+  // Intent 1: Handoff / release brief summary
   if (lower.includes("handoff") || lower.includes("release") || lower.includes("brief")) {
     const targets = matchedNode ? [matchedNode] : nodes.slice(0, 3);
     const lines = targets.map(
@@ -1183,6 +1352,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     };
   }
 
+  // Intent 2: Active PM Global Rules / compliance policy lookup
   if (lower.includes("rule") || lower.includes("constraint") || lower.includes("gdpr") || lower.includes("policy")) {
     const ruleLines = globalContext.constraints
       .slice(0, 5)
@@ -1197,6 +1367,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     };
   }
 
+  // Intent 3: Cross-pod exposed API / JWT / event schema contracts
   if (lower.includes("contract") || lower.includes("jwt") || lower.includes("schema") || lower.includes("api")) {
     const sourceNodes = matchedNode ? [matchedNode] : nodes;
     const contracts = sourceNodes
@@ -1214,6 +1385,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     };
   }
 
+  // Intent 4: Workspace-wide DO NOT REPEAT dead-end memory
   if (lower.includes("dead") || lower.includes("repeat") || lower.includes("reject")) {
     const sourceNodes = matchedNode ? [matchedNode] : nodes;
     const deadEnds = sourceNodes
@@ -1233,6 +1405,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     };
   }
 
+  // Intent 5: Targeted single-pod status summary
   if (matchedNode) {
     return {
       reply: `**${matchedNode.name}** (${matchedNode.humanOwner} + ${matchedNode.activeAgent}, ACK v${matchedNode.ackedContextVersion}): currently on *${matchedNode.currentTask || matchedNode.summary}*. Exposed contracts: ${matchedNode.exposedContracts.map((c) => `\`${c}\``).join(" · ") || "none yet"}.`,
@@ -1241,6 +1414,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     };
   }
 
+  // Default: Workspace-wide health summary
   return {
     reply: `Live Brain status (**PM Rules v${globalContext.contextVersion}**): ${syncedCount}/${nodes.length} pods synced via MCP, ${openPeerMessages.length} open cross-pod Q&A(s). Active pods: ${nodes
       .slice(0, 4)

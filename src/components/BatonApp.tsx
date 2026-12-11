@@ -1,5 +1,61 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/BatonApp.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Root client-side state container and 4-pane workspace shell for `/dashboard`.
+ *   Orchestrates live 2-second workspace state polling, Spaces chat + threads,
+ *   `@mention` auto-reply agent dispatch, PM Global Rules mutations, MCP pod
+ *   sync, Dual-Mode Handoff compilation (with race-condition guards), local
+ *   repo onboarding/rescanning, and switching between Spaces, React Flow Graph,
+ *   and Mermaid Architecture views.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - No props (self-bootstrapping client root hydrated from `GET /api/state`).
+ *   - state / loading / railMode / activeSpaceId / centerTab / activeThreadId /
+ *     membersOpen / selectedPodId: Drive the 4-pane workspace navigation layout.
+ *   - executionMode / autoReplyAgents / useLocalCli / handoffSlots: Control
+ *     Live API vs. Local Synthesis, automatic `@agent` replies, local CLI mode,
+ *     and per-pod handoff compilation cache.
+ *   - fetchState + 2s polling effect: Deduplicates identical JSON payloads via
+ *     `lastFingerprintRef`, pauses when `document.hidden`, and resolves `?node=`
+ *     deep links on initial load.
+ *   - handleSendMessage / handleRunAgentResponse / handleCompileHandoff /
+ *     mutatePmRules / handleSyncPodViaMcp / handleSyncAllPodsViaMcp /
+ *     handleAddRuledOut / handleReposConnected / handleResetWorkspace:
+ *     Workspace mutation handlers that clear `lastFingerprintRef`, invalidate
+ *     stale handoffs, re-fetch state, and emit user toasts.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Adding top-level workspace state, new center-stage rail modes, global
+ *     keyboard shortcuts, cross-pane navigation glue, or new API mutation
+ *     coordinators shared across multiple child panes.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing message bubble markup, composer popovers, disk file preview UI,
+ *     or graph node visuals (edit the dedicated child components in
+ *     `src/components/chat/*` and `src/components/graph/*`).
+ *   - Changing database queries, LLM prompts, or MCP file generation (edit
+ *     `src/app/api/*` and `src/lib/*`).
+ *   - Preserve the 4-pane Fluid Functionalism layout invariants: full-viewport
+ *     `h-screen w-screen flex bg-white overflow-hidden`, fixed-width left rail +
+ *     Spaces sidebar (`52px + 208px`), flexible `min-w-0` center stage, optional
+ *     `308px` ThreadPane, and optional `232px` MembersPane.
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/app/dashboard/page.tsx` (inside `<ErrorBoundary>`).
+ *   - Renders: `SpacesSidebar`, `SpaceChatView`, `ContextHandoffTab`,
+ *     `DynamicGraphView`, `MermaidView`, `ThreadPane`, `MembersPane`,
+ *     `PmAdminRulesModal`, `CliQuickstartModal`.
+ *   - Calls: `GET /api/state`, `POST /api/spaces`, `POST /api/spaces/messages`,
+ *     `POST /api/spaces/messages/:id/replies`, `POST /api/spaces/agent-respond`,
+ *     `POST /api/repos/connect`, `POST /api/admin/rules`, `POST /api/mcp/sync`,
+ *     `POST /api/node/ruled-out`, `POST /api/handoff`, `POST /api/reset`.
+ * ============================================================================
+ */
+
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
@@ -28,6 +84,11 @@ import { MermaidView } from "./MermaidView";
 import { PmAdminRulesModal } from "./PmAdminRulesModal";
 import { CliQuickstartModal } from "./CliQuickstartModal";
 
+/**
+ * Switchable human teammate personas used when posting messages/replies or
+ * logging dead ends from the dashboard UI (accessible from the bottom-left
+ * avatar switcher in `SpacesSidebar`).
+ */
 const PERSONAS = [
   { name: "Maya Lin", role: "Auth Lead · Claude Code" },
   { name: "Priya Nair", role: "Checkout Lead · Cursor" },
@@ -36,50 +97,92 @@ const PERSONAS = [
   { name: "Sora Takahashi", role: "Telemetry Lead · Antigravity" },
 ];
 
+/** Ephemeral bottom-right notification payload rendered by `BatonApp`. */
 interface ToastMessage {
+  /** Monotonic timestamp ID preventing an older timer from clearing a newer toast. */
   id: number;
+  /** Visual accent tone (amber = info/PM rule, blue/red = action result). */
   tone: "blue" | "amber" | "red";
+  /** Primary short headline. */
   title: string;
+  /** Optional secondary detail line (e.g. trace label or rule sync summary). */
   detail?: string;
 }
 
+/**
+ * Main interactive Baton dashboard application coordinating all panes, modals,
+ * background polling, and API mutations.
+ */
 export function BatonApp() {
+  /** Latest full workspace snapshot from `GET /api/state`. */
   const [state, setState] = useState<WorkspaceStateResponse | null>(null);
+  /** True only until the first `/api/state` fetch completes. */
   const [loading, setLoading] = useState(true);
+  /** Active center-stage view controlled by the far-left icon rail. */
   const [railMode, setRailMode] = useState<"spaces" | "graph" | "mermaid">(
     "spaces"
   );
+  /** Currently selected Space channel ID (defaults to seeded Checkout & Auth). */
   const [activeSpaceId, setActiveSpaceId] = useState<string>("space-checkout");
+  /** Active sub-tab inside a Space: live chat stream vs. Context & Handoff compiler. */
   const [centerTab, setCenterTab] = useState<"messages" | "context">("messages");
+  /** Parent message ID currently open in `ThreadPane`, or null when closed. */
   const [activeThreadId, setActiveThreadId] = useState<string | null>("cmsg-2");
+  /** Whether the right-hand `MembersPane` is expanded. */
   const [membersOpen, setMembersOpen] = useState<boolean>(true);
+  /** Active pod ID inspected in `ContextHandoffTab` and highlighted in `DynamicGraphView`. */
   const [selectedPodId, setSelectedPodId] = useState<string>("checkout-engine");
+  /** Active human persona identity attached to outgoing messages/replies. */
   const [currentPersona, setCurrentPersona] = useState(PERSONAS[0]);
+  /**
+   * One-shot event token forwarded to `SpaceChatView` when a user clicks an
+   * agent in `MembersPane` to append `@<mention>` into the chat composer.
+   */
   const [draftAppendToken, setDraftAppendToken] = useState<{
     id: number;
     mention: string;
   } | null>(null);
 
+  /** LLM execution mode (`live` API vs. offline deterministic `replay` synthesis). */
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("replay");
+  /** When true, posting a message with `@mentions` automatically dispatches `/api/spaces/agent-respond`. */
   const [autoReplyAgents, setAutoReplyAgents] = useState(true);
+  /** When true (and host CLIs exist), agent responses invoke real local `claude`/`codex`/`gemini` CLIs. */
   const [useLocalCli, setUseLocalCli] = useState(false);
+  /** Labels of pods currently executing auto-reply turns (drives the typing indicator in chat). */
   const [autoRespondingPods, setAutoRespondingPods] = useState<string[]>([]);
+  /** Controls visibility of `PmAdminRulesModal`. */
   const [pmRulesModalOpen, setPmRulesModalOpen] = useState(false);
+  /** Controls visibility of `CliQuickstartModal` (Connect Local Agent / MCP setup). */
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
+  /** Controls visibility of the top-right "Reset Workspace" dropdown popover. */
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
+  /** In-flight lock disabling the reset button while `POST /api/reset` runs. */
   const [isResetting, setIsResetting] = useState(false);
+  /** Per-pod cache of compiled Dual-Mode Handoff slots keyed by `nodeId`. */
   const [handoffSlots, setHandoffSlots] = useState<Record<string, HandoffSlot>>(
     {}
   );
+  /** Currently visible bottom-right toast notification, or null. */
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  /** Tracks whether initial `/api/state` hydration (mode + `?node=` deep link) has run. */
   const initializedRef = useRef(false);
+  /** Concurrency guard preventing overlapping background poll requests. */
   const pollInFlightRef = useRef(false);
+  /** Raw JSON string fingerprint of the last applied `/api/state` response to skip no-op re-renders. */
   const lastFingerprintRef = useRef("");
+  /** Auto-dismiss timer handle for the active toast notification. */
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * Per-node monotonic request sequence counters used by `handleCompileHandoff`
+   * and `invalidateHandoffs` to discard stale out-of-order async handoff responses.
+   */
   const handoffReqIdRef = useRef<Record<string, number>>({});
+  /** DOM ref wrapping the header Reset dropdown for outside-click dismissal. */
   const resetMenuRef = useRef<HTMLDivElement>(null);
 
+  // Close the Reset dropdown on outside mousedown and clear pending toast timers on unmount.
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (
@@ -96,6 +199,7 @@ export function BatonApp() {
     };
   }, []);
 
+  // Global Escape handler closing the highest-priority open overlay/popover.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -107,6 +211,7 @@ export function BatonApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [pmRulesModalOpen, mcpModalOpen, resetMenuOpen]);
 
+  /** Displays a bottom-right toast for 4.8 seconds, replacing any previous toast safely. */
   const showToast = useCallback(
     (tone: ToastMessage["tone"], title: string, detail?: string) => {
       const id = Date.now();
@@ -119,6 +224,13 @@ export function BatonApp() {
     []
   );
 
+  /**
+   * Fetches the latest workspace state from `GET /api/state`.
+   * - Skips overlapping poll calls when `isPoll` is true and a fetch is already in flight.
+   * - Compares raw response text against `lastFingerprintRef` to avoid unnecessary re-renders.
+   * - On first load only: auto-selects `live` vs `replay` based on `llmStatus.configured`
+   *   and honors `?node=<podId>` URL deep links by focusing `ContextHandoffTab`.
+   */
   const fetchState = useCallback(async (isPoll = false) => {
     if (isPoll && pollInFlightRef.current) return;
     pollInFlightRef.current = true;
@@ -154,6 +266,7 @@ export function BatonApp() {
     }
   }, []);
 
+  // Initial load + 2-second visibility-aware background polling so external MCP / CLI updates stream in live.
   useEffect(() => {
     void fetchState(false);
     const interval = setInterval(() => {
@@ -170,6 +283,11 @@ export function BatonApp() {
     };
   }, [fetchState]);
 
+  /**
+   * Invalidates cached handoff packages for a single pod or all pods AND bumps
+   * `handoffReqIdRef` counters so any in-flight `/api/handoff` fetch started
+   * before a state mutation will be silently ignored when it resolves.
+   */
   const invalidateHandoffs = useCallback((nodeId?: string) => {
     if (nodeId) {
       handoffReqIdRef.current[nodeId] =
@@ -187,6 +305,7 @@ export function BatonApp() {
     }
   }, []);
 
+  /** Creates a new Space channel (`POST /api/spaces`) and focuses it in Messages mode. */
   const handleCreateSpace = useCallback(
     async (name: string) => {
       const res = await fetch("/api/spaces", {
@@ -209,6 +328,17 @@ export function BatonApp() {
     [fetchState, showToast]
   );
 
+  /**
+   * Posts a human message to the active Space (`POST /api/spaces/messages`) and,
+   * when `autoReplyAgents` is enabled and server mention detection returns
+   * `mentionedNodeIds`, sequentially dispatches `POST /api/spaces/agent-respond`:
+   *   1. Prefers disk-bound pods (`repoPath` set) ahead of metadata-only pods.
+   *   2. If the message explicitly names `@<podName>` or `@<podId>`, dispatches
+   *      up to 2 explicitly named pods; otherwise dispatches the single highest-
+   *      priority matched pod (e.g. when mentioning `@Claude Code`).
+   *   3. Invalidates that pod's handoff cache, refreshes state, opens the thread,
+   *      and displays a completion toast with the execution trace label.
+   */
   const handleSendMessage = useCallback(
     async (body: string) => {
       const res = await fetch("/api/spaces/messages", {
@@ -235,7 +365,9 @@ export function BatonApp() {
         : [];
       const parentMessageId: string | undefined = data.message?.id;
 
+      // Auto-reply dispatch for @mentioned local coding agent pods.
       if (autoReplyAgents && parentMessageId && mentionedIds.length > 0 && state) {
+        // Prioritize pods connected to real local git repos on disk.
         const matchedPods = mentionedIds
           .map((id) => state.nodes.find((n) => n.id === id))
           .filter((n): n is DomainNode => Boolean(n))
@@ -249,6 +381,7 @@ export function BatonApp() {
             bodyLower.includes(`@${n.name.toLowerCase()}`) ||
             bodyLower.includes(`@${n.id.toLowerCase()}`)
         );
+        // Cap sequential auto-replies: up to 2 explicitly named pods, or top 1 generic agent match.
         const targetPods =
           explicitlyNamedPods.length > 0
             ? explicitlyNamedPods.slice(0, 2)
@@ -305,6 +438,7 @@ export function BatonApp() {
     ]
   );
 
+  /** Appends a human reply to an existing Space thread (`POST /api/spaces/messages/:id/replies`). */
   const handleThreadReply = useCallback(
     async (parentMessageId: string, body: string) => {
       const res = await fetch(
@@ -327,6 +461,7 @@ export function BatonApp() {
     [currentPersona, fetchState]
   );
 
+  /** Manually triggers a single pod agent reply on a message thread (`POST /api/spaces/agent-respond`). */
   const handleRunAgentResponse = useCallback(
     async (nodeId: string, parentMessageId: string) => {
       const res = await fetch("/api/spaces/agent-respond", {
@@ -357,6 +492,11 @@ export function BatonApp() {
     [executionMode, fetchState, invalidateHandoffs, showToast, useLocalCli]
   );
 
+  /**
+   * Post-connection handler invoked by `CliQuickstartModal` after local repos
+   * are wired on disk: invalidates handoffs, refreshes state, and routes the
+   * user either to the Context & Handoff file inspector or back to Space Chat.
+   */
   const handleReposConnected = useCallback(
     async (connectedNodes: DomainNode[], openInspectorForNodeId?: string) => {
       invalidateHandoffs();
@@ -381,6 +521,7 @@ export function BatonApp() {
     [fetchState, invalidateHandoffs, showToast]
   );
 
+  /** Re-runs `POST /api/repos/connect` on an existing disk-bound pod to refresh harvested code & MCP files. */
   const handleRescanRepo = useCallback(
     async (node: DomainNode) => {
       if (!node.repoPath) return;
@@ -406,6 +547,10 @@ export function BatonApp() {
     [fetchState, invalidateHandoffs, showToast]
   );
 
+  /**
+   * Switches between Live API and offline Local Synthesis (`replay`), clearing
+   * cached handoffs so the next compilation uses the newly chosen mode.
+   */
   const handleChangeExecutionMode = useCallback(
     (mode: ExecutionMode) => {
       setExecutionMode(mode);
@@ -421,6 +566,11 @@ export function BatonApp() {
     [invalidateHandoffs, showToast, state]
   );
 
+  /**
+   * Shared PM Global Rules mutator (`add` / `update` / `delete`) backing
+   * `PmAdminRulesModal`. Bumps Brain `contextVersion`, invalidates all handoffs,
+   * refreshes state, and notifies the user with an amber broadcast toast.
+   */
   const mutatePmRules = useCallback(
     async (payload: Record<string, unknown>, title: string) => {
       const res = await fetch("/api/admin/rules", {
@@ -442,6 +592,7 @@ export function BatonApp() {
     [fetchState, invalidateHandoffs, showToast]
   );
 
+  /** Triggers an MCP sync & PM rule ACK for a single pod (`POST /api/mcp/sync`). */
   const handleSyncPodViaMcp = useCallback(
     async (nodeId: string) => {
       const res = await fetch("/api/mcp/sync", {
@@ -463,6 +614,7 @@ export function BatonApp() {
     [fetchState, invalidateHandoffs, showToast]
   );
 
+  /** Iterates through every pod behind `globalContext.contextVersion` and ACKs them sequentially via MCP. */
   const handleSyncAllPodsViaMcp = useCallback(async () => {
     if (!state) return;
     const pending = state.nodes.filter(
@@ -487,6 +639,7 @@ export function BatonApp() {
     );
   }, [fetchState, invalidateHandoffs, showToast, state]);
 
+  /** Persists a rejected approach ("dead end") into permanent DO NOT REPEAT memory (`POST /api/node/ruled-out`). */
   const handleAddRuledOut = useCallback(
     async (nodeId: string, approach: string, reasonRejected: string) => {
       const res = await fetch("/api/node/ruled-out", {
@@ -512,8 +665,15 @@ export function BatonApp() {
     [currentPersona.name, fetchState, invalidateHandoffs, showToast]
   );
 
+  /**
+   * Compiles a Dual-Mode Handoff package (`POST /api/handoff`) for `nodeId`.
+   * Uses a per-node monotonic request ID (`handoffReqIdRef`) to guard against
+   * race conditions if a newer compilation or `invalidateHandoffs()` occurred
+   * while this network request was in flight.
+   */
   const handleCompileHandoff = useCallback(
     async (nodeId: string, force = false): Promise<HandoffPackage | null> => {
+      // Capture a unique sequence token for this pod before entering async flight.
       const reqId = (handoffReqIdRef.current[nodeId] || 0) + 1;
       handoffReqIdRef.current[nodeId] = reqId;
       setHandoffSlots((prev) => ({
@@ -528,6 +688,7 @@ export function BatonApp() {
           body: JSON.stringify({ nodeId, mode: executionMode, force }),
         });
         const data = await res.json();
+        // Race-condition guard: drop stale response if invalidated or superseded.
         if (handoffReqIdRef.current[nodeId] !== reqId) return null;
 
         if (!res.ok) {
@@ -544,6 +705,7 @@ export function BatonApp() {
         }));
         return pkg;
       } catch (err) {
+        // Also ignore network errors for superseded/invalidated requests.
         if (handoffReqIdRef.current[nodeId] !== reqId) return null;
         setHandoffSlots((prev) => ({
           ...prev,
@@ -558,6 +720,7 @@ export function BatonApp() {
     [executionMode]
   );
 
+  /** Resets the local SQLite workspace (`POST /api/reset`) to either the 5-pod baseline or an empty slate. */
   const handleResetWorkspace = useCallback(
     async (profile: "real_repos" | "empty") => {
       setIsResetting(true);
@@ -586,6 +749,11 @@ export function BatonApp() {
     [fetchState, invalidateHandoffs, showToast]
   );
 
+  /**
+   * Force-compiles a live Dual-Mode Handoff for the currently selected pod and
+   * posts its condensed Human Brief into the active Space as a highlighted
+   * `Baton Brain` message (`highlight: "handoff"`).
+   */
   const handleShareHandoffInSpace = useCallback(async () => {
     if (!state || state.nodes.length === 0) return;
     const targetPod =
@@ -619,6 +787,7 @@ export function BatonApp() {
     showToast("blue", `Shared live handoff for ${targetPod.name}`);
   }, [activeSpaceId, fetchState, handleCompileHandoff, selectedPodId, showToast, state]);
 
+  // Initial full-screen splash while the first `/api/state` snapshot loads.
   if (loading || !state) {
     return (
       <div className="h-screen w-screen bg-white flex flex-col items-center justify-center gap-2.5 text-[#111114]">
@@ -630,6 +799,7 @@ export function BatonApp() {
     );
   }
 
+  // Derived active Space, message list, open thread record, member count (Brain + human/agent pairs), and local CLI availability.
   const activeSpace =
     state.spaces.find((s) => s.id === activeSpaceId) || state.spaces[0];
   const spaceMessages = state.chatMessages.filter(
@@ -647,7 +817,7 @@ export function BatonApp() {
 
   return (
     <div className="h-screen w-screen flex bg-white text-[#111114] overflow-hidden">
-      {/* Pane 1 & 2: Left Icon Rail + Spaces List (OpenMeld Layout) */}
+      {/* Pane 1 & 2: Left Icon Rail (52px) + Spaces List Sidebar (208px) */}
       <SpacesSidebar
         spaces={state.spaces}
         activeSpaceId={activeSpace?.id || ""}
@@ -667,11 +837,11 @@ export function BatonApp() {
         onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
       />
 
-      {/* Pane 3: Main Center Stage */}
+      {/* Pane 3: Flexible Center Stage (Spaces Chat/Context, React Flow Graph, or Mermaid View) */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
         {railMode === "spaces" && activeSpace ? (
           <>
-            {/* OpenMeld-Modeled Space Top Bar: Title + Tabs + Right Actions */}
+            {/* Space Top Header: Title/Visibility, PM Rules badge, Reset menu, Members toggle, and Underlined Tabs */}
             <header className="px-5 pt-3 border-b border-[#E8E8EC] bg-white shrink-0">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-baseline gap-2.5 min-w-0">
@@ -683,7 +853,7 @@ export function BatonApp() {
                   </span>
                 </div>
 
-                {/* Right Compact Controls (Clean OpenMeld Header Density) */}
+                {/* Right Compact Controls (PM Rules pill, Reset Workspace dropdown, Members toggle) */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
@@ -694,7 +864,7 @@ export function BatonApp() {
                     <span>{`Rules v${state.globalContext.contextVersion}`}</span>
                   </button>
 
-                  {/* Reset Dropdown */}
+                  {/* Workspace Reset Profile Dropdown */}
                   <div className="relative" ref={resetMenuRef}>
                     <button
                       type="button"
@@ -749,7 +919,7 @@ export function BatonApp() {
                     )}
                   </div>
 
-                  {/* Iconic OpenMeld Members Toggle Pill */}
+                  {/* Right-hand Members Pane Toggle Pill */}
                   <button
                     type="button"
                     onClick={() => setMembersOpen((v) => !v)}
@@ -766,7 +936,7 @@ export function BatonApp() {
                 </div>
               </div>
 
-              {/* Crisp Underlined Space Tabs (Modeled after OpenMeld's "Messages | Files") */}
+              {/* Underlined Space Sub-Tabs (Messages | Context & Handoff) */}
               <div className="flex items-center gap-5 mt-2.5 text-[13px]">
                 <button
                   type="button"
@@ -793,6 +963,7 @@ export function BatonApp() {
               </div>
             </header>
 
+            {/* Active Space Body: Live Chat Stream vs. Dual-Mode Context & Handoff Tab */}
             {centerTab === "messages" ? (
               <SpaceChatView
                 space={activeSpace}
@@ -835,6 +1006,7 @@ export function BatonApp() {
             )}
           </>
         ) : railMode === "graph" ? (
+          /* Center Stage Alternate View: Interactive React Flow Parallel Pods Graph */
           <DynamicGraphView
             globalContext={state.globalContext}
             domainNodes={state.nodes}
@@ -859,6 +1031,7 @@ export function BatonApp() {
             onResetToSeeded={() => void handleResetWorkspace("real_repos")}
           />
         ) : (
+          /* Center Stage Alternate View: Sandboxed Live Mermaid Architecture SVG */
           <MermaidView
             diagram={state.mermaidDiagram}
             contextVersion={state.globalContext.contextVersion}
@@ -866,7 +1039,7 @@ export function BatonApp() {
         )}
       </div>
 
-      {/* Pane 4A: OpenMeld-Style Right Thread Slide-Out Pane */}
+      {/* Pane 4A: Right Thread Slide-Out Pane (308px, visible only in Space Messages mode) */}
       {railMode === "spaces" && centerTab === "messages" && activeThreadMessage && (
         <ThreadPane
           message={activeThreadMessage}
@@ -881,7 +1054,7 @@ export function BatonApp() {
         />
       )}
 
-      {/* Pane 4B: OpenMeld-Style Right Members Tree Pane (Organization + People & Agents) */}
+      {/* Pane 4B: Right Members Tree Pane (232px, Organization Brain + People & Agents) */}
       {membersOpen && (
         <MembersPane
           globalContext={state.globalContext}
@@ -907,7 +1080,7 @@ export function BatonApp() {
         />
       )}
 
-      {/* Modals */}
+      {/* Global Overlays: PM Admin Rules Modal & Local Repo / CLI Quickstart Modal */}
       <PmAdminRulesModal
         open={pmRulesModalOpen}
         onClose={() => setPmRulesModalOpen(false)}
@@ -934,7 +1107,7 @@ export function BatonApp() {
         onReposConnected={handleReposConnected}
       />
 
-      {/* Subtle Fluid Functionalism Toast */}
+      {/* Ephemeral Bottom-Right Status Toast */}
       {toast && (
         <div className="fixed bottom-4 right-4 z-50 max-w-xs rounded-2xl bg-white border border-black/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.12)] px-3.5 py-2.5 flex items-start gap-2.5">
           {toast.tone === "amber" ? (

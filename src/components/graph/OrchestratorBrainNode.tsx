@@ -1,25 +1,73 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/graph/OrchestratorBrainNode.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Memoized `@xyflow/react` custom hub node (`type: "orchestratorBrain"`)
+ *   positioned at the center of the Parallel Pods Graph. Displays the Baton
+ *   Brain avatar, current PM Rules version (`Rules vN`), project name & global
+ *   goal summary, and a 2-column telemetry strip showing MCP pod sync progress
+ *   and Peer Relay status (open peer Q&As or total PM Rules). Clicking this
+ *   node in `DynamicGraphView` opens `PmAdminRulesModal` via `BatonApp`.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - OrchestratorBrainData / OrchestratorBrainFlowNode: Typed React Flow node
+ *     payload assembled in `DynamicGraphView.buildNodes`.
+ *   - 8 invisible `<Handle>` anchors (`t-top`/`t-bottom`/`t-left`/`t-right` and
+ *     `s-top`/`s-bottom`/`s-left`/`s-right`): Allow edges to connect cleanly to
+ *     any face of the Brain card as surrounding pods are dragged.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Changing the central Brain card's displayed metrics, alert border colors,
+ *     or typography inside the React Flow graph canvas.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing card width (`w-[304px]`) without updating the center offset
+ *     (`{ x: 152, y: 104 }`) in `DynamicGraphView.tsx` and `BatonEdge.tsx`!
+ *   - Removing or renaming any of the 8 handle IDs (`s-*` / `t-*`), which are
+ *     addressed dynamically by `DynamicGraphView.pickHandles`.
+ *   - Keep wrapped in `React.memo` for smooth pan/drag performance.
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/graph/DynamicGraphView.tsx` (registered in
+ *     `nodeTypes.orchestratorBrain`).
+ *   - Calls: `AgentAvatar` from `../chat/AgentAvatar`; stateless with no API calls.
+ * ============================================================================
+ */
+
 import React, { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { MessageSquare, Radio, Shield, ShieldCheck } from "lucide-react";
 import type { GlobalContext } from "@/lib/types";
 import { AgentAvatar } from "../chat/AgentAvatar";
 
+/** Custom `data` payload passed to the central `orchestratorBrain` React Flow node. */
 export interface OrchestratorBrainData extends Record<string, unknown> {
+  /** Org-wide project name, global goal, rule version, and constraints list. */
   globalContext: GlobalContext;
+  /** Total number of connected domain pods orbiting the Brain. */
   totalNodes: number;
+  /** Number of pods that have ACKed the latest `contextVersion`. */
   syncedCount: number;
+  /** Number of pods behind `contextVersion` (triggers amber alert border). */
   pendingRuleCount: number;
+  /** Number of currently open cross-pod peer Q&A threads. */
   openQuestionsCount: number;
+  /** Applies blue focus border when selected. */
   selected?: boolean;
 }
 
+/** React Flow typed node alias for `OrchestratorBrainNode`. */
 export type OrchestratorBrainFlowNode = Node<
   OrchestratorBrainData,
   "orchestratorBrain"
 >;
 
+/**
+ * Central hub card representing the Baton Brain MCP orchestrator on the graph canvas.
+ */
 function OrchestratorBrainNodeComponent({
   data,
 }: NodeProps<OrchestratorBrainFlowNode>) {
@@ -36,6 +84,7 @@ function OrchestratorBrainNodeComponent({
   const hasOpenQuestions = openQuestionsCount > 0;
 
   return (
+    /* Fixed 304px width matches center offset (152, 104) in DynamicGraphView.tsx & BatonEdge.tsx */
     <div
       className={`relative w-[304px] rounded-2xl border bg-white p-4 transition-all duration-200 cursor-grab active:cursor-grabbing ${
         hasPendingRules
@@ -45,6 +94,7 @@ function OrchestratorBrainNodeComponent({
             : "border-black/[0.12] shadow-[0_4px_20px_rgba(0,0,0,0.06)]"
       }`}
     >
+      {/* 8 Invisible Directional Handles (matched by ID in DynamicGraphView.pickHandles) */}
       <Handle type="target" position={Position.Top} id="t-top" className="!opacity-0" />
       <Handle type="target" position={Position.Bottom} id="t-bottom" className="!opacity-0" />
       <Handle type="target" position={Position.Left} id="t-left" className="!opacity-0" />
@@ -54,6 +104,7 @@ function OrchestratorBrainNodeComponent({
       <Handle type="source" position={Position.Left} id="s-left" className="!opacity-0" />
       <Handle type="source" position={Position.Right} id="s-right" className="!opacity-0" />
 
+      {/* Header Row: Brain Brand Badge + Active Rules Version Pill */}
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
           <AgentAvatar name="Baton Brain" type="brain" size="sm" />
@@ -66,6 +117,7 @@ function OrchestratorBrainNodeComponent({
         </span>
       </div>
 
+      {/* Project Title & 2-Line Global Goal Summary */}
       <div className="text-[15px] font-semibold text-[#111114] leading-tight mb-1">
         {globalContext.projectName}
       </div>
@@ -73,6 +125,7 @@ function OrchestratorBrainNodeComponent({
         {globalContext.globalGoal}
       </p>
 
+      {/* Bottom 2-Column Telemetry Strip: MCP Pod Sync Count + Peer Relay / PM Rules Count */}
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] px-2.5 py-1.5">
           <div className="text-[10px] font-medium text-[#6E6E77]">MCP Sync</div>
@@ -114,4 +167,5 @@ function OrchestratorBrainNodeComponent({
   );
 }
 
+/** Memoized export preventing unnecessary re-renders during React Flow interactions. */
 export const OrchestratorBrainNode = memo(OrchestratorBrainNodeComponent);

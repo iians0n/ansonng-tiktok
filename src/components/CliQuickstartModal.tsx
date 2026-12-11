@@ -1,5 +1,45 @@
 "use client";
 
+/**
+ * ============================================================================
+ * FILE: src/components/CliQuickstartModal.tsx
+ * ============================================================================
+ * WHAT THIS FILE HANDLES:
+ *   Two-tab onboarding modal for connecting real local repositories and local
+ *   coding agents to Baton over MCP. Supports (1) 1-click creation/connection
+ *   of 2 parallel local demo git repos or any existing absolute folder path on
+ *   disk, and (2) terminal reference commands (`baton init`, `baton connect`),
+ *   the 8 MCP tools list, and copyable `.mcp.json` configuration.
+ *
+ * KEY PROPS / STATE / HANDLERS:
+ *   - open / onClose: Controls modal visibility and backdrop/close dismissal.
+ *   - runtimeStatus: Displays availability badges for installed local CLIs
+ *     (`claude`, `codex`, `gemini`) detected by the server.
+ *   - onReposConnected: Notifies `BatonApp` after repos are wired on disk so
+ *     workspace state refreshes and optionally opens the Context & Handoff tab.
+ *   - handleCreateDemoRepos / handleConnectFolder: Call `POST /api/repos/connect`
+ *     to scaffold demo repos or scan an existing local directory + write MCP files.
+ *   - copyText + timerRef: Clipboard helper with 1800ms visual confirmation and
+ *     unmount cleanup.
+ *
+ * WHEN TO TOUCH THIS FILE:
+ *   - Updating the local repository onboarding flow, agent dropdown options,
+ *     CLI quickstart snippets, or the displayed 8-tool MCP capability grid.
+ *
+ * WHEN NOT TO TOUCH THIS FILE:
+ *   - Changing actual filesystem scanning, `.mcp.json` / `CLAUDE.md` file
+ *     generation, or demo repo scaffolding (those live in `POST /api/repos/connect`
+ *     and `src/lib/*`).
+ *   - Maintain the light-mode dialog styling (`bg-white`, `#F7F7F8` surfaces,
+ *     `#18181B` dark code pills).
+ *
+ * RENDERED BY / CALLS:
+ *   - Rendered by: `src/components/BatonApp.tsx` (opened from `SpacesSidebar`,
+ *     `MembersPane`, and `ContextHandoffTab`).
+ *   - Calls: `POST /api/repos/connect`.
+ * ============================================================================
+ */
+
 import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -15,24 +55,40 @@ import {
 } from "lucide-react";
 import type { DomainNode, LocalRuntimeStatus } from "@/lib/types";
 
+/** Response entry returned by `POST /api/repos/connect` for each wired local repo. */
 interface ConnectedRepoResult {
+  /** Newly registered or updated pod node in SQLite. */
   node: DomainNode;
+  /** Resolved absolute filesystem path on the host machine. */
   repoPath: string;
+  /** List of MCP/skill files written on disk (e.g. `.mcp.json`, `CLAUDE.md`). */
   installedFiles: string[];
+  /** Number of source/manifest files harvested during initial scan. */
   harvestedFiles: number;
+  /** Number of `@intent` annotations discovered in the repository. */
   intentCount: number;
 }
 
+/** Props passed from `BatonApp` into the CLI & Repo Connection Quickstart modal. */
 interface CliQuickstartModalProps {
+  /** Whether the modal overlay is open. */
   open: boolean;
+  /** Closes the modal. */
   onClose: () => void;
+  /** Server-probed local CLI binaries (`claude`, `codex`, `gemini`) availability. */
   runtimeStatus?: LocalRuntimeStatus;
+  /**
+   * Fired after one or more local repos are connected on disk.
+   * When `openInspectorForNodeId` is passed, `BatonApp` jumps directly to that
+   * pod's Context & Handoff disk file viewer.
+   */
   onReposConnected: (
     nodes: DomainNode[],
     openInspectorForNodeId?: string
   ) => Promise<void>;
 }
 
+/** Static reference catalog of the 8 stdio MCP tools exposed by `baton mcp`. */
 const MCP_TOOLS = [
   {
     name: "baton_sync_context",
@@ -68,6 +124,7 @@ const MCP_TOOLS = [
   },
 ];
 
+/** Copyable `.mcp.json` configuration snippet pointing agents at local Baton. */
 const MCP_CONFIG_SNIPPET = `{
   "mcpServers": {
     "baton": {
@@ -77,33 +134,50 @@ const MCP_CONFIG_SNIPPET = `{
   }
 }`;
 
+/**
+ * Interactive onboarding dialog for connecting real local folders on disk or
+ * copying CLI/MCP setup commands.
+ */
 export function CliQuickstartModal({
   open,
   onClose,
   runtimeStatus,
   onReposConnected,
 }: CliQuickstartModalProps) {
+  /** Active modal tab: 1-click folder connection vs. manual terminal reference. */
   const [tab, setTab] = useState<"connect" | "terminal">("connect");
+  /** User-entered absolute path to an existing local repository folder. */
   const [repoPath, setRepoPath] = useState("");
+  /** Optional human owner override (server falls back to git config user.name). */
   const [owner, setOwner] = useState("");
+  /** Selected local coding agent paired with the repository pod. */
   const [activeAgent, setActiveAgent] = useState("Claude Code");
+  /** Loading flag for the 1-click 2-demo-repos scaffolding action. */
   const [connectingDemo, setConnectingDemo] = useState(false);
+  /** Loading flag for connecting a user-specified folder path. */
   const [connectingFolder, setConnectingFolder] = useState(false);
+  /** Inline error message surfaced when `/api/repos/connect` fails. */
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  /** Most recently connected repositories shown in the green confirmation card. */
   const [connectedResults, setConnectedResults] = useState<
     ConnectedRepoResult[]
   >([]);
+  /** Identifier of the most recently copied code block (`init`, `connect`, `json`). */
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  /** Timeout handle used to reset `copiedKey` after 1.8 seconds. */
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Clear any pending copy-confirmation timeout when the modal unmounts.
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
 
+  // Do not render backdrop or dialog nodes while closed.
   if (!open) return null;
 
+  /** Copies a command/JSON snippet to clipboard and briefly shows a checkmark badge. */
   const copyText = (key: string, text: string) => {
     navigator.clipboard
       ?.writeText(text)
@@ -115,6 +189,10 @@ export function CliQuickstartModal({
       .catch(() => {});
   };
 
+  /**
+   * Triggers `POST /api/repos/connect` with `{ createDemo: true }` to scaffold
+   * two real local TypeScript git repos under `/tmp/baton-demo/` and wire MCP.
+   */
   const handleCreateDemoRepos = async () => {
     setErrorMsg(null);
     setConnectingDemo(true);
@@ -141,6 +219,10 @@ export function CliQuickstartModal({
     }
   };
 
+  /**
+   * Triggers `POST /api/repos/connect` for a user-supplied absolute path on disk,
+   * registering the pod and writing `.mcp.json` / agent instruction files.
+   */
   const handleConnectFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoPath.trim()) return;
@@ -174,6 +256,7 @@ export function CliQuickstartModal({
     }
   };
 
+  /** Normalized list of local coding agent CLI binaries probed on the host. */
   const detectedClis = [
     { name: "claude", active: Boolean(runtimeStatus?.claudeCli) },
     { name: "codex", active: Boolean(runtimeStatus?.codexCli) },
@@ -181,10 +264,12 @@ export function CliQuickstartModal({
   ];
 
   return (
+    /* Modal Backdrop (dismisses on outside click) */
     <div
       className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
+      {/* Modal Dialog Card */}
       <div
         role="dialog"
         aria-modal="true"
@@ -192,7 +277,7 @@ export function CliQuickstartModal({
         className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white border border-black/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.16)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
+        {/* Header: Title, Close Button, Mode Switcher Tabs, and Detected Local CLI Badges */}
         <div className="px-5 pt-4 pb-3 border-b border-[#E8E8EC] bg-[#FAFAFB] space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -220,7 +305,7 @@ export function CliQuickstartModal({
             </button>
           </div>
 
-          {/* Tabs */}
+          {/* Modal Tab Bar + Host CLI Detection Status */}
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1 bg-[#EFEFF2] p-0.5 rounded-xl text-xs font-medium">
               <button
@@ -266,10 +351,11 @@ export function CliQuickstartModal({
           </div>
         </div>
 
+        {/* Scrollable Tab Body */}
         <div className="p-5 space-y-5 overflow-y-auto">
           {tab === "connect" ? (
             <>
-              {/* 1-Click Real Parallel Demo Repos */}
+              {/* Tab 1A: 1-Click Real Parallel Demo Repos */}
               <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
@@ -321,7 +407,7 @@ export function CliQuickstartModal({
                 </button>
               </div>
 
-              {/* Connect Any Existing Folder on Disk */}
+              {/* Tab 1B: Connect Any Existing Folder on Disk */}
               <form
                 onSubmit={handleConnectFolder}
                 className="rounded-2xl bg-[#F7F7F8] border border-black/[0.07] p-4 space-y-3"
@@ -397,13 +483,14 @@ export function CliQuickstartModal({
                 </button>
               </form>
 
+              {/* Inline API Error Banner */}
               {errorMsg && (
                 <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2.5 text-xs text-[#9F1239]">
                   {errorMsg}
                 </div>
               )}
 
-              {/* Real Disk Wiring Confirmation */}
+              {/* Tab 1C: Real Disk Wiring Confirmation Card */}
               {connectedResults.length > 0 && (
                 <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 space-y-3">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-[#047857]">
@@ -432,6 +519,7 @@ export function CliQuickstartModal({
                               {res.node.humanOwner} · {res.node.activeAgent}
                             </span>
                           </div>
+                          {/* Jump directly to the Context & Handoff disk file viewer for this pod */}
                           <button
                             type="button"
                             onClick={async () => {
@@ -467,7 +555,7 @@ export function CliQuickstartModal({
             </>
           ) : (
             <>
-              {/* Step 1: One-command setup */}
+              {/* Tab 2 Step 1: One-command CLI setup */}
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
                   <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -494,7 +582,7 @@ export function CliQuickstartModal({
                 </div>
               </div>
 
-              {/* Step 2: Live Local Bridge Daemon */}
+              {/* Tab 2 Step 2: Live Local Bridge Daemon */}
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
                   <Sparkles className="w-3.5 h-3.5 text-[#059669]" />
@@ -535,7 +623,7 @@ export function CliQuickstartModal({
                 </p>
               </div>
 
-              {/* 8 Autonomous MCP Tools */}
+              {/* Tab 2 Step 3: 8 Autonomous MCP Tools Reference Grid */}
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
                   <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
@@ -558,7 +646,7 @@ export function CliQuickstartModal({
                 </div>
               </div>
 
-              {/* Auto-generated MCP JSON */}
+              {/* Tab 2 Step 4: Auto-generated .mcp.json Snippet */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[#52525B]">
