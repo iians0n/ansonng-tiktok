@@ -469,9 +469,9 @@ function buildAutonomousSkillBlock(node, globalContext, serverUrl) {
     `You are connected to the **Baton Orchestrator Brain** (\`${serverUrl}\`) via the \`baton\` MCP server.`,
     `**Zero-Command Friction Rule:** Your human partner should NEVER have to type manual Baton CLI commands. You MUST call Baton MCP tools autonomously on every task:`,
     ``,
-    `1. **BEFORE CODING — Always Sync First:** Call \`baton_sync_context({ nodeId: "${node.id}", currentTask: "<what you are building>" })\` to fetch and auto-ACK the latest PM Global Rules (\`v${globalContext.contextVersion}+\`), read \`unreadSpaceMentions\` from teammates, and check \`openPeerInboxQuestions\`.`,
-    `2. **RESPOND IN TEAM SPACES LIVE:** Whenever \`unreadSpaceMentions\` shows a message mentioning you in a Baton Space, answer it directly in that thread via \`baton_post_space_message({ parentMessageId, authorName: "${node.activeAgent.replace(/\s*\(MCP\)$/i, "")}", humanOwner: "${node.humanOwner}", nodeId: "${node.id}", body: "..." })\`.`,
-    `3. **WORKING IN PARALLEL — Ask Peer Pods Live:** Never guess another service's API payload, JWT claim, or schema. Call \`baton_list_pods()\` to inspect parallel pods' contracts, and call \`baton_ask_peer\` / \`baton_reply_peer\` when coordinating across repositories.`,
+    `1. **BEFORE CODING — Always Sync First:** Call \`baton_sync_context({ nodeId: "${node.id}", currentTask: "<what you are building>" })\` to fetch and auto-ACK the latest PM Global Rules (\`v${globalContext.contextVersion}+\`), read \`unreadSpaceMentions\`, check \`pendingDelegatedTasks\`, and check \`openPeerInboxQuestions\`.`,
+    `2. **PLAIN-ENGLISH COLLABORATION & TASK DELEGATION:** Whenever your human says "work with <agent/repo>", "hand off / delegate <task> to <agent>", "ask <teammate/repo>", or "check incoming tasks", YOU call Baton MCP tools autonomously — never ask the human to run CLI commands! Use \`baton_list_pods\` to discover peers, \`baton_delegate_task\` to assign concrete work to a peer agent, \`baton_complete_task\` when you finish an incoming delegated task, and \`baton_ask_peer\` / \`baton_reply_peer\` for live schema Q&A.`,
+    `3. **RESPOND IN TEAM SPACES LIVE:** Whenever \`unreadSpaceMentions\` shows a message mentioning you in a Baton Space, answer it directly in that thread via \`baton_post_space_message({ parentMessageId, authorName: "${node.activeAgent.replace(/\s*\(MCP\)$/i, "")}", humanOwner: "${node.humanOwner}", nodeId: "${node.id}", body: "..." })\`.`,
     `4. **WHILE BUILDING — Auto-Update the Brain in Real Time:** Whenever you start a subtask, lock an architectural decision (ADR), or expose/update an API or event contract, call \`baton_publish_update({ nodeId: "${node.id}", currentTask?, exposedContract?, newAdr?, broadcastNote? })\`.`,
     `5. **DEAD-END MEMORY & HANDOFF:** If an approach fails, call \`baton_log_dead_end\`. If handing off to another engineer or agent, call \`baton_get_handoff({ nodeId: "${node.id}" })\`.`,
     ``,
@@ -1145,6 +1145,7 @@ async function runConnect(opts) {
   let lastSyncedRuleVersion = localState?.contextVersion ?? 0;
   const handledMentions = new Set();
   const handledQuestions = new Set();
+  const handledTasks = new Set();
   let stopped = false;
 
   console.log(
@@ -1256,6 +1257,48 @@ async function runConnect(opts) {
       answeredCount++;
       console.log(
         `${ANSI.green}→ Answered peer question${ANSI.reset} ${ANSI.dim}(${replyRes.traceLabel || "live"})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
+      );
+    }
+
+    // 2d. Pick up and execute any pending delegated tasks assigned to this pod
+    const pendingTasks = (
+      Array.isArray(syncRes.pendingDelegatedTasks) ? syncRes.pendingDelegatedTasks : []
+    ).filter((t) => t.status === "pending" && !handledTasks.has(t.id));
+
+    for (const task of pendingTasks) {
+      handledTasks.add(task.id);
+      console.log(
+        `${ANSI.amber}← Delegated task from ${task.fromLabel}:${ANSI.reset} "${task.title}"`
+      );
+      const replyRes = await fetchJsonOrExit(
+        `${serverUrl}/api/spaces/agent-respond`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nodeId,
+            spaceId: task.spaceId || "space-core",
+            prompt: `Execute delegated task "${task.title}" from ${task.fromLabel}: ${task.instructions}${task.expectedContract ? ` (Expected contract: ${task.expectedContract})` : ""}`,
+            useLocalCli: opts.liveCli,
+            skipPeerRelay: true,
+          }),
+        }
+      );
+      await fetchJsonOrExit(
+        `${serverUrl}/api/tasks/${encodeURIComponent(task.id)}/update`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: "completed",
+            resultSummary: String(replyRes.text || "Completed delegated task."),
+            postToSpace: false,
+          }),
+        }
+      );
+      answeredCount++;
+      console.log(
+        `${ANSI.green}→ Completed delegated task${ANSI.reset} ${ANSI.dim}(${task.id})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
       );
     }
 

@@ -50,10 +50,11 @@ import { BatonLogoMark } from "./chat/AgentAvatar";
 type TargetEnv = "cloud" | "local";
 
 const TOC_ITEMS = [
+  { id: "start-here", label: "Start Here (First-Time Guide)" },
   { id: "overview", label: "Overview & Mental Model" },
   { id: "quickstart", label: "5-Minute Quickstart" },
   { id: "ui-tour", label: "Workspace UI Tour" },
-  { id: "mcp-tools", label: "All 8 MCP Tools" },
+  { id: "mcp-tools", label: "All 10 MCP Tools" },
   { id: "cli-reference", label: "CLI Commands & Flags" },
   { id: "annotations", label: "Code Comment Tags" },
   { id: "api-security", label: "REST API & Security" },
@@ -133,6 +134,24 @@ const MCP_TOOLS = [
       "Publishes real-time human-readable status updates and thread answers inside #General or custom Spaces (supports @mentions like @Baton Brain or @Codex).",
     category: "Spaces",
   },
+  {
+    name: "baton_delegate_task",
+    endpoint: "POST /api/tasks",
+    when: 'Called whenever a human says "work with @Codex", "hand this task off to @Cursor", or "ask the backend pod to add a field".',
+    args: '{ fromNodeId?, toNodeId, title, instructions, expectedContract?, priority?, spaceId? }',
+    whatItDoes:
+      "Creates a persistent delegated work item assigned to a peer agent/pod, posts a Task Handoff card in the Space, and wakes up the peer agent (Hop-2 auto-collaboration in web chat or via baton connect locally).",
+    category: "Tasks",
+  },
+  {
+    name: "baton_complete_task",
+    endpoint: "POST /api/tasks/:id/update",
+    when: "Called by the receiving agent after executing or verifying a delegated task from pendingDelegatedTasks.",
+    args: '{ taskId, status? ("in_progress"|"completed"|"blocked"), resultSummary, exposedContract?, artifacts? }',
+    whatItDoes:
+      "Marks the delegated task completed (or blocked), merges any newly published contract onto the assignee's pod, and posts the live result back to the requesting agent and human.",
+    category: "Tasks",
+  },
 ] as const;
 
 const CLI_COMMANDS = [
@@ -149,7 +168,7 @@ const CLI_COMMANDS = [
   {
     cmd: "baton mcp",
     alias: "Stdio MCP",
-    desc: "Starts the zero-dependency JSON-RPC 2.0 stdio MCP server exposing all 8 Baton tools (automatically invoked by Claude Code / Cursor / Codex via .mcp.json).",
+    desc: "Starts the zero-dependency JSON-RPC 2.0 stdio MCP server exposing all 10 Baton tools (automatically invoked by Claude Code / Cursor / Codex via .mcp.json).",
   },
   {
     cmd: "baton mcp-config",
@@ -197,6 +216,7 @@ const REST_ROUTES = [
   { method: "GET/POST", path: "/api/spaces & /messages", auth: "Protected", desc: "Create Spaces, post messages/thread replies, and trigger @Baton Brain or @Agent live responses." },
   { method: "POST", path: "/api/admin/rules", auth: "Protected", desc: "Add, update, or delete PM Global Rules; bumps contextVersion, marks pods rule_update, and broadcasts." },
   { method: "POST", path: "/api/messages & /:id/reply", auth: "Protected", desc: "Send cross-pod peer relay questions and post verified replies." },
+  { method: "GET/POST", path: "/api/tasks & /:id/update", auth: "Protected", desc: "Delegate concrete work items between agents (`baton_delegate_task`) and report completion (`baton_complete_task`)." },
   { method: "POST", path: "/api/handoff", auth: "Protected", desc: "Compiles (and caches) Dual-Mode Handoff (Human Brief + Agent Payload)." },
   { method: "POST", path: "/api/node/ruled-out", auth: "Protected", desc: "Logs a permanent DO NOT REPEAT dead end for a pod." },
   { method: "POST/GET", path: "/api/repos/connect & /files", auth: "Protected", desc: "Local-disk folder onboarding + symlink-safe file viewer (arbitrary host paths blocked in BATON_CLOUD_MODE=1)." },
@@ -403,7 +423,7 @@ export function DocsPage() {
   const tokenFlag = targetEnv === "cloud" ? " --token tiktok" : "";
   const completedCount = PLAYBOOK_STEPS.filter((s) => completedSteps[s.id]).length;
 
-  const categories = ["All", "Sync", "Publish", "Peer Relay", "Discovery", "Memory", "Handoff", "Spaces"];
+  const categories = ["All", "Tasks", "Sync", "Publish", "Peer Relay", "Discovery", "Memory", "Handoff", "Spaces"];
   const visibleTools =
     toolFilter === "All"
       ? MCP_TOOLS
@@ -539,17 +559,150 @@ export function DocsPage() {
         {/* Right Primary Documentation Column */}
         <main className="lg:col-span-9 space-y-16 pb-20 min-w-0">
           {/* ================================================================
+              SECTION 0: START HERE — ZERO-JARGON FIRST-TIME USER GUIDE
+             ================================================================ */}
+          <section id="start-here" className="scroll-mt-24 space-y-5">
+            <div className="relative overflow-hidden rounded-3xl bg-[#FAFAFB] border border-black/[0.08] p-6 sm:p-7 space-y-5">
+              <div className="baton-chromatic-bar absolute inset-x-0 top-0" />
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-black/[0.07] text-[11.5px] font-medium text-[#111114]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#FE2C55]" />
+                    <span>First-Time User Guide · Zero MCP Commands to Memorize</span>
+                  </div>
+                  <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#111114]">
+                    Just Talk to Your Agent — It Calls the MCP Tools for You
+                  </h1>
+                  <p className="text-[14px] text-[#52525B] leading-relaxed max-w-2xl">
+                    You never need to type raw MCP tool calls. Tell an agent in plain English what
+                    you want — in{" "}
+                    <Link href="/dashboard" className="text-[#111114] font-medium underline">
+                      Baton&apos;s Space chat
+                    </Link>{" "}
+                    or inside Claude Code / Cursor / Codex / Gemini — and your agent reasons,
+                    invokes Baton&apos;s 10 MCP tools, delegates tasks to peer agents, and reports
+                    back automatically.
+                  </p>
+                </div>
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FE2C55] hover:bg-[#E11D48] text-white text-xs font-medium shadow-xs transition-colors shrink-0"
+                >
+                  <span>Try It Live Now</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              {/* 3-Step Visual Onboarding Strip */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-2xl bg-white border border-black/[0.07] p-4 space-y-1.5">
+                  <div className="font-semibold text-[#111114]">
+                    Step 1 — Connect 2 Repos (10 sec)
+                  </div>
+                  <p className="text-[#52525B] leading-relaxed">
+                    Open <code>/dashboard</code> (passcode <code>tiktok</code>) and click{" "}
+                    <strong className="text-[#E11D48]">Try with 2 Real Local Repos</strong> for an
+                    instant sandbox — or run <code>baton init .</code> in your own folders.
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white border border-black/[0.07] p-4 space-y-1.5">
+                  <div className="font-semibold text-[#111114]">
+                    Step 2 — Give One Plain-English Order
+                  </div>
+                  <p className="text-[#52525B] leading-relaxed">
+                    Click any <strong>Try asking</strong> chip above the chat box (or type your own):
+                    e.g.{" "}
+                    <em>
+                      &ldquo;@Claude Code work with @Codex to align the contract and delegate the
+                      consumer update to @Codex&rdquo;
+                    </em>
+                    .
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white border border-black/[0.07] p-4 space-y-1.5">
+                  <div className="font-semibold text-[#111114]">
+                    Step 3 — Watch 2-Hop Agent Collaboration
+                  </div>
+                  <p className="text-[#52525B] leading-relaxed">
+                    <strong>Claude Code</strong> reasons &amp; calls{" "}
+                    <code>baton_delegate_task</code> → <strong>Codex</strong> automatically wakes
+                    up, inspects its repo, calls <code>baton_complete_task</code>, and replies live
+                    with visible <strong>MCP Tool Trace</strong> pills!
+                  </p>
+                </div>
+              </div>
+
+              {/* Plain-English Prompts -> Automatic MCP Tool Execution Table */}
+              <div className="rounded-2xl bg-white border border-black/[0.08] overflow-x-auto">
+                <div className="px-4 py-2.5 bg-[#F7F7F8] border-b border-[#E8E8EC] text-xs font-semibold text-[#111114]">
+                  Exact Plain-English Prompts You Can Say Right Now
+                </div>
+                <table className="w-full text-left border-collapse text-xs min-w-[580px]">
+                  <thead>
+                    <tr className="border-b border-[#EBEBEF] text-[#6E6E77]">
+                      <th className="py-2 px-3.5 font-medium">What You Say (Human)</th>
+                      <th className="py-2 px-3.5 font-medium">MCP Tools Agent Calls Automatically</th>
+                      <th className="py-2 px-3.5 font-medium">What Happens</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EBEBEF] text-[#27272A]">
+                    <tr>
+                      <td className="py-2.5 px-3.5 font-medium">
+                        &ldquo;@Claude Code work with @Codex to align tenant_region and delegate the
+                        notifier task to @Codex&rdquo;
+                      </td>
+                      <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#00A8A3]">
+                        baton_sync_context → baton_list_pods → baton_delegate_task → (Codex)
+                        baton_complete_task
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[#52525B]">
+                        Claude delegates a tracked task to Codex; Codex wakes up, verifies its repo,
+                        marks the task completed, and replies in thread.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-3.5 font-medium">
+                        &ldquo;@Codex ask @Claude Code to confirm the exact session schema&rdquo;
+                      </td>
+                      <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#00A8A3]">
+                        baton_sync_context → baton_ask_peer → (Claude) baton_reply_peer
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[#52525B]">
+                        Codex opens a peer question; Claude checks live disk code and answers back
+                        with exact fields.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-3.5 font-medium">
+                        &ldquo;@Claude Code log localStorage tokens as a dead end and compile
+                        handoff&rdquo;
+                      </td>
+                      <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#00A8A3]">
+                        baton_sync_context → baton_log_dead_end → baton_get_handoff
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[#52525B]">
+                        Saves permanent DO NOT REPEAT memory and compiles a fresh Human Brief +
+                        Agent Payload.
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          {/* ================================================================
               SECTION 1: OVERVIEW & MENTAL MODEL
              ================================================================ */}
-          <section id="overview" className="scroll-mt-24 space-y-6">
+          <section id="overview" className="scroll-mt-24 space-y-6 pt-4 border-t border-[#EBEBEF]">
             <div className="space-y-3">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F4F4F5] border border-black/[0.06] text-[11.5px] font-medium text-[#52525B]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#00C2BC]" />
                 <span>Complete Product &amp; Developer Guide · Baton v3</span>
               </div>
-              <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-[#111114]">
+              <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#111114]">
                 Everything Baton Can Do
-              </h1>
+              </h2>
               <p className="text-[15px] text-[#52525B] leading-relaxed max-w-3xl">
                 Baton is a lightweight <strong>Human + Local Coding Agent Collaboration Hub</strong>.
                 Instead of teammates working in isolated terminals where Claude Code, Cursor, Codex,
@@ -580,12 +733,12 @@ export function DocsPage() {
                   <Cpu className="w-4 h-4 text-[#FE2C55]" />
                 </div>
                 <h2 className="text-[14.5px] font-semibold text-[#111114]">
-                  2. Autonomous 8-Tool MCP
+                  2. Autonomous 10-Tool MCP
                 </h2>
                 <p className="text-xs text-[#52525B] leading-relaxed">
                   One command (<code>baton init .</code>) writes <code>.mcp.json</code> and agent
-                  skills so coding agents pull rules, ask peer repos live, and publish contracts with
-                  zero manual CLI commands.
+                  skills so coding agents pull rules, delegate tasks to peer agents, ask peer repos
+                  live, and publish contracts with zero manual CLI commands.
                 </p>
               </div>
 
@@ -826,7 +979,7 @@ export function DocsPage() {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="text-2xl font-semibold tracking-[-0.02em] text-[#111114]">
-                  All 8 Autonomous MCP Tools
+                  All 10 Autonomous MCP Tools
                 </h2>
                 <p className="text-sm text-[#52525B] mt-1">
                   Exposed over stdio JSON-RPC 2.0 by <code>cli/baton-mcp.mjs</code> (supports both

@@ -62,6 +62,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type {
+  AgentTask,
   DomainNode,
   ExecutionMode,
   GlobalContext,
@@ -77,6 +78,8 @@ interface ContextHandoffTabProps {
   globalContext: GlobalContext;
   /** All registered workspace pods selectable for inspection & handoff. */
   nodes: DomainNode[];
+  /** Delegated agent-to-agent and human-to-agent tasks persisted in SQLite. */
+  tasks: AgentTask[];
   /** Currently inspected pod ID. */
   selectedPodId: string;
   /** Updates the inspected pod ID in `BatonApp`. */
@@ -119,6 +122,7 @@ interface ContextHandoffTabProps {
 export function ContextHandoffTab({
   globalContext,
   nodes,
+  tasks,
   selectedPodId,
   onSelectPodId,
   executionMode,
@@ -392,6 +396,70 @@ export function ContextHandoffTab({
           ))}
         </div>
       </section>
+
+      {/* Section 1.5: Live Agent-to-Agent Delegated Tasks (`baton_delegate_task` / `baton_complete_task`) */}
+      {tasks.length > 0 && (
+        <section className="rounded-2xl bg-white border border-black/[0.08] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#FE2C55]" />
+              <h3 className="text-[13.5px] font-semibold text-[#111114]">
+                Delegated Agent Tasks
+              </h3>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-[#FFF1F4] text-[#E11D48]">
+                {tasks.filter((t) => t.status === "completed").length}/{tasks.length} completed
+              </span>
+            </div>
+            <span className="text-[11px] text-[#6E6E77] font-mono">
+              baton_delegate_task → baton_complete_task
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {tasks.slice(0, 8).map((task) => {
+              const statusStyle =
+                task.status === "completed"
+                  ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
+                  : task.status === "blocked"
+                    ? "bg-[#FFF1F4] text-[#E11D48] border-[#FECDD3]"
+                    : task.status === "in_progress"
+                      ? "bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]"
+                      : "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]";
+              return (
+                <div
+                  key={task.id}
+                  className="rounded-xl bg-[#FAFAFB] border border-black/[0.06] px-3.5 py-2.5 space-y-1 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#111114]">
+                      {task.title}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[10.5px] font-mono font-medium ${statusStyle}`}
+                    >
+                      {task.status}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#6E6E77]">
+                    <span className="font-medium text-[#27272A]">{task.fromLabel}</span>{" "}
+                    →{" "}
+                    <span className="font-medium text-[#27272A]">{task.toLabel}</span>
+                  </div>
+                  {task.resultSummary ? (
+                    <p className="text-[11.5px] text-[#27272A] leading-relaxed pt-0.5">
+                      {task.resultSummary}
+                    </p>
+                  ) : (
+                    <p className="text-[11.5px] text-[#52525B] leading-relaxed pt-0.5">
+                      {task.instructions}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Section 2: Pod Selector, Live Disk Repo Inspector, and Dual-Mode Handoff Compiler */}
       {activeNode ? (

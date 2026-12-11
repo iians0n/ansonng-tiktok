@@ -57,6 +57,7 @@ import {
   addActivityEvent,
   getDomainNode,
   getGlobalContext,
+  listAgentTasks,
   listChatMessages,
   listDomainNodes,
   listPeerMessages,
@@ -297,6 +298,20 @@ export async function POST(req: NextRequest) {
         createdAt: m.createdAt,
       }));
 
+    const allTasks = listAgentTasks(80);
+    const pendingDelegatedTasks = allTasks.filter(
+      (t) =>
+        t.toNodeId === updatedNode.id &&
+        (t.status === "pending" || t.status === "in_progress")
+    );
+    const delegatedTaskUpdates = allTasks
+      .filter(
+        (t) =>
+          t.fromNodeId === updatedNode.id &&
+          (t.status === "completed" || t.status === "blocked")
+      )
+      .slice(0, 10);
+
     return NextResponse.json({
       globalContext,
       node: updatedNode,
@@ -304,6 +319,8 @@ export async function POST(req: NextRequest) {
       ackedNewRules: hadPendingRules,
       inboxMessages,
       unreadSpaceMentions,
+      pendingDelegatedTasks,
+      delegatedTaskUpdates,
       peerAnswers,
       ruleBroadcasts,
       recentSpaceMessages,

@@ -68,8 +68,8 @@ import {
   savePeerMessage,
   upsertDomainNode,
 } from "@/lib/db";
-import { generateGroundedAgentReply } from "@/lib/llm";
-import type { ChatReply, DomainNode, ExecutionMode } from "@/lib/types";
+import { runAutonomousAgentTurn } from "@/lib/agent-runtime";
+import type { ChatReply, DomainNode, ExecutionMode, ToolTraceEntry } from "@/lib/types";
 
 // Never cache live agent synthesis calls.
 export const dynamic = "force-dynamic";
@@ -102,6 +102,7 @@ export async function POST(req: NextRequest) {
       prompt?: unknown;
       mode?: unknown;
       useLocalCli?: unknown;
+      skipPeerRelay?: unknown;
     };
     try {
       body = (await req.json()) as typeof body;
@@ -157,6 +158,22 @@ export async function POST(req: NextRequest) {
             ? "live"
             : "replay";
 
+    // Guard: fail honestly with 400 if caller explicitly demands Live LLM mode without an API key configured.
+    if (body.mode === "live" && !llmStatus.configured && !body.useLocalCli) {
+      return NextResponse.json(
+        {
+          error:
+            "LIVE_API_NOT_CONFIGURED: Set GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY to run Live LLM mode.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const spaceId =
+      typeof body.spaceId === "string" && body.spaceId.trim()
+        ? body.spaceId.trim()
+        : parentMsg?.spaceId || "space-core";
+
     // Build prompt text from explicit `prompt`, else parent message + latest thread reply, else a status summary prompt.
     const promptText =
       typeof body.prompt === "string" && body.prompt.trim()
@@ -178,52 +195,63 @@ export async function POST(req: NextRequest) {
         ]
       : [];
 
-    // 5. Generate pod-grounded reply (reads live code on disk if `targetNode.repoPath` is set, and optionally invokes local CLI).
-    const generated = await generateGroundedAgentReply(
+    // 5. Run autonomous reasoning + MCP tool-calling turn for the primary target pod.
+    const turn = await runAutonomousAgentTurn({
       targetNode,
       globalContext,
       promptText,
       history,
+      spaceId,
       mode,
-      Boolean(body.useLocalCli)
-    );
+      useLocalCli: Boolean(body.useLocalCli),
+    });
 
+    const latestTarget = getDomainNode(targetNode.id) || targetNode;
     const now = new Date().toISOString();
-    const shortAgent = targetNode.activeAgent.replace(/\s*\(MCP\)$/i, "");
+    const shortAgent = latestTarget.activeAgent.replace(/\s*\(MCP\)$/i, "");
     const agentKind = detectAgentKind(shortAgent);
 
     // Prepend any newly verified contract surfaced in the agent's answer (deduped, capped at 12).
-    const updatedContracts = [...targetNode.exposedContracts];
+    const updatedContracts = [...latestTarget.exposedContracts];
     if (
-      generated.exposedContract &&
+      turn.exposedContract &&
       !updatedContracts.some(
-        (c) => c.toLowerCase() === generated.exposedContract!.toLowerCase()
+        (c) => c.toLowerCase() === turn.exposedContract!.toLowerCase()
       )
     ) {
-      updatedContracts.unshift(generated.exposedContract);
+      updatedContracts.unshift(turn.exposedContract);
     }
 
     // Auto-ACK latest PM rules, mark pod `"active"`, and promote `"seeded"` pods to `"mcp_live"`.
     const updatedNode: DomainNode = {
-      ...targetNode,
+      ...latestTarget,
       status: "active",
       exposedContracts: updatedContracts.slice(0, 12),
       ackedContextVersion: globalContext.contextVersion,
       lastMcpSyncAt: now,
       dataSource:
-        targetNode.dataSource === "seeded" ? "mcp_live" : targetNode.dataSource,
+        latestTarget.dataSource === "seeded" ? "mcp_live" : latestTarget.dataSource,
       updatedAt: now,
     };
 
     // Resolve any open peer_messages targeting this pod so inbox stays in sync
     const openForPod = listPeerMessages(50).filter(
-      (m) => m.toNodeId === targetNode.id && m.status === "open"
+      (m) => m.toNodeId === latestTarget.id && m.status === "open"
     );
+
+    const primaryMcpTool =
+      turn.delegatedTasks.length > 0
+        ? "baton_delegate_task"
+        : turn.peerQuestions.length > 0
+          ? "baton_ask_peer"
+          : parentMsg
+            ? "baton_reply_peer"
+            : "baton_post_space_message";
 
     let savedReply: ChatReply | null = null;
     let savedMessageId: string | null = null;
 
-    // 6. Atomically upsert pod, resolve its latest open inbox item, save thread reply or Space post, and log activity.
+    // 6. Atomically upsert pod, resolve its latest open inbox item, save thread reply or Space post (with MCP tool trace), and log activity.
     runInTransaction(() => {
       upsertDomainNode(updatedNode);
 
@@ -231,45 +259,43 @@ export async function POST(req: NextRequest) {
         const latestOpen = openForPod[0];
         savePeerMessage({
           ...latestOpen,
-          reply: generated.reply,
-          repliedBy: `${shortAgent} • ${targetNode.name}`,
+          reply: turn.reply,
+          repliedBy: `${shortAgent} • ${latestTarget.name}`,
           repliedAt: now,
           status: "answered",
         });
       }
 
       if (parentMsg) {
-        // Thread reply mode: append beneath `parentMsg`.
         savedReply = {
           id: `crep-${crypto.randomBytes(4).toString("hex")}`,
           parentMessageId: parentMsg.id,
           authorType: "agent",
           authorName: shortAgent,
-          authorRole: targetNode.humanOwner,
+          authorRole: latestTarget.humanOwner,
           agentKind,
-          nodeId: targetNode.id,
-          body: generated.reply,
-          mcpTool: "baton_reply_peer",
+          nodeId: latestTarget.id,
+          body: turn.reply,
+          mcpTool: primaryMcpTool,
+          toolCalls: turn.toolCalls,
           createdAt: now,
         };
         saveChatReply(savedReply);
       } else {
-        // Standalone message mode: post directly into the requested Space (defaults to `#space-core`).
         savedMessageId = `cmsg-${crypto.randomBytes(4).toString("hex")}`;
         saveChatMessage({
           id: savedMessageId,
-          spaceId:
-            typeof body.spaceId === "string" && body.spaceId.trim()
-              ? body.spaceId.trim()
-              : "space-core",
+          spaceId,
           authorType: "agent",
           authorName: shortAgent,
-          authorRole: targetNode.humanOwner,
+          authorRole: latestTarget.humanOwner,
           agentKind,
-          nodeId: targetNode.id,
-          body: generated.reply,
+          nodeId: latestTarget.id,
+          body: turn.reply,
           mentions: [],
-          mcpTool: "baton_post_space_message",
+          mcpTool: primaryMcpTool,
+          toolCalls: turn.toolCalls,
+          highlight: turn.delegatedTasks.length > 0 ? "task" : undefined,
           createdAt: now,
         });
       }
@@ -277,23 +303,120 @@ export async function POST(req: NextRequest) {
       addActivityEvent({
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
         type: "peer_reply",
-        title: `${shortAgent} (${targetNode.name}) responded live via MCP`,
-        detail: `${generated.reply.slice(0, 190)} (${generated.traceLabel})`,
-        nodeIds: [targetNode.id],
-        actor: `${shortAgent} (${targetNode.humanOwner})`,
+        title: `${shortAgent} (${latestTarget.name}) ran ${turn.toolCalls.length} MCP tool(s)`,
+        detail: `${turn.reply.slice(0, 190)} (${turn.traceLabel})`,
+        nodeIds: [latestTarget.id],
+        actor: `${shortAgent} (${latestTarget.humanOwner})`,
         executionMode: mode,
-        replayed: generated.replayed,
+        replayed: turn.replayed,
         createdAt: now,
       });
     });
+
+    // 7. Autonomous Hop-2 Peer Agent Collaboration: when Agent A delegated a task or asked a peer,
+    //    automatically wake the receiving peer agent (strictly 1 extra hop; cannot loop further).
+    const peerFollowUps: {
+      nodeId: string;
+      agentName: string;
+      podName: string;
+      reply: string;
+      toolCalls: ToolTraceEntry[];
+      taskId?: string;
+    }[] = [];
+
+    if (!body.skipPeerRelay && turn.peerPodsToWake.length > 0) {
+      for (const wake of turn.peerPodsToWake.slice(0, 2)) {
+        const peerNode = getDomainNode(wake.nodeId);
+        if (!peerNode) continue;
+
+        const peerTurn = await runAutonomousAgentTurn({
+          targetNode: peerNode,
+          globalContext: getGlobalContext(),
+          promptText: wake.prompt,
+          history: [
+            ...history,
+            { author: shortAgent, body: turn.reply },
+          ],
+          spaceId,
+          mode,
+          useLocalCli: Boolean(body.useLocalCli),
+          incomingTaskId: wake.taskId,
+        });
+
+        const freshPeer = getDomainNode(peerNode.id) || peerNode;
+        const peerShort = freshPeer.activeAgent.replace(/\s*\(MCP\)$/i, "");
+        const peerKind = detectAgentKind(peerShort);
+        const peerNow = new Date().toISOString();
+        const peerTool = wake.reason === "task" ? "baton_complete_task" : "baton_reply_peer";
+
+        runInTransaction(() => {
+          if (wake.questionId) {
+            const q = listPeerMessages(50).find((m) => m.id === wake.questionId);
+            if (q && q.status === "open") {
+              savePeerMessage({
+                ...q,
+                reply: peerTurn.reply,
+                repliedBy: `${peerShort} • ${freshPeer.name}`,
+                repliedAt: peerNow,
+                status: "answered",
+              });
+            }
+          }
+
+          if (parentMsg) {
+            saveChatReply({
+              id: `crep-${crypto.randomBytes(4).toString("hex")}`,
+              parentMessageId: parentMsg.id,
+              authorType: "agent",
+              authorName: peerShort,
+              authorRole: freshPeer.humanOwner,
+              agentKind: peerKind,
+              nodeId: freshPeer.id,
+              body: peerTurn.reply,
+              mcpTool: peerTool,
+              toolCalls: peerTurn.toolCalls,
+              createdAt: peerNow,
+            });
+          } else {
+            saveChatMessage({
+              id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+              spaceId,
+              authorType: "agent",
+              authorName: peerShort,
+              authorRole: freshPeer.humanOwner,
+              agentKind: peerKind,
+              nodeId: freshPeer.id,
+              body: peerTurn.reply,
+              mentions: [shortAgent],
+              mcpTool: peerTool,
+              toolCalls: peerTurn.toolCalls,
+              highlight: wake.reason === "task" ? "task" : undefined,
+              createdAt: peerNow,
+            });
+          }
+        });
+
+        peerFollowUps.push({
+          nodeId: freshPeer.id,
+          agentName: peerShort,
+          podName: freshPeer.name,
+          reply: peerTurn.reply,
+          toolCalls: peerTurn.toolCalls,
+          taskId: wake.taskId,
+        });
+      }
+    }
 
     return NextResponse.json({
       node: updatedNode,
       reply: savedReply,
       messageId: savedMessageId,
-      text: generated.reply,
-      traceLabel: generated.traceLabel,
-      replayed: generated.replayed,
+      text: turn.reply,
+      toolCalls: turn.toolCalls,
+      delegatedTasks: turn.delegatedTasks,
+      peerFollowUps,
+      traceLabel: turn.traceLabel,
+      replayed: turn.replayed,
     });
   } catch (err) {
     // Map missing-API-key sentinel errors to HTTP 400 rather than 500.

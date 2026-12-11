@@ -50,9 +50,11 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowUp,
   AtSign,
+  BookOpen,
   Check,
   Copy,
   Cpu,
@@ -563,8 +565,43 @@ export function SpaceChatView({
                   </div>
                   <p className="text-[11px] text-[#6E6E77] leading-snug">
                     Auto-syncs PM rules onto disk &amp; replies to{" "}
-                    <code className="font-mono text-[#111114]">@mentions</code> live.
+                    <code className="font-mono text-[#111114]">@mentions</code>{" "}
+                    &amp; delegated tasks live.
                   </p>
+                </div>
+              </div>
+
+              {/* First-Time User 3-Step Visual Cheat Sheet */}
+              <div className="rounded-xl bg-white border border-black/[0.07] p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-semibold text-[#111114] inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#FE2C55]" />
+                    <span>First time here? How to test in 60 seconds (no MCP commands needed)</span>
+                  </span>
+                  <Link
+                    href="/docs"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#00A8A3] hover:underline"
+                  >
+                    <BookOpen className="w-3 h-3" />
+                    <span>Full Beginner Guide →</span>
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-[#52525B] leading-snug">
+                  <div className="rounded-lg bg-[#FAFAFB] border border-black/[0.05] p-2">
+                    <strong className="text-[#111114] block mb-0.5">1. Connect 2 Repos</strong>
+                    Click <em>Try with 2 Real Local Repos</em> below, or run{" "}
+                    <code className="font-mono text-[#111114]">baton init .</code> in your own folders.
+                  </div>
+                  <div className="rounded-lg bg-[#FAFAFB] border border-black/[0.05] p-2">
+                    <strong className="text-[#111114] block mb-0.5">2. Talk in Plain English</strong>
+                    Tell an agent: <em>&ldquo;@Claude Code work with @Codex to align contracts &amp; delegate tasks&rdquo;</em>.
+                  </div>
+                  <div className="rounded-lg bg-[#FAFAFB] border border-black/[0.05] p-2">
+                    <strong className="text-[#111114] block mb-0.5">3. Watch MCP Tool Calls</strong>
+                    Agents reason, invoke MCP tools, delegate to peers, and auto-reply live in threads.
+                  </div>
                 </div>
               </div>
             </div>
@@ -585,7 +622,7 @@ export function SpaceChatView({
                     onClick={onOpenMcpModal}
                     className="text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer"
                   >
-                    View 8 MCP tools &amp; JSON →
+                    View 10 MCP tools &amp; JSON →
                   </button>
                 )}
               </div>
@@ -717,13 +754,16 @@ export function SpaceChatView({
             const runKey = pendingPod ? `${msg.id}:${pendingPod.id}` : "";
 
             // Semantic bubble background palette (rule=amber, handoff=blue, self=periwinkle, peer=gray).
+            const isTask = msg.highlight === "task";
             const bubbleBg = isRule
               ? "bg-[#FFFBEB] border border-[#F59E0B]/30"
               : isHandoff
                 ? "bg-[#EFF6FF] border border-[#BFDBFE]"
-                : isSelf
-                  ? "bg-[#E8EEFF]"
-                  : "bg-[#F4F4F5]";
+                : isTask
+                  ? "bg-[#FFF1F4]/65 border border-[#FECDD3]/90"
+                  : isSelf
+                    ? "bg-[#E8EEFF]"
+                    : "bg-[#F4F4F5]";
 
             return (
               <div
@@ -765,6 +805,26 @@ export function SpaceChatView({
                     }`}
                   >
                     <div>{renderRichChatBody(msg.body, msg.mentions)}</div>
+
+                    {/* Autonomous MCP Tool-Call Trace Pills */}
+                    {msg.toolCalls && msg.toolCalls.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {msg.toolCalls.map((tc, idx) => (
+                          <span
+                            key={`${msg.id}-tc-${idx}`}
+                            title={tc.summary}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono border ${
+                              tc.ok
+                                ? "bg-white/90 border-black/[0.08] text-[#111114]"
+                                : "bg-[#FFF1F4] border-[#FECDD3] text-[#E11D48]"
+                            }`}
+                          >
+                            <Zap className="w-2.5 h-2.5 text-[#00A8A3]" />
+                            <span>{tc.tool}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Embedded Inline Thread Preview (last 2 replies + "Open thread" button) */}
                     {msg.replies.length > 0 && (
@@ -876,6 +936,60 @@ export function SpaceChatView({
 
       {/* Bottom OpenMeld-Style Composer Surface + Floating `@` and `+` Popovers */}
       <div className="px-5 pb-4 pt-2 bg-white shrink-0 relative">
+        {/* Plain-English Starter Prompt Chips (visible when pods are connected & composer is empty) */}
+        {nodes.length > 0 && !draft && !sending && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] font-medium text-[#6E6E77] mr-0.5">
+              Try asking:
+            </span>
+            {(() => {
+              const a1 = nodes[0].activeAgent.replace(/\s*\(MCP\)$/i, "");
+              const a2 =
+                nodes.length > 1
+                  ? nodes[1].activeAgent.replace(/\s*\(MCP\)$/i, "")
+                  : null;
+              const starters = a2
+                ? [
+                    {
+                      label: `Delegate task: @${a1} → @${a2}`,
+                      text: `@${a1} work with @${a2} to align the contract and delegate the consumer update to @${a2}`,
+                    },
+                    {
+                      label: `Ask peer: @${a2} → @${a1}`,
+                      text: `@${a2} ask @${a1} to confirm the exact API contract and fields`,
+                    },
+                    {
+                      label: `Log dead end & handoff`,
+                      text: `@${a1} log localStorage tokens as a dead end and compile handoff`,
+                    },
+                  ]
+                : [
+                    {
+                      label: `Ask @${a1} contracts`,
+                      text: `@${a1} summarize your current task and exposed contracts`,
+                    },
+                    {
+                      label: `Compile handoff`,
+                      text: `@${a1} compile a dual-mode handoff`,
+                    },
+                  ];
+              return starters.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => {
+                    setDraft(s.text);
+                    textareaRef.current?.focus();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F7F7F8] hover:bg-[#FFF1F4] border border-black/[0.07] hover:border-[#FECDD3] text-[11px] font-medium text-[#52525B] hover:text-[#111114] transition-colors cursor-pointer"
+                >
+                  <Zap className="w-3 h-3 text-[#00A8A3]" />
+                  <span>{s.label}</span>
+                </button>
+              ));
+            })()}
+          </div>
+        )}
         {/* Popover 1: `@mention` Autocomplete Picker */}
         {mentionMenuOpen && (
           <div className="absolute bottom-[108px] left-5 w-72 max-h-60 overflow-y-auto rounded-2xl bg-white border border-black/[0.09] shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-1.5 z-30">

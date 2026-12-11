@@ -253,6 +253,55 @@ export interface Space {
 export type ChatAuthorType = "human" | "agent" | "brain" | "system";
 
 /**
+ * Trace record of a single MCP tool invoked by an agent during reasoning & collaboration.
+ */
+export interface ToolTraceEntry {
+  /** MCP tool name invoked (e.g. `"baton_delegate_task"`, `"baton_sync_context"`). */
+  tool: string;
+  /** Short 1-line human-readable summary of what the tool call did. */
+  summary: string;
+  /** Whether the tool execution succeeded. */
+  ok: boolean;
+}
+
+/** Lifecycle state for an agent-to-agent or human-to-agent delegated task. */
+export type AgentTaskStatus = "pending" | "in_progress" | "completed" | "blocked";
+
+/**
+ * Concrete work item delegated between humans and coding agents across pods
+ * (`agent_tasks` SQLite table; managed via `baton_delegate_task` & `baton_complete_task`).
+ */
+export interface AgentTask {
+  id: string;
+  /** Requester pod ID or `"human"` when delegated directly by a person. */
+  fromNodeId: string;
+  /** Human-readable requester label (e.g. `"Claude Code • Session Vault"` or `"Anson Ng"`). */
+  fromLabel: string;
+  /** Target pod ID assigned to execute the work. */
+  toNodeId: string;
+  /** Human-readable assignee label (e.g. `"Codex • Realtime Notifier"`). */
+  toLabel: string;
+  /** Short imperative task title. */
+  title: string;
+  /** Detailed instructions, constraints, or schema requirements for the receiving agent. */
+  instructions: string;
+  /** Optional API/event contract expected upon completion. */
+  expectedContract?: string;
+  /** Task priority (`"normal"` | `"high"`). */
+  priority: "normal" | "high";
+  /** Current lifecycle status (`pending` -> `in_progress` -> `completed` | `blocked`). */
+  status: AgentTaskStatus;
+  /** Summary of completed work or blocker explanation supplied by the assignee agent. */
+  resultSummary?: string;
+  /** Optional list of files/contracts touched when completing the task. */
+  artifacts?: string[];
+  /** Space channel ID where task updates are posted (default `"space-core"`). */
+  spaceId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
  * Single threaded reply attached to a parent `ChatMessage` (persisted in `chat_replies`).
  */
 export interface ChatReply {
@@ -262,10 +311,10 @@ export interface ChatReply {
   parentMessageId: string;
   /** Author category (`human`, `agent`, `brain`, or `system`). */
   authorType: ChatAuthorType;
-  /** Display name of the human or coding agent (e.g. `"Claude Code"`, `"Maya Lin"`). */
+  /** Display name of the human or coding agent (e.g. `"Claude Code"`, `"Anson Ng"`). */
   authorName: string;
   /** For agents: paired human owner's name; for humans: team role (e.g. `"PM / Admin"`). */
-  authorRole?: string; // e.g. "Maya Lin" (owner of agent) or "PM / Admin"
+  authorRole?: string;
   /** Visual icon/theme hint for coding agent or brain avatars. */
   agentKind?: "claude" | "cursor" | "codex" | "antigravity" | "brain";
   /** Associated `DomainNode.id` if this reply was posted on behalf of a pod. */
@@ -273,7 +322,9 @@ export interface ChatReply {
   /** Markdown message text rendered inside the thread pane. */
   body: string;
   /** Optional MCP tool pill shown on agent messages (e.g. `"baton_reply_peer"`). */
-  mcpTool?: string; // e.g. "baton_reply_peer"
+  mcpTool?: string;
+  /** Ordered trace of MCP tools invoked while generating this reply. */
+  toolCalls?: ToolTraceEntry[];
   /** ISO-8601 timestamp when the reply was posted. */
   createdAt: string;
 }
@@ -291,8 +342,8 @@ export interface ChatMessage {
   authorType: ChatAuthorType;
   /** Display name of the message author. */
   authorName: string;
-  /** For agents: paired human's name (e.g. `"Maya Lin"`); for humans: role title. */
-  authorRole?: string; // For agents: paired human's name (e.g. "Maya Lin")
+  /** For agents: paired human's name (e.g. `"Anson Ng"`); for humans: role title. */
+  authorRole?: string;
   /** Visual icon/theme hint for coding agent or brain avatars. */
   agentKind?: "claude" | "cursor" | "codex" | "antigravity" | "brain";
   /** Optional pod ID linked to this message (used for click-to-inspect and mention routing). */
@@ -300,11 +351,13 @@ export interface ChatMessage {
   /** Markdown message body; may contain `@mentions` parsed by the Spaces API routes. */
   body: string;
   /** Parsed list of mentioned agent/brain/human names (e.g. `["Baton Brain", "Claude Code"]`). */
-  mentions: string[]; // e.g. ["Baton Brain", "Claude Code", "Cursor"]
+  mentions: string[];
   /** Optional MCP/system action badge displayed beside the message header. */
-  mcpTool?: string; // e.g. "baton_ask_peer", "baton_publish_update", "pm_rule_broadcast"
-  /** Optional visual callout treatment (`"self"`, `"rule"`, or `"handoff"`). */
-  highlight?: "self" | "rule" | "handoff";
+  mcpTool?: string;
+  /** Ordered trace of MCP tools invoked while reasoning/producing this message. */
+  toolCalls?: ToolTraceEntry[];
+  /** Optional visual callout treatment (`"self"`, `"rule"`, `"handoff"`, or `"task"`). */
+  highlight?: "self" | "rule" | "handoff" | "task";
   /** Chronologically ordered thread replies joined in `listChatMessages()`. */
   replies: ChatReply[];
   /** ISO-8601 creation timestamp. */
@@ -496,6 +549,7 @@ export interface WorkspaceStateResponse {
   nodes: DomainNode[];
   edges: GraphEdge[];
   messages: PeerMessage[];
+  tasks: AgentTask[];
   spaces: Space[];
   chatMessages: ChatMessage[];
   mermaidDiagram: string;

@@ -58,6 +58,7 @@ import {
 } from "./seed";
 import type {
   ActivityEvent,
+  AgentTask,
   ChatMessage,
   ChatReply,
   DomainNode,
@@ -66,6 +67,7 @@ import type {
   LlmStatus,
   PeerMessage,
   Space,
+  ToolTraceEntry,
   WorkspaceStateResponse,
 } from "./types";
 
@@ -195,6 +197,7 @@ function initSchema(db: Database.Database): void {
       body TEXT NOT NULL,
       mentions_json TEXT NOT NULL DEFAULT '[]',
       mcp_tool TEXT,
+      tool_calls_json TEXT NOT NULL DEFAULT '[]',
       highlight TEXT,
       created_at TEXT NOT NULL
     );
@@ -209,7 +212,26 @@ function initSchema(db: Database.Database): void {
       node_id TEXT,
       body TEXT NOT NULL,
       mcp_tool TEXT,
+      tool_calls_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS agent_tasks (
+      id TEXT PRIMARY KEY,
+      from_node_id TEXT NOT NULL,
+      from_label TEXT NOT NULL,
+      to_node_id TEXT NOT NULL,
+      to_label TEXT NOT NULL,
+      title TEXT NOT NULL,
+      instructions TEXT NOT NULL,
+      expected_contract TEXT,
+      priority TEXT NOT NULL DEFAULT 'normal',
+      status TEXT NOT NULL DEFAULT 'pending',
+      result_summary TEXT,
+      artifacts_json TEXT NOT NULL DEFAULT '[]',
+      space_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
   `);
 
@@ -240,6 +262,20 @@ function initSchema(db: Database.Database): void {
   }
   if (!colNames.has("repo_path")) {
     db.exec("ALTER TABLE domain_nodes ADD COLUMN repo_path TEXT");
+  }
+
+  const chatMsgCols = new Set(
+    (db.prepare("PRAGMA table_info(chat_messages)").all() as { name: string }[]).map((c) => c.name)
+  );
+  if (!chatMsgCols.has("tool_calls_json")) {
+    db.exec("ALTER TABLE chat_messages ADD COLUMN tool_calls_json TEXT NOT NULL DEFAULT '[]'");
+  }
+
+  const chatReplyCols = new Set(
+    (db.prepare("PRAGMA table_info(chat_replies)").all() as { name: string }[]).map((c) => c.name)
+  );
+  if (!chatReplyCols.has("tool_calls_json")) {
+    db.exec("ALTER TABLE chat_replies ADD COLUMN tool_calls_json TEXT NOT NULL DEFAULT '[]'");
   }
 }
 
@@ -387,6 +423,7 @@ function seedDatabase(
     db.prepare("DELETE FROM spaces").run();
     db.prepare("DELETE FROM chat_messages").run();
     db.prepare("DELETE FROM chat_replies").run();
+    db.prepare("DELETE FROM agent_tasks").run();
 
     db.prepare(
       `INSERT INTO global_context (id, project_name, global_goal, context_version, constraints_json, updated_at)
@@ -1037,6 +1074,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     body: string;
     mentions_json: string;
     mcp_tool: string | null;
+    tool_calls_json?: string | null;
     highlight: ChatMessage["highlight"] | null;
     created_at: string;
   }[];
@@ -1054,8 +1092,19 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     node_id: string | null;
     body: string;
     mcp_tool: string | null;
+    tool_calls_json?: string | null;
     created_at: string;
   }[];
+
+  const parseToolCalls = (raw?: string | null): ToolTraceEntry[] | undefined => {
+    if (!raw) return undefined;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const repliesByParent = new Map<string, ChatReply[]>();
   for (const r of replyRows) {
@@ -1070,6 +1119,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
       nodeId: r.node_id || undefined,
       body: r.body,
       mcpTool: r.mcp_tool || undefined,
+      toolCalls: parseToolCalls(r.tool_calls_json),
       createdAt: r.created_at,
     });
     repliesByParent.set(r.parent_message_id, list);
@@ -1087,6 +1137,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     body: m.body,
     mentions: JSON.parse(m.mentions_json || "[]"),
     mcpTool: m.mcp_tool || undefined,
+    toolCalls: parseToolCalls(m.tool_calls_json),
     highlight: m.highlight || undefined,
     replies: repliesByParent.get(m.id) || [],
     createdAt: m.created_at,
@@ -1105,8 +1156,8 @@ export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
   db.prepare(
     `INSERT INTO chat_messages (
       id, space_id, author_type, author_name, author_role, agent_kind,
-      node_id, body, mentions_json, mcp_tool, highlight, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      node_id, body, mentions_json, mcp_tool, tool_calls_json, highlight, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     msg.id,
     msg.spaceId,
@@ -1118,6 +1169,7 @@ export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
     msg.body,
     JSON.stringify(msg.mentions || []),
     msg.mcpTool || null,
+    JSON.stringify(msg.toolCalls || []),
     msg.highlight || null,
     msg.createdAt
   );
@@ -1129,8 +1181,8 @@ export function saveChatReply(reply: ChatReply): void {
   db.prepare(
     `INSERT INTO chat_replies (
       id, parent_message_id, author_type, author_name, author_role,
-      agent_kind, node_id, body, mcp_tool, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      agent_kind, node_id, body, mcp_tool, tool_calls_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     reply.id,
     reply.parentMessageId,
@@ -1141,8 +1193,130 @@ export function saveChatReply(reply: ChatReply): void {
     reply.nodeId || null,
     reply.body,
     reply.mcpTool || null,
+    JSON.stringify(reply.toolCalls || []),
     reply.createdAt
   );
+}
+
+/** Lists delegated agent tasks ordered newest-first. */
+export function listAgentTasks(limit = 80): AgentTask[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM agent_tasks ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    )
+    .all(limit) as {
+    id: string;
+    from_node_id: string;
+    from_label: string;
+    to_node_id: string;
+    to_label: string;
+    title: string;
+    instructions: string;
+    expected_contract: string | null;
+    priority: "normal" | "high";
+    status: AgentTask["status"];
+    result_summary: string | null;
+    artifacts_json: string;
+    space_id: string | null;
+    created_at: string;
+    updated_at: string;
+  }[];
+
+  return rows.map((r) => ({
+    id: r.id,
+    fromNodeId: r.from_node_id,
+    fromLabel: r.from_label,
+    toNodeId: r.to_node_id,
+    toLabel: r.to_label,
+    title: r.title,
+    instructions: r.instructions,
+    expectedContract: r.expected_contract || undefined,
+    priority: r.priority || "normal",
+    status: r.status,
+    resultSummary: r.result_summary || undefined,
+    artifacts: JSON.parse(r.artifacts_json || "[]"),
+    spaceId: r.space_id || undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+}
+
+/** Looks up a single delegated `AgentTask` by ID, or `null` if not found. */
+export function getAgentTask(id: string): AgentTask | null {
+  const db = getDb();
+  const r = db.prepare("SELECT * FROM agent_tasks WHERE id = ?").get(id) as
+    | {
+        id: string;
+        from_node_id: string;
+        from_label: string;
+        to_node_id: string;
+        to_label: string;
+        title: string;
+        instructions: string;
+        expected_contract: string | null;
+        priority: "normal" | "high";
+        status: AgentTask["status"];
+        result_summary: string | null;
+        artifacts_json: string;
+        space_id: string | null;
+        created_at: string;
+        updated_at: string;
+      }
+    | undefined;
+  if (!r) return null;
+  return {
+    id: r.id,
+    fromNodeId: r.from_node_id,
+    fromLabel: r.from_label,
+    toNodeId: r.to_node_id,
+    toLabel: r.to_label,
+    title: r.title,
+    instructions: r.instructions,
+    expectedContract: r.expected_contract || undefined,
+    priority: r.priority || "normal",
+    status: r.status,
+    resultSummary: r.result_summary || undefined,
+    artifacts: JSON.parse(r.artifacts_json || "[]"),
+    spaceId: r.space_id || undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** Upserts an `AgentTask` into SQLite and invalidates cached handoffs. */
+export function saveAgentTask(task: AgentTask): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO agent_tasks (
+      id, from_node_id, from_label, to_node_id, to_label, title, instructions,
+      expected_contract, priority, status, result_summary, artifacts_json,
+      space_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      status = excluded.status,
+      result_summary = excluded.result_summary,
+      artifacts_json = excluded.artifacts_json,
+      expected_contract = COALESCE(excluded.expected_contract, agent_tasks.expected_contract),
+      updated_at = excluded.updated_at`
+  ).run(
+    task.id,
+    task.fromNodeId,
+    task.fromLabel,
+    task.toNodeId,
+    task.toLabel,
+    task.title,
+    task.instructions,
+    task.expectedContract || null,
+    task.priority || "normal",
+    task.status,
+    task.resultSummary || null,
+    JSON.stringify(task.artifacts || []),
+    task.spaceId || "space-core",
+    task.createdAt,
+    task.updatedAt
+  );
+  db.prepare("DELETE FROM handoff_cache").run();
 }
 
 /**
@@ -1154,6 +1328,7 @@ export function getWorkspaceState(): WorkspaceStateResponse {
   const globalContext = getGlobalContext();
   const nodes = listDomainNodes();
   const messages = listPeerMessages(60);
+  const tasks = listAgentTasks(80);
   const spaces = listSpaces();
   const chatMessages = listChatMessages(undefined, 200);
   const edges = buildGraphEdges(globalContext, nodes, messages);
@@ -1167,6 +1342,7 @@ export function getWorkspaceState(): WorkspaceStateResponse {
     nodes,
     edges,
     messages,
+    tasks,
     spaces,
     chatMessages,
     mermaidDiagram,

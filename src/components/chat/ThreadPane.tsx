@@ -43,7 +43,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, AtSign, Bot, Loader2, Terminal, X } from "lucide-react";
+import { ArrowUp, AtSign, Bot, Loader2, Terminal, X, Zap } from "lucide-react";
 import type { ChatMessage, DomainNode } from "@/lib/types";
 import {
   AgentAvatar,
@@ -252,11 +252,24 @@ export function ThreadPane({
                   }`}
                 >
                   {renderRichChatBody(rep.body)}
-                  {rep.mcpTool && (
+                  {rep.toolCalls && rep.toolCalls.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-1">
+                      {rep.toolCalls.map((tc, idx) => (
+                        <span
+                          key={`${rep.id}-tc-${idx}`}
+                          title={tc.summary}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white border border-black/[0.08] font-mono text-[9.5px] text-[#111114]"
+                        >
+                          <Zap className="w-2.5 h-2.5 text-[#00A8A3]" />
+                          <span>{tc.tool}</span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : rep.mcpTool ? (
                     <div className="mt-1.5 text-[10px] font-mono text-[#6E6E77]">
                       via MCP · {rep.mcpTool}
                     </div>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </div>

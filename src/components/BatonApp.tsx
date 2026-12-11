@@ -377,16 +377,43 @@ export function BatonApp() {
           );
 
         const bodyLower = body.toLowerCase();
-        const explicitlyNamedPods = matchedPods.filter(
+        // Order matched pods by first appearance in the message so "@Claude Code work with @Codex"
+        // dispatches Agent A first, letting Agent A delegate to Agent B via MCP Hop-2 without duplicates.
+        const mentionPosition = (n: DomainNode) => {
+          const shortA = n.activeAgent.replace(/\s*\(MCP\)$/i, "").toLowerCase();
+          const firstWord = shortA.split(/\s+/)[0] || shortA;
+          const candidates = [
+            bodyLower.indexOf(`@${n.name.toLowerCase()}`),
+            bodyLower.indexOf(`@${n.id.toLowerCase()}`),
+            bodyLower.indexOf(`@${shortA}`),
+            bodyLower.indexOf(`@${firstWord}`),
+          ].filter((idx) => idx >= 0);
+          return candidates.length > 0 ? Math.min(...candidates) : 99999;
+        };
+
+        const orderedPods = [...matchedPods].sort(
+          (a, b) =>
+            mentionPosition(a) - mentionPosition(b) ||
+            Number(Boolean(b.repoPath)) - Number(Boolean(a.repoPath))
+        );
+
+        const isDelegationOrCollab =
+          /(?:\bdelegate\b|\bhand\s+off\b|\bassign\b|\bwork\s+with\b|\bcollaborat|\bcoordinat|\bask\s+.+\s+to\b|\bconfirm\s+with\b|\bcheck\s+with\b)/i.test(
+            body
+          );
+
+        const explicitlyNamedPods = orderedPods.filter(
           (n) =>
             bodyLower.includes(`@${n.name.toLowerCase()}`) ||
             bodyLower.includes(`@${n.id.toLowerCase()}`)
         );
-        // Cap sequential auto-replies: up to 2 explicitly named pods, or top 1 generic agent match.
-        const targetPods =
-          explicitlyNamedPods.length > 0
+        // If delegating/collaborating across agents, invoke ONLY the primary lead agent (first mentioned);
+        // its MCP tool loop (`baton_delegate_task` / `baton_ask_peer`) wakes up the peer agent cleanly in Hop 2.
+        const targetPods = isDelegationOrCollab
+          ? orderedPods.slice(0, 1)
+          : explicitlyNamedPods.length > 0
             ? explicitlyNamedPods.slice(0, 2)
-            : matchedPods.slice(0, 1);
+            : orderedPods.slice(0, 1);
 
         if (targetPods.length > 0) {
           setAutoRespondingPods(
@@ -999,6 +1026,7 @@ export function BatonApp() {
               <ContextHandoffTab
                 globalContext={state.globalContext}
                 nodes={state.nodes}
+                tasks={state.tasks || []}
                 selectedPodId={selectedPodId}
                 onSelectPodId={setSelectedPodId}
                 executionMode={executionMode}

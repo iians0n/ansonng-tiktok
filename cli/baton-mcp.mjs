@@ -336,7 +336,7 @@ const TOOLS = [
         },
         humanOwner: {
           type: "string",
-          description: "Paired human owner name (e.g. 'Maya Lin').",
+          description: "Paired human owner name (e.g. 'Anson Ng').",
         },
         nodeId: {
           type: "string",
@@ -348,6 +348,87 @@ const TOOLS = [
         },
       },
       required: ["body"],
+      additionalProperties: false,
+    },
+  },
+  // Tool 9: Delegate or request a concrete task from another parallel agent/pod
+  {
+    name: "baton_delegate_task",
+    description:
+      "Delegate or hand off a concrete work item to another parallel coding agent / pod (e.g. when your human says 'work with Codex on the frontend', 'ask the API pod to add a field', or 'hand this task off to another agent'). Persists the task in Baton Brain, posts a Task Handoff card in the Space, and delivers it to the target agent's inbox.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fromNodeId: {
+          type: "string",
+          description: "Your pod node ID (or 'human' if delegating directly on behalf of a person).",
+        },
+        toNodeId: {
+          type: "string",
+          description: "Target pod ID, service name, or agent name (e.g. 'realtime-notifier', 'Codex').",
+        },
+        title: {
+          type: "string",
+          description: "Short imperative task title (e.g. 'Consume tenant_region from session-vault').",
+        },
+        instructions: {
+          type: "string",
+          description: "Clear requirements, constraints, or schema details for the receiving agent.",
+        },
+        expectedContract: {
+          type: "string",
+          description: "Optional API/event contract expected once the task is complete.",
+        },
+        priority: {
+          type: "string",
+          enum: ["normal", "high"],
+          description: "Task priority (defaults to 'normal').",
+        },
+        spaceId: {
+          type: "string",
+          description: "Optional Space channel ID (defaults to 'space-core').",
+        },
+      },
+      required: ["toNodeId", "title", "instructions"],
+      additionalProperties: false,
+    },
+  },
+  // Tool 10: Accept, complete, or flag a delegated task assigned to your pod
+  {
+    name: "baton_complete_task",
+    description:
+      "Update or complete a delegated task from your pendingDelegatedTasks inbox (set status to 'in_progress', 'completed', or 'blocked', summarize what you built/verified, and optionally publish a new exposed contract back to the requesting agent and human).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: {
+          type: "string",
+          description: "Task ID returned by baton_sync_context (pendingDelegatedTasks) or baton_delegate_task.",
+        },
+        status: {
+          type: "string",
+          enum: ["in_progress", "completed", "blocked"],
+          description: "Updated task status (defaults to 'completed').",
+        },
+        resultSummary: {
+          type: "string",
+          description: "Concise summary of the work completed, verified findings, or blocker reason.",
+        },
+        exposedContract: {
+          type: "string",
+          description: "Optional new or updated API/event contract to publish onto your pod.",
+        },
+        artifacts: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional list of files or endpoints changed while completing the task.",
+        },
+        repliedBy: {
+          type: "string",
+          description: "Optional label of the agent/pod completing the task.",
+        },
+      },
+      required: ["taskId", "resultSummary"],
       additionalProperties: false,
     },
   },
@@ -422,6 +503,23 @@ async function executeTool(serverUrl, name, args = {}) {
         actionHint: `Reply via baton_reply_peer({ messageId: "${m.id}", reply: "..." })`,
       })),
       unreadSpaceMentions: data.unreadSpaceMentions || [],
+      pendingDelegatedTasks: (data.pendingDelegatedTasks || []).map((t) => ({
+        taskId: t.id,
+        from: t.fromLabel,
+        title: t.title,
+        instructions: t.instructions,
+        expectedContract: t.expectedContract || null,
+        status: t.status,
+        priority: t.priority,
+        actionHint: `Execute the work, then call baton_complete_task({ taskId: "${t.id}", status: "completed", resultSummary: "..." })`,
+      })),
+      delegatedTaskUpdates: (data.delegatedTaskUpdates || []).map((t) => ({
+        taskId: t.id,
+        to: t.toLabel,
+        title: t.title,
+        status: t.status,
+        resultSummary: t.resultSummary || null,
+      })),
       answersToYourQuestions: data.peerAnswers.map((m) => ({
         messageId: m.id,
         toNodeId: m.toNodeId,
@@ -715,6 +813,88 @@ async function executeTool(serverUrl, name, args = {}) {
           type: "text",
           text: JSON.stringify(
             { status: "POSTED_TO_SPACE", messageId: res.message.id, spaceId },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+
+  // 9. baton_delegate_task: Delegate a concrete work item to a peer pod/agent
+  if (name === "baton_delegate_task") {
+    const toNodeId = String(args.toNodeId || "").trim();
+    const title = String(args.title || "").trim();
+    const instructions = String(args.instructions || "").trim();
+    if (!toNodeId || !title || !instructions) {
+      throw new Error("toNodeId, title, and instructions are required.");
+    }
+    const res = await fetchJson(`${serverUrl}/api/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fromNodeId: args.fromNodeId ? String(args.fromNodeId).trim() : "human",
+        toNodeId,
+        title,
+        instructions,
+        expectedContract: args.expectedContract,
+        priority: args.priority === "high" ? "high" : "normal",
+        spaceId: args.spaceId ? String(args.spaceId).trim() : "space-core",
+      }),
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: "TASK_DELEGATED",
+              taskId: res.task.id,
+              assignedTo: res.task.toLabel,
+              title: res.task.title,
+              taskStatus: res.task.status,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+
+  // 10. baton_complete_task: Update or complete a delegated task and notify requester
+  if (name === "baton_complete_task") {
+    const taskId = String(args.taskId || "").trim();
+    const resultSummary = String(args.resultSummary || "").trim();
+    if (!taskId || !resultSummary) {
+      throw new Error("taskId and resultSummary are required.");
+    }
+    const res = await fetchJson(
+      `${serverUrl}/api/tasks/${encodeURIComponent(taskId)}/update`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: args.status || "completed",
+          resultSummary,
+          exposedContract: args.exposedContract,
+          artifacts: Array.isArray(args.artifacts) ? args.artifacts : undefined,
+          repliedBy: args.repliedBy,
+        }),
+      }
+    );
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: "TASK_UPDATED",
+              taskId: res.task.id,
+              title: res.task.title,
+              taskStatus: res.task.status,
+              resultSummary: res.task.resultSummary,
+            },
             null,
             2
           ),
