@@ -93,12 +93,28 @@ const LIVE_FETCH_TIMEOUT_MS = 30_000;
 /** Process-level cache for `data/recorded-run.json` to avoid repeated synchronous disk reads. */
 let cachedRecordedRun: RecordedRunFile | null = null;
 
-/** Lazily loads and caches `data/recorded-run.json` for deterministic replay handoffs. */
+/** Lazily loads and caches `data/recorded-run.json` for deterministic replay handoffs (falls back safely if absent in container deploys). */
 function loadRecordedRun(): RecordedRunFile {
   if (cachedRecordedRun) return cachedRecordedRun;
   const filePath = path.join(process.cwd(), "data", "recorded-run.json");
-  const raw = fs.readFileSync(filePath, "utf8");
-  cachedRecordedRun = JSON.parse(raw) as RecordedRunFile;
+  try {
+    if (fs.existsSync(filePath)) {
+      const raw = fs.readFileSync(filePath, "utf8");
+      cachedRecordedRun = JSON.parse(raw) as RecordedRunFile;
+      return cachedRecordedRun;
+    }
+  } catch {
+    // Fall through to empty trace registry when running without bundled replay fixtures.
+  }
+  cachedRecordedRun = {
+    metadata: {
+      schemaVersion: "3.0",
+      capturedAt: new Date().toISOString(),
+      provider: "local",
+      model: "deterministic",
+    },
+    handoffTraces: {},
+  };
   return cachedRecordedRun;
 }
 
