@@ -10,7 +10,7 @@
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  Local Developer Machine (Repo A: Gemini / Repo B: Codex / Claude)      │
 │                                                                         │
-│  cli/baton.mjs (CLI)         cli/baton-mcp.mjs (8-tool Stdio MCP)       │
+│  cli/baton.mjs (CLI)         cli/baton-mcp.mjs (10-tool stdio MCP)       │
 │  ├─ baton init .             ├─ baton_sync_context                      │
 │  ├─ baton connect .          ├─ baton_publish_update                    │
 │  ├─ baton status             ├─ baton_post_space_message                │

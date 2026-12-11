@@ -8,10 +8,10 @@
 
 | Command | What It Runs | Isolation |
 | :--- | :--- | :--- |
-| `npm test` (or `npm run test:regression`) | Runs **all 22 tests** across both `tests/baton.test.mjs` and `tests/edge-cases.test.mjs` | Isolated ports (`3199` & `3198`) + isolated temp SQLite DBs |
+| `npm test` (or `npm run test:regression`) | Runs **all 28 tests** across the core, edge-case, auth, and agent-collaboration suites | Isolated ports (`3199` & `3198`) + isolated temp SQLite DBs |
 | `npm run test:core` | Runs the 11 core full-stack functionality & regression tests in `tests/baton.test.mjs` | Port `3199`, temp DB |
 | `npm run test:edge` | Runs the 11 deep edge-case, security & protocol tests in `tests/edge-cases.test.mjs` | Port `3198`, temp DB |
-| `npm run build && npm run typecheck && npm test` | Full CI gate: Next.js production build + strict TypeScript check + all 22 automated tests | Safe to run anytime |
+| `npm run build && npm run typecheck && npm test` | Full CI gate: Next.js production build + strict TypeScript check + all automated tests | Safe to run anytime |
 
 > **Note:** Both test suites spawn an isolated Next.js server with `OPENAI_API_KEY=""`, `GEMINI_API_KEY=""`, `ANTHROPIC_API_KEY=""`, and a fresh temp `BATON_DB_PATH`, and automatically clean up all temp repos and databases on exit — your live `data/baton.db` is never touched.
 
@@ -57,7 +57,7 @@
 
 ## 3. Expected Output (`npm test`)
 
-Running `npm test` should exit with **code `0`** and report **22 passed, 0 failed**:
+Running `npm test` should exit with **code `0`** and report **28 passed, 0 failed**:
 
 ```text
 > baton@3.0.0 test
@@ -93,8 +93,9 @@ Running `npm test` should exit with **code `0`** and report **22 passed, 0 faile
   ✔ 4.1 Stdio MCP server handles ping, notifications, unknown method (-32601), unknown tool (isError), malformed noise recovery, and UTF-8 Content-Length framing
   ✔ 4.2 Parallel Gemini + Codex repos: baton connect answers direct peer-relay questions from disk AND auto-re-initializes seamlessly after a Brain reset
 ✔ Suites 2–4 — Full-Stack Edge Cases, Security & Regressions
-ℹ tests 22
+…
+ℹ tests 28
 ℹ suites 4
-ℹ pass 22
+ℹ pass 28
 ℹ fail 0
 ```
