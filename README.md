@@ -39,11 +39,16 @@
 
 ## Quick Start
 
+On a fresh clone with Node.js 20 or later:
+
 ```bash
-npm install
-npm link          # Exposes `baton` CLI globally
-npm run dev       # Landing page at http://localhost:3000 & Workspace at /dashboard
+npm ci
+npm run dev -- --hostname 127.0.0.1
 ```
+
+Open [the workspace](http://127.0.0.1:3000/dashboard). No provider key or global CLI install is needed to inspect the dashboard or load the sample workspace. From the top-right workspace menu, choose **Load 5-Pod Sample** to populate the sample, then open a pod in **Context & Handoff**. Use replay mode for an offline handoff, not as evidence of a live model call.
+
+If you want to inspect the CLI without installing it globally, run `npm run baton -- --help`. Only run `baton init` against a disposable repo for an initial demo; it writes agent configuration and context files.
 
 ### Run Build, Typecheck & Full Regression Suite
 
