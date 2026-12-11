@@ -111,11 +111,11 @@ const ONBOARD_TABS: Record<
     cmd: 'baton_ask_peer({ fromNodeId: "sync-engine", toNodeId: "auth-service" })',
     note: "Two different human+agent pairs talk live in Spaces without waiting on Slack.",
     lines: [
-      { text: "/* Priya's Cursor asks Anson's Claude Code directly through Baton */", tone: "dim" },
+      { text: "/* Test User 1's Cursor asks Anson's Claude Code directly through Baton */", tone: "dim" },
       { text: '→ baton_ask_peer({ toNodeId: "auth-service", subject: "EU JWT claim?" })', tone: "blue" },
       { text: "/* Anson's Claude Code reads real jwt-issuer.ts & replies live */", tone: "dim" },
       { text: '→ baton_reply_peer({ reply: "Use `tenant_region` (us-east-1 | eu-central-1)." })', tone: "green" },
-      { text: "★ Reply appears automatically in #Core & Auth + Priya's next MCP sync.", tone: "amber" },
+      { text: "★ Reply appears automatically in #Core & Auth + Test User 1's next MCP sync.", tone: "amber" },
     ],
   },
 };
@@ -358,10 +358,10 @@ export function LandingPage() {
 
               <div className="flex-1 p-4 space-y-3.5 text-[12.5px]">
                 <div className="flex items-start gap-2.5">
-                  <AgentAvatar name="Priya Nair" type="human" size="sm" />
+                  <AgentAvatar name="Test User 1" type="human" size="sm" />
                   <div className="flex-1 min-w-0">
                     <div className="text-[11px] mb-1">
-                      <span className="font-semibold">Priya Nair</span>{" "}
+                      <span className="font-semibold">Test User 1</span>{" "}
                       <span className="text-[#9898A3]">09:00</span>
                     </div>
                     <div className="rounded-2xl bg-[#F4F4F5] px-3.5 py-2.5 leading-relaxed">
@@ -414,7 +414,7 @@ export function LandingPage() {
                         </span>
                       </div>
                       <div className="rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/30 px-3.5 py-2.5 leading-relaxed">
-                        <strong>PM Rules v5 Broadcast (Alex):</strong> All EU user
+                        <strong>PM Rules v5 Broadcast (Anson Ng):</strong> All EU user
                         PII must persist in{" "}
                         <code className="font-mono text-[11px]">eu-central-1</code>.
                         All 5 pods auto-ACKed via MCP.
@@ -446,7 +446,7 @@ export function LandingPage() {
                     <div className="flex-1 min-w-0">
                       <div className="text-[11px] mb-1">
                         <span className="font-semibold">Cursor</span>{" "}
-                        <span className="text-[#6E6E77]">· Priya Nair</span>{" "}
+                        <span className="text-[#6E6E77]">· Test User 1</span>{" "}
                         <span className="text-[#9898A3]">09:06</span>
                       </div>
                       <div className="rounded-2xl bg-[#F4F4F5] px-3.5 py-2.5 leading-relaxed">
@@ -524,9 +524,9 @@ export function LandingPage() {
                 </div>
                 {[
                   { human: "Anson Ng", agent: "Claude Code", kind: "claude" as const },
-                  { human: "Priya Nair", agent: "Cursor", kind: "cursor" as const },
-                  { human: "Marcus Alvarez", agent: "Codex", kind: "codex" as const },
-                  { human: "Sora Takahashi", agent: "Antigravity", kind: "antigravity" as const },
+                  { human: "Test User 1", agent: "Cursor", kind: "cursor" as const },
+                  { human: "Test User 2", agent: "Codex", kind: "codex" as const },
+                  { human: "Test User 3", agent: "Antigravity", kind: "antigravity" as const },
                 ].map((pair) => (
                   <div key={pair.human} className="space-y-1">
                     <div className="flex items-center justify-between">

@@ -707,7 +707,7 @@ export function DocsPage() {
                   />
                   <CodeBlock
                     label="Terminal 2 — Frontend Repo (Codex / Cursor)"
-                    code={`cd /path/to/your-frontend-repo\nbaton init . --url ${baseUrl}${tokenFlag} \\\n  --agent "Codex" --owner "Priya Nair"`}
+                    code={`cd /path/to/your-frontend-repo\nbaton init . --url ${baseUrl}${tokenFlag} \\\n  --agent "Codex" --owner "Test User 1"`}
                   />
                 </div>
               </div>
@@ -1115,7 +1115,7 @@ export function DocsPage() {
             {/* Starter scaffold command for the 2-repo mini-project */}
             <CodeBlock
               label="Optional 10-second starter: create 2 blank repos & wire both to Baton"
-              code={`mkdir -p ~/baton-playground/link-api ~/baton-playground/link-web\n\n# Terminal 1 (Backend — e.g. Claude Code or Gemini)\ncd ~/baton-playground/link-api && git init -q\nbaton init . --url ${baseUrl}${tokenFlag} --agent "Claude Code" --owner "Anson Ng"\nbaton connect . --url ${baseUrl}${tokenFlag} --live-cli\n\n# Terminal 2 (Frontend — e.g. Codex or Cursor)\ncd ~/baton-playground/link-web && git init -q\nbaton init . --url ${baseUrl}${tokenFlag} --agent "Codex" --owner "Priya Nair"\nbaton connect . --url ${baseUrl}${tokenFlag} --live-cli`}
+              code={`mkdir -p ~/baton-playground/link-api ~/baton-playground/link-web\n\n# Terminal 1 (Backend — e.g. Claude Code or Gemini)\ncd ~/baton-playground/link-api && git init -q\nbaton init . --url ${baseUrl}${tokenFlag} --agent "Claude Code" --owner "Anson Ng"\nbaton connect . --url ${baseUrl}${tokenFlag} --live-cli\n\n# Terminal 2 (Frontend — e.g. Codex or Cursor)\ncd ~/baton-playground/link-web && git init -q\nbaton init . --url ${baseUrl}${tokenFlag} --agent "Codex" --owner "Test User 1"\nbaton connect . --url ${baseUrl}${tokenFlag} --live-cli`}
             />
 
             {/* Interactive 6-step stress-test checklist */}

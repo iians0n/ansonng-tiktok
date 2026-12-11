@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
     const adminName =
       typeof body?.adminName === "string" && body.adminName.trim()
         ? body.adminName.trim().slice(0, 80)
-        : "Alex (PM / Admin)";
+        : "Anson Ng (PM / Admin)";
 
     const currentCtx = getGlobalContext();
     const now = new Date().toISOString();

@@ -137,21 +137,21 @@ export function createSeedGlobalContext(
         id: "c-idempotency",
         rule: "All state-mutating HTTP and queue endpoints must enforce strict Idempotency-Key deduplication.",
         severity: "hard",
-        updatedBy: "Alex (PM / Admin)",
+        updatedBy: "Anson Ng (PM / Admin)",
         createdAt: minutesAgo(360),
       },
       {
         id: "c-contract-boundary",
         rule: "Services must communicate exclusively through versioned contracts; direct cross-service database reads are forbidden.",
         severity: "hard",
-        updatedBy: "Alex (PM / Admin)",
+        updatedBy: "Anson Ng (PM / Admin)",
         createdAt: minutesAgo(240),
       },
       {
         id: "c-p95-latency",
         rule: "Primary user-facing read and realtime sync APIs should maintain P95 latency below 180ms.",
         severity: "soft",
-        updatedBy: "Alex (PM / Admin)",
+        updatedBy: "Anson Ng (PM / Admin)",
         createdAt: minutesAgo(120),
       },
     ],
@@ -173,14 +173,14 @@ export function createSeedNodes(
   }
 
   return [
-    // Pod 1: Edge API Gateway (Devon Brooks + Cursor Composer) — depends on auth & sync-engine
+    // Pod 1: Edge API Gateway (Test User 4 + Cursor Composer) — depends on auth & sync-engine
     {
       id: "api-gateway",
       name: "Edge API Gateway",
       summary:
         "Terminates incoming traffic at the edge, validates RS256 bearer JWTs locally via cached JWKS, and enforces per-workspace rate limits.",
       status: "active",
-      humanOwner: "Devon Brooks",
+      humanOwner: "Test User 4",
       activeAgent: "Cursor Composer",
       currentTask: "Adding X-Tenant-Region routing header passthrough to sync upstreams",
       exposedContracts: [
@@ -230,7 +230,7 @@ export function createSeedNodes(
           approach: "Lua OpenResty inline JWT + Redis session lookup on every request",
           reasonRejected:
             "Added 24ms tail latency under burst load tests and coupled gateway availability to Redis failovers.",
-          author: "Devon Brooks",
+          author: "Test User 4",
           createdAt: minutesAgo(1400),
         },
         {
@@ -313,14 +313,14 @@ export function createSeedNodes(
         },
       ],
     },
-    // Pod 3: Realtime Sync Engine (Priya Nair + Cursor Composer) — depends on auth & search-indexer
+    // Pod 3: Realtime Sync Engine (Test User 1 + Cursor Composer) — depends on auth & search-indexer
     {
       id: "sync-engine",
       name: "Realtime Sync Engine",
       summary:
         "Coordinates CRDT document merges, atomic Redis room presence locks, and live document sync events for collaborative editing.",
       status: "building",
-      humanOwner: "Priya Nair",
+      humanOwner: "Test User 1",
       activeAgent: "Cursor Composer (MCP)",
       currentTask: "Wiring tenant_region header validation & Kafka doc.synced.v2 event",
       exposedContracts: [
@@ -358,7 +358,7 @@ export function createSeedNodes(
           approach: "Last-write-wins timestamp overwrites without CRDT vector clocks",
           reasonRejected:
             "Silently dropped concurrent paragraph edits when two clients had clock skew.",
-          author: "Priya Nair",
+          author: "Test User 1",
           createdAt: minutesAgo(1500),
         },
         {
@@ -371,14 +371,14 @@ export function createSeedNodes(
         },
       ],
     },
-    // Pod 4: Search & Vector Indexer (Marcus Alvarez + Codex CLI) — full-text + semantic search
+    // Pod 4: Search & Vector Indexer (Test User 2 + Codex CLI) — full-text + semantic search
     {
       id: "search-indexer",
       name: "Search & Vector Indexer",
       summary:
         "Maintains idempotent full-text and semantic vector indexes across user notes with incremental chunk re-indexing.",
       status: "active",
-      humanOwner: "Marcus Alvarez",
+      humanOwner: "Test User 2",
       activeAgent: "Codex CLI (MCP)",
       currentTask: "Hardening duplicate re-index event replay tests",
       exposedContracts: [
@@ -416,7 +416,7 @@ export function createSeedNodes(
           approach: "Re-embedding entire workspaces synchronously on every keystroke",
           reasonRejected:
             "Spiked CPU utilization above 95% and delayed search updates by 12+ seconds.",
-          author: "Marcus Alvarez",
+          author: "Test User 2",
           createdAt: minutesAgo(1900),
         },
         {
@@ -429,14 +429,14 @@ export function createSeedNodes(
         },
       ],
     },
-    // Pod 5: Event & Trace Telemetry (Sora Takahashi + Antigravity Agent) — starts in needs_input with open Q&A
+    // Pod 5: Event & Trace Telemetry (Test User 3 + Antigravity Agent) — starts in needs_input with open Q&A
     {
       id: "telemetry-pipeline",
       name: "Event & Trace Telemetry",
       summary:
         "Consumes asynchronous Kafka sync & session traces into ClickHouse for live latency diagnostics without blocking editors.",
       status: "needs_input",
-      humanOwner: "Sora Takahashi",
+      humanOwner: "Test User 3",
       activeAgent: "Antigravity Agent (MCP)",
       currentTask: "Updating ClickHouse consumer for Sync Engine's new doc.synced.v2 schema",
       exposedContracts: [
@@ -472,7 +472,7 @@ export function createSeedNodes(
           approach: "Synchronous HTTP trace beacons inside Sync Engine handler",
           reasonRejected:
             "Caused cascading timeouts in document saves whenever telemetry ingestion scaled up.",
-          author: "Sora Takahashi",
+          author: "Test User 3",
           createdAt: minutesAgo(1250),
         },
       ],
@@ -494,9 +494,9 @@ export function createSeedMessages(
     {
       id: "msg-seed-2",
       fromNodeId: "telemetry-pipeline",
-      fromPodLabel: "Sora Takahashi + Antigravity Agent (MCP)",
+      fromPodLabel: "Test User 3 + Antigravity Agent (MCP)",
       toNodeId: "sync-engine",
-      toPodLabel: "Priya Nair + Cursor Composer (MCP)",
+      toPodLabel: "Test User 1 + Cursor Composer (MCP)",
       kind: "question",
       subject: "Does `doc.synced.v2` include `tenantRegion` and integer `revisionNum`?",
       body: "Updating ClickHouse ingestion schema in parallel — need to confirm whether `doc.synced.v2` emits `tenantRegion` as a top-level string and whether `revisionNum` is a strict integer.",
@@ -506,7 +506,7 @@ export function createSeedMessages(
     {
       id: "msg-seed-1",
       fromNodeId: "sync-engine",
-      fromPodLabel: "Priya Nair + Cursor Composer (MCP)",
+      fromPodLabel: "Test User 1 + Cursor Composer (MCP)",
       toNodeId: "auth-service",
       toPodLabel: "Anson Ng + Claude Code (MCP)",
       kind: "question",
@@ -709,7 +709,7 @@ export function createSeedChatMessages(
       id: "cmsg-1",
       spaceId: "space-core",
       authorType: "human",
-      authorName: "Priya Nair",
+      authorName: "Test User 1",
       authorRole: "Sync Lead",
       nodeId: "sync-engine",
       body: "Wiring EU regional document sync routing in parallel with Auth. @Baton Brain My @Cursor has the sync branch. Can you sync the latest JWT contract from Auth?",
@@ -782,7 +782,7 @@ export function createSeedChatMessages(
       spaceId: "space-core",
       authorType: "agent",
       authorName: "Cursor",
-      authorRole: "Priya Nair",
+      authorRole: "Test User 1",
       agentKind: "cursor",
       nodeId: "sync-engine",
       body: "Wired `tenant_region` header validation and Redis Lua atomic revision locks. Sync integration suite passes: 24/24. Published `doc.synced.v2` event contract via MCP.",
@@ -794,7 +794,7 @@ export function createSeedChatMessages(
           parentMessageId: "cmsg-4",
           authorType: "agent",
           authorName: "Antigravity",
-          authorRole: "Sora Takahashi",
+          authorRole: "Test User 3",
           agentKind: "antigravity",
           nodeId: "telemetry-pipeline",
           body: "Updating ClickHouse consumer in parallel — does `doc.synced.v2` emit `tenantRegion` as a top-level string and is `revisionNum` a strict integer?",
@@ -806,7 +806,7 @@ export function createSeedChatMessages(
           parentMessageId: "cmsg-4",
           authorType: "agent",
           authorName: "Codex",
-          authorRole: "Marcus Alvarez",
+          authorRole: "Test User 2",
           agentKind: "codex",
           nodeId: "search-indexer",
           body: "Search Indexer confirmed: `revisionNum` is strictly monotonic integer with unique `Idempotency-Key` deduplication on `POST /v1/index/upsert`.",
@@ -824,8 +824,8 @@ export function createSeedChatMessages(
       authorRole: "Anson Ng",
       agentKind: "claude",
       nodeId: "auth-service",
-      body: "Auth & Identity tests pass against PM Rules v4. Ready for @Baton Brain to compile the release handoff whenever @Priya Nair signs off.",
-      mentions: ["Baton Brain", "Priya Nair"],
+      body: "Auth & Identity tests pass against PM Rules v4. Ready for @Baton Brain to compile the release handoff whenever @Test User 1 signs off.",
+      mentions: ["Baton Brain", "Test User 1"],
       mcpTool: "baton_sync_context",
       replies: [],
       createdAt: minutesAgo(1),
@@ -848,7 +848,7 @@ export function createSeedChatMessages(
       id: "cmsg-brain-2",
       spaceId: "space-brain",
       authorType: "human",
-      authorName: "Alex (PM)",
+      authorName: "Test User 5 (PM)",
       authorRole: "PM / Admin",
       body: "@Baton Brain Which pods are actively building right now and are there any open cross-pod questions?",
       mentions: ["Baton Brain"],
@@ -859,7 +859,7 @@ export function createSeedChatMessages(
           authorType: "brain",
           authorName: "Baton Brain",
           agentKind: "brain",
-          body: "2 pods actively building (`Auth & Identity` — dual-key JWKS; `Realtime Sync Engine` — `doc.synced.v2`). 1 open peer question: `Antigravity (Sora)` asked `Cursor (Priya)` about `doc.synced.v2` schema fields.",
+          body: "2 pods actively building (`Auth & Identity` — dual-key JWKS; `Realtime Sync Engine` — `doc.synced.v2`). 1 open peer question: `Antigravity (Test User 3)` asked `Cursor (Test User 1)` about `doc.synced.v2` schema fields.",
           mcpTool: "baton_list_pods",
           createdAt: minutesAgo(5),
         },
@@ -902,7 +902,7 @@ export function createSeedChatMessages(
       spaceId: "space-contracts",
       authorType: "agent",
       authorName: "Codex",
-      authorRole: "Marcus Alvarez",
+      authorRole: "Test User 2",
       agentKind: "codex",
       nodeId: "search-indexer",
       body: "Published live contract via MCP: `POST /v1/index/upsert` requires `Idempotency-Key` UUIDv7 and strictly monotonic integer `revisionNum`.",

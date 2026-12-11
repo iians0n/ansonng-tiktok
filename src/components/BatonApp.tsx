@@ -91,10 +91,11 @@ import { CliQuickstartModal } from "./CliQuickstartModal";
  */
 const PERSONAS = [
   { name: "Anson Ng", role: "Auth Lead · Claude Code" },
-  { name: "Priya Nair", role: "Sync Lead · Cursor" },
-  { name: "Alex (PM)", role: "PM / Admin" },
-  { name: "Marcus Alvarez", role: "Search Lead · Codex" },
-  { name: "Sora Takahashi", role: "Telemetry Lead · Antigravity" },
+  { name: "Test User 1", role: "Sync Lead · Cursor" },
+  { name: "Test User 2", role: "Search Lead · Codex" },
+  { name: "Test User 3", role: "Telemetry Lead · Antigravity" },
+  { name: "Test User 4", role: "Gateway Lead · Codex" },
+  { name: "Test User 5 (PM)", role: "PM / Admin" },
 ];
 
 /** Ephemeral bottom-right notification payload rendered by `BatonApp`. */

@@ -78,9 +78,10 @@ function hashName(name: string): number {
   return h;
 }
 
-/** Extracts 1-2 uppercase initials from a teammate's display name (fallback `?`). */
+/** Extracts 1-2 uppercase initials from a teammate's display name (fallback `?`), ignoring parenthetical roles. */
 function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const cleaned = name.replace(/\([^)]*\)/g, "").trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
@@ -300,11 +301,11 @@ const KNOWN_MENTIONS = [
   "Codex",
   "Antigravity",
   "Anson Ng",
-  "Priya Nair",
-  "Marcus Alvarez",
-  "Sora Takahashi",
-  "Devon Brooks",
-  "Alex (PM)",
+  "Test User 1",
+  "Test User 2",
+  "Test User 3",
+  "Test User 4",
+  "Test User 5 (PM)",
 ];
 
 /**

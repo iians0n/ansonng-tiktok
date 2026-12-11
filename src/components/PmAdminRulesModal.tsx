@@ -95,7 +95,7 @@ export function PmAdminRulesModal({
   onDeleteRule,
 }: PmAdminRulesModalProps) {
   /** Attribution label recorded in `updatedBy` on rule changes. */
-  const [adminName, setAdminName] = useState("Alex (PM / Admin)");
+  const [adminName, setAdminName] = useState("Anson Ng (PM / Admin)");
   /** Draft text for the "Add New Global Rule" form. */
   const [newRule, setNewRule] = useState("");
   /** Selected enforcement level for the new rule draft. */

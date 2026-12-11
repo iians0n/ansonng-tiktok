@@ -143,7 +143,7 @@ function createTwoRealDemoRepos(): {
     );
   }
 
-  // Demo Repo 2: `@atlas/realtime-notifier` (Devon Brooks + Codex)
+  // Demo Repo 2: `@atlas/realtime-notifier` (Test User 1 + Codex)
   fs.writeFileSync(
     path.join(repo2, "package.json"),
     JSON.stringify(
@@ -159,7 +159,7 @@ function createTwoRealDemoRepos(): {
   );
   fs.writeFileSync(
     path.join(repo2, "README.md"),
-    "# Realtime Notifier\nOwned by Devon Brooks + Codex. Delivers async regional notifications over WebSocket & push.\n"
+    "# Realtime Notifier\nOwned by Test User 1 + Codex. Delivers async regional notifications over WebSocket & push.\n"
   );
   fs.writeFileSync(
     path.join(repo2, "src", "dispatch", "notify.ts"),
@@ -175,14 +175,14 @@ function createTwoRealDemoRepos(): {
   );
   if (!fs.existsSync(path.join(repo2, ".git"))) {
     execSync(
-      'git init -b feat/eu-notices -q && git config user.name "Devon Brooks" && git config user.email "devon@atlasnotes.dev" && git add -A && git commit -q -m "feat(notifier): wire async notice fanout to session-vault"',
+      'git init -b feat/eu-notices -q && git config user.name "Test User 1" && git config user.email "testuser1@iians0n.dev" && git add -A && git commit -q -m "feat(notifier): wire async notice fanout to session-vault"',
       { cwd: repo2 }
     );
   }
 
   return [
     { repoPath: repo1, owner: "Anson Ng", activeAgent: "Claude Code (MCP)" },
-    { repoPath: repo2, owner: "Devon Brooks", activeAgent: "Codex (MCP)" },
+    { repoPath: repo2, owner: "Test User 1", activeAgent: "Codex (MCP)" },
   ];
 }
 
