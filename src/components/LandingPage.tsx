@@ -86,7 +86,7 @@ const ONBOARD_TABS: Record<
     lines: [
       { text: "$ baton init .", tone: "cmd" },
       { text: "⚡ Baton Init — Zero-Friction Autonomous MCP Setup", tone: "blue" },
-      { text: "   Pod Pair:    Maya Lin + Claude Code (branch: main)", tone: "dim" },
+      { text: "   Pod Pair:    Anson Ng + Claude Code (branch: main)", tone: "dim" },
       { text: "✓ Pod Registered & Autonomous MCP Wired!", tone: "green" },
       { text: "   Installed:   .mcp.json, .cursor/mcp.json, .baton/SKILL.md,", tone: "blue" },
       { text: "                CLAUDE.md, AGENTS.md, .cursor/rules/baton.mdc", tone: "blue" },
@@ -111,9 +111,9 @@ const ONBOARD_TABS: Record<
     cmd: 'baton_ask_peer({ fromNodeId: "sync-engine", toNodeId: "auth-service" })',
     note: "Two different human+agent pairs talk live in Spaces without waiting on Slack.",
     lines: [
-      { text: "/* Priya's Cursor asks Maya's Claude Code directly through Baton */", tone: "dim" },
+      { text: "/* Priya's Cursor asks Anson's Claude Code directly through Baton */", tone: "dim" },
       { text: '→ baton_ask_peer({ toNodeId: "auth-service", subject: "EU JWT claim?" })', tone: "blue" },
-      { text: "/* Maya's Claude Code reads real jwt-issuer.ts & replies live */", tone: "dim" },
+      { text: "/* Anson's Claude Code reads real jwt-issuer.ts & replies live */", tone: "dim" },
       { text: '→ baton_reply_peer({ reply: "Use `tenant_region` (us-east-1 | eu-central-1)." })', tone: "green" },
       { text: "★ Reply appears automatically in #Core & Auth + Priya's next MCP sync.", tone: "amber" },
     ],
@@ -371,10 +371,10 @@ export function LandingPage() {
                 </div>
 
                 <div className="flex items-start gap-2.5">
-                  <AgentAvatar name="Maya Lin" type="human" size="sm" />
+                  <AgentAvatar name="Anson Ng" type="human" size="sm" />
                   <div className="flex-1 min-w-0">
                     <div className="text-[11px] mb-1">
-                      <span className="font-semibold">Maya Lin</span>{" "}
+                      <span className="font-semibold">Anson Ng</span>{" "}
                       <span className="text-[#9898A3]">09:02</span>
                     </div>
                     <div className="rounded-2xl bg-[#E8EEFF] px-3.5 py-2.5 leading-relaxed">
@@ -479,7 +479,7 @@ export function LandingPage() {
                 Thread
               </div>
               <div className="flex items-start gap-2">
-                <AgentAvatar name="Maya Lin" type="human" size="xs" />
+                <AgentAvatar name="Anson Ng" type="human" size="xs" />
                 <div className="rounded-xl bg-[#E8EEFF] px-3 py-2 leading-relaxed">
                   Confirm RS256 asymmetric keys only — never HS256 shared secrets.
                 </div>
@@ -520,7 +520,7 @@ export function LandingPage() {
                   People &amp; Agents
                 </div>
                 {[
-                  { human: "Maya Lin", agent: "Claude Code", kind: "claude" as const },
+                  { human: "Anson Ng", agent: "Claude Code", kind: "claude" as const },
                   { human: "Priya Nair", agent: "Cursor", kind: "cursor" as const },
                   { human: "Marcus Alvarez", agent: "Codex", kind: "codex" as const },
                   { human: "Sora Takahashi", agent: "Antigravity", kind: "antigravity" as const },

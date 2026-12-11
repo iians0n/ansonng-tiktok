@@ -105,7 +105,7 @@ function createTwoRealDemoRepos(): {
   fs.mkdirSync(path.join(repo1, "src", "sessions"), { recursive: true });
   fs.mkdirSync(path.join(repo2, "src", "dispatch"), { recursive: true });
 
-  // Demo Repo 1: `@atlas/session-vault` (Maya Lin + Claude Code)
+  // Demo Repo 1: `@atlas/session-vault` (Anson Ng + Claude Code)
   fs.writeFileSync(
     path.join(repo1, "package.json"),
     JSON.stringify(
@@ -121,7 +121,7 @@ function createTwoRealDemoRepos(): {
   );
   fs.writeFileSync(
     path.join(repo1, "README.md"),
-    "# Session Vault\nOwned by Maya Lin + Claude Code. Exposes verified regional session residency lookups.\n"
+    "# Session Vault\nOwned by Anson Ng + Claude Code. Exposes verified regional session residency lookups.\n"
   );
   fs.writeFileSync(
     path.join(repo1, "src", "sessions", "store.ts"),
@@ -138,7 +138,7 @@ function createTwoRealDemoRepos(): {
   // Initialize a real git repo + commit on first creation so branch/commit metadata populates naturally.
   if (!fs.existsSync(path.join(repo1, ".git"))) {
     execSync(
-      'git init -b feat/session-region -q && git config user.name "Maya Lin" && git config user.email "maya@atlasnotes.dev" && git add -A && git commit -q -m "feat(sessions): expose tenant_region on session lookup"',
+      'git init -b feat/session-region -q && git config user.name "Anson Ng" && git config user.email "anson@iians0n.dev" && git add -A && git commit -q -m "feat(sessions): expose tenant_region on session lookup"',
       { cwd: repo1 }
     );
   }
@@ -181,7 +181,7 @@ function createTwoRealDemoRepos(): {
   }
 
   return [
-    { repoPath: repo1, owner: "Maya Lin", activeAgent: "Claude Code (MCP)" },
+    { repoPath: repo1, owner: "Anson Ng", activeAgent: "Claude Code (MCP)" },
     { repoPath: repo2, owner: "Devon Brooks", activeAgent: "Codex (MCP)" },
   ];
 }

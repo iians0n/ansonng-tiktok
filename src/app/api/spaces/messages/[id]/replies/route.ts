@@ -141,7 +141,7 @@ export async function POST(
     const authorName =
       typeof body.authorName === "string" && body.authorName.trim()
         ? body.authorName.trim().slice(0, 80)
-        : "Maya Lin";
+        : "Anson Ng";
 
     const reply: ChatReply = {
       id: `crep-${crypto.randomBytes(4).toString("hex")}`,

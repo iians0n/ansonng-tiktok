@@ -441,7 +441,7 @@ export function CliQuickstartModal({
                         type="text"
                         value={owner}
                         onChange={(e) => setOwner(e.target.value)}
-                        placeholder="Maya Lin"
+                        placeholder="Anson Ng"
                         className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
                       />
                     </div>

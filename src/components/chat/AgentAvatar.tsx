@@ -299,7 +299,7 @@ const KNOWN_MENTIONS = [
   "Cursor",
   "Codex",
   "Antigravity",
-  "Maya Lin",
+  "Anson Ng",
   "Priya Nair",
   "Marcus Alvarez",
   "Sora Takahashi",

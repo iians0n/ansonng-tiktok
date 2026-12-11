@@ -90,7 +90,7 @@ import { CliQuickstartModal } from "./CliQuickstartModal";
  * avatar switcher in `SpacesSidebar`).
  */
 const PERSONAS = [
-  { name: "Maya Lin", role: "Auth Lead · Claude Code" },
+  { name: "Anson Ng", role: "Auth Lead · Claude Code" },
   { name: "Priya Nair", role: "Sync Lead · Cursor" },
   { name: "Alex (PM)", role: "PM / Admin" },
   { name: "Marcus Alvarez", role: "Search Lead · Codex" },

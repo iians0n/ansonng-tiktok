@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
     const authorName =
       typeof body.authorName === "string" && body.authorName.trim()
         ? body.authorName.trim().slice(0, 80)
-        : "Maya Lin";
+        : "Anson Ng";
 
     const msg: Omit<ChatMessage, "replies"> = {
       id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
