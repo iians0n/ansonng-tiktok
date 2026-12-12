@@ -2,6 +2,8 @@
 
 [All guides](README.md) · [Previous · request trace](TRACE.md) → **Source map** → [Verification](TESTING_GUIDE.md)
 
+For a source-grounded explanation of why these responsibilities are separated, see [Design decisions](DESIGN_DECISIONS.md).
+
 ## Read one feature first
 
 Start with **“Where did the open question go?”** Keep [the sample trace](TRACE.md) beside you. Open these files in order.

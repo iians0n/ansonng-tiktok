@@ -2,6 +2,10 @@
 
 [All guides](README.md) · [Setup](SETUP.md) · [HTTP contracts](API.md) · [Project overview](../README.md)
 
+The CLI and MCP adapter are clients of the server-owned workspace; see [Design decisions](DESIGN_DECISIONS.md) for the tradeoffs and local file visibility boundary.
+
+To try the CLI without using a personal repository, start a [disposable two-terminal lab](FIELD_TESTS.md#set-up-a-disposable-workspace). Its `mcp-call` shortcut runs the [example stdio client](../examples/call-tool.mjs).
+
 ## Start a local server
 
 Use Node.js 22 and the lockfile install from a disposable checkout. Start the development server in **Terminal 1** and leave it running:
@@ -32,7 +36,7 @@ node ./cli/baton.mjs init "$repo" --url http://127.0.0.1:3000 --plan
 node ./cli/baton.mjs init "$repo" --url http://127.0.0.1:3000 --mode replay --no-agent-files
 ```
 
-This registers the pod and writes `.baton/CURRENT_CONTEXT.md`, `.baton/SKILL.md`, and `.baton/state.json`. It skips agent MCP settings, hooks and instruction files. Omit `--no-agent-files` only when you intend to configure that disposable repository's clients. Setup sends the harvested snapshot to `/api/onboard`; don't use it for private material you are not permitted to send to the server.
+This registers the pod and writes `.baton/CURRENT_CONTEXT.md`, `.baton/SKILL.md`, and `.baton/state.json`. It skips agent MCP settings, hooks and instruction files. The preference is stored in `.baton/state.json`. A plain `connect` respects it on later rule changes and automatic re-registration. Run `init` again without the flag to opt back in. Omit `--no-agent-files` only when you intend to configure that disposable repository's clients. Setup sends the harvested snapshot to `/api/onboard`; don't use it for private material you are not permitted to send to the server.
 
 ## CLI commands
 
@@ -59,7 +63,7 @@ Options supported by the CLI include:
 - `--mode auto|replay|live`, `--live`, `--replay`: select request mode. Onboarding defaults to `auto`; a CLI bridge response explicitly uses `replay` unless `--live`/`--mode live` is supplied.
 - `--live-cli`: request the server's local CLI runner for bridge replies. See the local-runner requirement below.
 - `--once`: one bridge cycle; `--interval <ms>` changes repeat polling interval (minimum 500 ms).
-- `--no-agent-files`: skip agent MCP/hook/instruction integration during `init`; the `.baton` files are still written.
+- `--no-agent-files`: skip editor configuration during `init` or `connect`. Baton still writes `.baton` files. Skipping does not remove integrations that already exist.
 - `--event <name>`: choose lifecycle event for a hook invocation.
 
 ## Files created or updated

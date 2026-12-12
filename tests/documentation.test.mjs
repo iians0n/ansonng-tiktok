@@ -5,7 +5,10 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-const docs = ['README.md','DEMO_SCRIPT.md',...fs.readdirSync(path.join(root, 'docs'))
+const docs = ['README.md','DEMO_SCRIPT.md',
+  ...fs.readdirSync(path.join(root, 'examples'), {recursive:true})
+    .filter(file => file.endsWith('.md') && !file.split(path.sep).some(part => part.startsWith('.') || part === 'node_modules'))
+    .map(file => 'examples/'+file),...fs.readdirSync(path.join(root, 'docs'))
   .filter(file => file.endsWith('.md')).map(file => 'docs/'+file)];
 
 test('Documentation points at existing project files and sections', () => {

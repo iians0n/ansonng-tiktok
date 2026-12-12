@@ -6,12 +6,14 @@ Start at the top if you have never seen Baton. Follow the same question through 
 
 | Level | Question to answer | Guide |
 | --- | --- | --- |
+| Research | Why investigate this problem? What can existing tools do? | [Research](RESEARCH.md) and [requirements](REQUIREMENTS.md) |
 | 1 · Product | Why would I use this? What do I click? | [Reviewer walkthrough](REVIEWER_WALKTHROUGH.md) |
 | 2 · System | Which components own state and which produce views? | [Architecture](ARCHITECTURE.md) |
+| 2 · Design rationale | Why this shape, what alternatives, and what would change at scale? | [Design decisions and interview guide](DESIGN_DECISIONS.md) |
 | 3 · One operation | What changes between an open question and a downloaded answer? | [Request trace](TRACE.md) |
 | 4 · Interfaces | What can a client send? What is safe to retry? | [HTTP routes](API.md) and [CLI and MCP tools](CLI.md) |
 | 5 · Implementation | Where does the behavior live and how can I change it? | [Codebase guide](CODEBASE_GUIDE.md) |
-| 6 · Evidence | How can I reproduce the behavior and its failure cases? | [Testing guide](TESTING_GUIDE.md) |
+| 6 · Evidence | How can I reproduce the behavior and its failure cases? | [Testing guide](TESTING_GUIDE.md) and [hands-on lab](FIELD_TESTS.md) |
 
 **Running it yourself?** Use [Setup and operation](SETUP.md) to choose a temporary example, persistent workspace, optional provider or local checkout. The public `/docs` page inside the app is a quick reference. These files cover implementation details.
 

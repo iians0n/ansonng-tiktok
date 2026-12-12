@@ -4,6 +4,8 @@
 
 This is the [walkthrough](REVIEWER_WALKTHROUGH.md) at implementation level. The example starts on a fresh `npm run demo`. The shell commands and the dashboard perform the same write, so pick one way to answer. Repeating it returns `409`.
 
+The snapshot and compare-before-save steps illustrate the freshness policy described in [Design decisions](DESIGN_DECISIONS.md).
+
 ## What to follow
 
 | Identifier | Concrete sample value | What it identifies |

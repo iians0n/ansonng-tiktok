@@ -2,6 +2,8 @@
 
 [Architecture](./ARCHITECTURE.md) · [CLI and MCP](./CLI.md) · [Project README](../README.md)
 
+For the reasoning behind separate question, task and conversation contracts, see [Design decisions](DESIGN_DECISIONS.md).
+
 Send JSON with `Content-Type: application/json`. Replace each `:id` or `:nodeId` with a URL-encoded identifier. Errors generally return `{ "error": "…" }`. [Follow a complete request](TRACE.md) against the fresh sample, which uses `sync-engine` and `auth-service`. Examples naming `session-vault` and `realtime-notifier` assume you created the two example folders on a persistent server.
 
 When `BATON_ACCESS_TOKEN` is configured, use the browser session or an `Authorization: Bearer <passcode>` header. Protected routes return `401` without valid credentials. Health, login and logout stay reachable. A pod ID selects a record and does not authenticate a person.

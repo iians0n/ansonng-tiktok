@@ -2,6 +2,8 @@
 
 [Start here](README.md) · [Detailed walkthrough](docs/REVIEWER_WALKTHROUGH.md) · [Implementation trace](docs/TRACE.md)
 
+If asked why the app uses separate records and one server-owned workspace, follow up with the [design rationale](docs/DESIGN_DECISIONS.md).
+
 Before presenting, use Node 22, run `npm ci` and `npm run demo`, then open the printed URL. The build is outside the three minutes. Keep the browser on **Context & Handoff**. No sign-in or provider is needed.
 
 | Time | Show | Explain |

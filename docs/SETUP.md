@@ -2,11 +2,14 @@
 
 [All guides](README.md) · [Three-minute demo](../DEMO_SCRIPT.md) · [CLI and MCP](CLI.md) · [Test guide](TESTING_GUIDE.md)
 
+The shared passcode, local execution and checkout visibility limits are explained in [Design decisions](DESIGN_DECISIONS.md).
+
 ## Choose a workspace
 
 | Goal | Command after installation | Data lifetime |
 | --- | --- | --- |
 | Try the five-pod example | `npm run demo` | Fresh temporary DB per run. Ctrl+C shuts down the private server and discards its workspace. |
+| Connect two disposable folders | `npm run lab -- weather` or `npm run lab -- amulet` | Empty temporary DB and copies of the [example services](../examples/README.md). Follow the [field tests](FIELD_TESTS.md) before stopping the lab. |
 | Develop the app | `npm run dev` | Persistent local database. A new one starts with no registered pods. |
 | Run a production build locally | `npm run build` then `npm start` | Same persistent DB as development unless overridden. |
 | Verify the checkout | `npm test` | Builds once. Each integration suite gets a private database and port. |

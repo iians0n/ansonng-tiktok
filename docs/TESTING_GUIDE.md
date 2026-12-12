@@ -2,6 +2,8 @@
 
 [All guides](README.md) · [Source map](CODEBASE_GUIDE.md) · [Setup](SETUP.md)
 
+For why the demo and test seams follow the current architecture, see [Design decisions](DESIGN_DECISIONS.md).
+
 ## Start from a clean checkout
 
 Use Node.js 22. Stop any Next process using this checkout’s `.next` build before rebuilding. These commands install from the lockfile, check TypeScript, create a production build and exercise the server and browser.
@@ -10,6 +12,7 @@ Use Node.js 22. Stop any Next process using this checkout’s `.next` build befo
 npm ci
 npm run typecheck
 npm test
+npm run test:example-units
 npx playwright install chromium
 npm run test:browser
 ```
@@ -32,7 +35,9 @@ After `npm run build`, these commands reuse the current production build. Rebuil
 | `node --test tests/agent-runtime-provider.test.mjs` | [Provider selection and a failure after a committed delegation](../tests/agent-runtime-provider.test.mjs), with a stubbed provider |
 | `node --test tests/cli-reliability.test.mjs` | [CLI preview, config handling, retry, credentials and identity](../tests/cli-reliability.test.mjs) |
 | `node --test tests/auth.test.mjs tests/replay-fallback.test.mjs` | [Passcode and cloud mode](../tests/auth.test.mjs), [offline handoff across restart](../tests/replay-fallback.test.mjs) |
-| `npm run test:browser` | [Chromium walkthrough](../tests/browser.e2e.mjs), including file contents, draft retention, narrow windows and report acceptance |
+| `npm run test:browser` | [Chromium walkthrough](../tests/browser.e2e.mjs), including file contents, draft retention, narrow windows, recovery after an acknowledged write loses its response, report acceptance and both offline apps |
+| `npm run test:example-units` | Weather and Amulet API, web, request builder and conversion tests on temporary ports |
+| `npm run test:examples` | The example units and [both browser journeys](../tests/examples.e2e.mjs) |
 | `npm run test:docs` | Markdown link targets, documented HTTP operations and external tool arguments |
 
 ## What the assertions mean
@@ -57,6 +62,8 @@ After `npm run build`, these commands reuse the current production build. Rebuil
 The provider test stubs requests and counts committed actions. The bridge retry test uses a local fake HTTP service. The browser can deliberately return a 503 to verify draft retention. These tests do not require a paid API key, an authenticated external coding CLI or a production workspace.
 
 ## Manual checks before showing the project
+
+For real local folders and two terminals, follow [the lab instructions and field test results](FIELD_TESTS.md). The [launcher test](../tests/lab.test.mjs) checks the disposable example setup.
 
 1. Follow the [demo script](../DEMO_SCRIPT.md) from a fresh sample. Compare the evidence, human brief and downloaded Q&A. Reopen the same URL before stopping to confirm persistence.
 2. Use a persistent server with a disposable folder. Compare planned paths against the actual file changes. Run setup again and check that unrelated settings survive.

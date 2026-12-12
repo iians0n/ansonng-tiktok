@@ -2,6 +2,8 @@
 
 [All guides](README.md) → **Reviewer walkthrough** → [Architecture](ARCHITECTURE.md)
 
+After the product flow, use [Design decisions](DESIGN_DECISIONS.md) to explain why the records and system boundaries are shaped this way.
+
 A developer is halfway through a cross-service change when another person takes over. The code shows what exists. The incoming person also needs the promises made to other teams, the unsettled questions and the approaches that already failed. Baton keeps those facts attached to the service.
 
 ## Meet the five sample pods
@@ -62,7 +64,7 @@ The starting code already had a dashboard, local CLI, MCP adapter, five-pod scen
 
 ## Verification and AI use
 
-This assessment builds on earlier private Baton work. AI assisted with the import, documentation and verification.
+This assessment builds on earlier private Baton work. AI assisted with the import, code review, implementation, example apps, documentation and verification. See [the engineering workflow](../README.md#how-i-used-ai-in-the-engineering-process) for how the results were checked.
 
 The [testing guide](TESTING_GUIDE.md) distinguishes automated checks from live integration work. A passing sample does not demonstrate a production deployment or a live cross-device agent session.
 

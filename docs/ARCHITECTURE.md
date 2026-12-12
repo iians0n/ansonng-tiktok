@@ -2,6 +2,8 @@
 
 [All guides](README.md) · [Previous · product](REVIEWER_WALKTHROUGH.md) → **Architecture** → [One request in detail](TRACE.md)
 
+For the reasoning, alternatives and interview framing behind these boundaries, see [Design decisions](DESIGN_DECISIONS.md).
+
 ## One workspace, several clients
 
 A Next.js process owns the application logic. A local SQLite database holds the shared records. The dashboard, terminal and editor integrations use the same HTTP routes. Inside the server, a planner can also invoke a smaller set of tools directly. A handoff is a derived view of this state.
