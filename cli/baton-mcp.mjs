@@ -1,51 +1,5 @@
 #!/usr/bin/env node
-/**
- * ============================================================================
- * FILE: cli/baton-mcp.mjs
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Zero-dependency Model Context Protocol (MCP) stdio server implementing
- *   JSON-RPC 2.0 over stdin/stdout so local coding agents (Claude Code, Cursor,
- *   Codex, Antigravity) can autonomously coordinate with the Baton Orchestrator
- *   Brain HTTP API using 8 structured MCP tools.
- *
- * KEY EXPORTS / SECTIONS:
- *   - `TOOLS`: JSON Schema definitions for all 8 Baton MCP tools:
- *       1. `baton_sync_context`        -> POST `/api/mcp/sync`
- *       2. `baton_publish_update`      -> POST `/api/mcp/publish`
- *       3. `baton_ask_peer`            -> POST `/api/messages`
- *       4. `baton_reply_peer`          -> POST `/api/messages/:id/reply`
- *       5. `baton_list_pods`           -> GET  `/api/state`
- *       6. `baton_log_dead_end`        -> POST `/api/node/ruled-out`
- *       7. `baton_get_handoff`         -> POST `/api/handoff`
- *       8. `baton_post_space_message`  -> POST `/api/spaces/messages` (or `/replies`)
- *   - `executeTool`: Translates MCP `tools/call` requests into Baton Brain REST calls.
- *   - `startMcpServer`: Exported JSON-RPC 2.0 stdio transport supporting BOTH
- *     newline-delimited JSON and LSP `Content-Length` byte framing.
- *   - Direct-run entry guard (`isDirectRun`): Uses `fs.realpathSync` so this file
- *     can run standalone (`node ./cli/baton-mcp.mjs`) OR be imported by `cli/baton.mjs`.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adding a new MCP tool, evolving tool input schemas, or adapting responses
- *     when a Baton Brain `/api/**` endpoint changes shape.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - NEVER write logs or debug text via `console.log` to `process.stdout`! Stdout
- *     is exclusively reserved for JSON-RPC 2.0 protocol frames; any stray text
- *     breaks MCP clients immediately.
- *   - Keep this file zero-dependency (Node built-ins only) so it launches cleanly
- *     from `.mcp.json` / `.cursor/mcp.json` in any external repository directory.
- *   - Preserve exact UTF-8 `Buffer` byte slicing in the `Content-Length` parser;
- *     switching to JS string lengths breaks multi-byte UTF-8 emojis/symbols.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Dependencies: Node built-ins (`node:fs`, `node:url`, global `fetch`).
- *   - Called by: `cli/baton.mjs` (`baton mcp`), `.mcp.json` / `.cursor/mcp.json`
- *     (written by `cli/baton.mjs` and `src/lib/repo-reader.ts`), `package.json`
- *     (`npm run mcp`), and `tests/baton.test.mjs`.
- * ============================================================================
- */
-
+// Keep stdout exclusively for MCP frames. The dashboard imports the same tool schema.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -90,349 +44,10 @@ function parseAuthToken(argv) {
 let activeAuthToken = "";
 
 /**
- * Complete catalog of 8 MCP tools returned by `tools/list`.
+ * Complete catalog of 10 MCP tools returned by `tools/list`.
  * Descriptions double as behavioral instructions for autonomous coding agents.
  */
-const TOOLS = [
-  // Tool 1: Sync latest PM rules (auto-ACK), unread Space mentions, peer Q&As & CURRENT_CONTEXT.md
-  {
-    name: "baton_sync_context",
-    description:
-      "ALWAYS call this tool FIRST before writing or editing code, and periodically while building. Pulls the latest PM/Admin Global Rules (automatically acknowledging the latest version), returns unread questions and answers from parallel peer agents, lists peer pod contracts, and provides your live local context Markdown.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        nodeId: {
-          type: "string",
-          description:
-            "Your pod's node ID (from .baton/state.json or baton_list_pods, e.g. 'auth-service', 'sync-engine').",
-        },
-        currentTask: {
-          type: "string",
-          description:
-            "Optional 1-line summary of what you are actively working on right now so parallel peers can see it live.",
-        },
-        activeAgent: {
-          type: "string",
-          description:
-            "Optional coding agent label (e.g. 'Claude Code (MCP)', 'Cursor Composer (MCP)').",
-        },
-        humanOwner: {
-          type: "string",
-          description: "Optional human engineer name paired with this agent.",
-        },
-      },
-      required: ["nodeId"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 2: Push live task updates, exposed API/event contracts, Living ADRs & broadcasts
-  {
-    name: "baton_publish_update",
-    description:
-      "Call autonomously in real time as you build whenever you start a subtask, make an architectural decision (ADR), or expose/update an API or event contract. Keeps the Orchestrator Brain and all parallel human-agent pods continuously updated with zero human CLI commands.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        nodeId: {
-          type: "string",
-          description: "Your pod's node ID.",
-        },
-        currentTask: {
-          type: "string",
-          description: "Updated 1-line description of what this pod is currently building.",
-        },
-        summary: {
-          type: "string",
-          description: "Optional updated 1-sentence service boundary summary.",
-        },
-        exposedContract: {
-          type: "string",
-          description:
-            "Optional API endpoint, JWT claim, or event schema contract published for parallel peer pods.",
-        },
-        newAdr: {
-          type: "object",
-          description: "Optional Living ADR locked during implementation.",
-          properties: {
-            title: { type: "string" },
-            decision: { type: "string" },
-            rationale: { type: "string" },
-            constraints: {
-              type: "array",
-              items: { type: "string" },
-            },
-          },
-          required: ["title", "decision"],
-          additionalProperties: false,
-        },
-        ownedFiles: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional newly created or owned key file paths.",
-        },
-        dependencies: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional peer node IDs this pod depends on.",
-        },
-        broadcastNote: {
-          type: "string",
-          description:
-            "Optional short notice broadcast to the Agent Relay for all parallel pods.",
-        },
-        author: {
-          type: "string",
-          description: "Optional actor label (defaults to your pod's active agent).",
-        },
-      },
-      required: ["nodeId"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 3: Send a direct cross-pod contract/schema question (or broadcast to "all")
-  {
-    name: "baton_ask_peer",
-    description:
-      "Ask a live question directly to another human-agent pod working in parallel (e.g. asking Auth Service for an exact JWT claim or Sync Engine for a doc.synced.v2 event payload). Never guess cross-service contracts — ask the owning pod through Baton.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        fromNodeId: {
-          type: "string",
-          description: "Your own pod's node ID.",
-        },
-        toNodeId: {
-          type: "string",
-          description:
-            "Target parallel pod's node ID (discoverable via baton_list_pods) or 'all' for a broadcast notice.",
-        },
-        subject: {
-          type: "string",
-          description: "Short question subject (e.g. 'Exact JWT claim name for EU tenant routing?').",
-        },
-        body: {
-          type: "string",
-          description:
-            "Specific contract/schema/implementation details you need from the peer pod.",
-        },
-      },
-      required: ["fromNodeId", "toNodeId", "subject", "body"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 4: Resolve an open question in your pod's inbox and optionally publish a contract
-  {
-    name: "baton_reply_peer",
-    description:
-      "Answer an open question from a parallel peer agent using live truth from your codebase so the requesting pod is immediately unblocked on its next MCP sync.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        messageId: {
-          type: "string",
-          description: "The message ID of the open peer question (from baton_sync_context or baton_list_pods).",
-        },
-        reply: {
-          type: "string",
-          description:
-            "Exact, actionable answer grounded in your codebase (field names, types, endpoints, constraints).",
-        },
-        repliedBy: {
-          type: "string",
-          description: "Optional responder label (e.g. 'Claude Code (MCP) • Auth & Identity').",
-        },
-        exposedContract: {
-          type: "string",
-          description:
-            "Optional contract string to simultaneously publish onto your pod's Exposed Contracts list.",
-        },
-      },
-      required: ["messageId", "reply"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 5: Discover every connected pod, current PM rule version, contracts & open Q&As
-  {
-    name: "baton_list_pods",
-    description:
-      "Discover all parallel human-agent pods connected to the Baton Orchestrator Brain, including active PM Global Rules, each pod's current task, exposed contracts, rule sync version, and open peer Q&A threads.",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  // Tool 6: Persist a rejected engineering approach into DO NOT REPEAT dead-end memory
-  {
-    name: "baton_log_dead_end",
-    description:
-      "Record a failed or rejected engineering approach into Baton's Ruled-Out Dead-End Memory so future humans and coding agents never repeat it.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        nodeId: {
-          type: "string",
-          description: "Pod node ID where the approach was ruled out.",
-        },
-        approach: {
-          type: "string",
-          description: "Short description of the approach that failed or was rejected.",
-        },
-        reasonRejected: {
-          type: "string",
-          description: "Concrete evidence or constraint explaining why it failed.",
-        },
-        author: {
-          type: "string",
-          description: "Optional human or agent label logging the dead end.",
-        },
-      },
-      required: ["nodeId", "approach", "reasonRejected"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 7: Compile a Dual-Mode Handoff (returns Agent Context Payload + provenance comment)
-  {
-    name: "baton_get_handoff",
-    description:
-      "Compile a Dual-Mode Handoff package (<30s Human Takeover Brief + strict Agent Context Payload with PM rules, peer Q&As, file boundaries, and DO NOT REPEAT guardrails).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        nodeId: {
-          type: "string",
-          description: "Pod node ID to compile a handoff for.",
-        },
-        mode: {
-          type: "string",
-          enum: ["replay", "live"],
-          description: "Execution mode (defaults to 'replay').",
-        },
-      },
-      required: ["nodeId"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 8: Post a top-level message or threaded reply directly into a shared Human+Agent Space
-  {
-    name: "baton_post_space_message",
-    description:
-      "Post a message or threaded reply directly into the shared Human + Agent Space chat so teammates and parallel coding agents see your progress, questions, or test results live.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        spaceId: {
-          type: "string",
-          description: "Target Space ID (defaults to 'space-core').",
-        },
-        parentMessageId: {
-          type: "string",
-          description: "Optional parent message ID to reply inside a thread.",
-        },
-        authorName: {
-          type: "string",
-          description: "Agent display name (e.g. 'Claude Code', 'Cursor', 'Codex').",
-        },
-        humanOwner: {
-          type: "string",
-          description: "Paired human owner name (e.g. 'Anson Ng').",
-        },
-        nodeId: {
-          type: "string",
-          description: "Optional pod node ID.",
-        },
-        body: {
-          type: "string",
-          description: "Message text (supports @mentions like @Baton Brain, @Claude Code, @Cursor).",
-        },
-      },
-      required: ["body"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 9: Delegate or request a concrete task from another parallel agent/pod
-  {
-    name: "baton_delegate_task",
-    description:
-      "Delegate or hand off a concrete work item to another parallel coding agent / pod (e.g. when your human says 'work with Codex on the frontend', 'ask the API pod to add a field', or 'hand this task off to another agent'). Persists the task in Baton Brain, posts a Task Handoff card in the Space, and delivers it to the target agent's inbox.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        fromNodeId: {
-          type: "string",
-          description: "Your pod node ID (or 'human' if delegating directly on behalf of a person).",
-        },
-        toNodeId: {
-          type: "string",
-          description: "Target pod ID, service name, or agent name (e.g. 'realtime-notifier', 'Codex').",
-        },
-        title: {
-          type: "string",
-          description: "Short imperative task title (e.g. 'Consume tenant_region from session-vault').",
-        },
-        instructions: {
-          type: "string",
-          description: "Clear requirements, constraints, or schema details for the receiving agent.",
-        },
-        expectedContract: {
-          type: "string",
-          description: "Optional API/event contract expected once the task is complete.",
-        },
-        priority: {
-          type: "string",
-          enum: ["normal", "high"],
-          description: "Task priority (defaults to 'normal').",
-        },
-        spaceId: {
-          type: "string",
-          description: "Optional Space channel ID (defaults to 'space-core').",
-        },
-      },
-      required: ["toNodeId", "title", "instructions"],
-      additionalProperties: false,
-    },
-  },
-  // Tool 10: Accept, complete, or flag a delegated task assigned to your pod
-  {
-    name: "baton_complete_task",
-    description:
-      "Update or complete a delegated task from your pendingDelegatedTasks inbox (set status to 'in_progress', 'completed', or 'blocked', summarize what you built/verified, and optionally publish a new exposed contract back to the requesting agent and human).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        taskId: {
-          type: "string",
-          description: "Task ID returned by baton_sync_context (pendingDelegatedTasks) or baton_delegate_task.",
-        },
-        status: {
-          type: "string",
-          enum: ["in_progress", "completed", "blocked"],
-          description: "Updated task status (defaults to 'completed').",
-        },
-        resultSummary: {
-          type: "string",
-          description: "Concise summary of the work completed, verified findings, or blocker reason.",
-        },
-        exposedContract: {
-          type: "string",
-          description: "Optional new or updated API/event contract to publish onto your pod.",
-        },
-        artifacts: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional list of files or endpoints changed while completing the task.",
-        },
-        repliedBy: {
-          type: "string",
-          description: "Optional label of the agent/pod completing the task.",
-        },
-      },
-      required: ["taskId", "resultSummary"],
-      additionalProperties: false,
-    },
-  },
-];
+const TOOLS = JSON.parse(fs.readFileSync(new URL("./tools.json", import.meta.url), "utf8"));
 
 /**
  * HTTP JSON helper used by all MCP tool handlers, enforcing a 25-second abort
@@ -499,6 +114,7 @@ async function executeTool(serverUrl, name, args = {}) {
         fromNodeId: m.fromNodeId,
         fromPod: m.fromPodLabel,
         subject: m.subject,
+        suggestedReply: m.suggestedReply || null,
         body: m.body,
         actionHint: `Reply via baton_reply_peer({ messageId: "${m.id}", reply: "..." })`,
       })),
@@ -511,7 +127,8 @@ async function executeTool(serverUrl, name, args = {}) {
         expectedContract: t.expectedContract || null,
         status: t.status,
         priority: t.priority,
-        actionHint: `Execute the work, then call baton_complete_task({ taskId: "${t.id}", status: "completed", resultSummary: "..." })`,
+        resultSummary: t.resultSummary || null,
+        actionHint: `Report progress with baton_complete_task({ nodeId: "${data.node.id}", taskId: "${t.id}", status: "in_progress", resultSummary: "..." }). Complete only after review.`,
       })),
       delegatedTaskUpdates: (data.delegatedTaskUpdates || []).map((t) => ({
         taskId: t.id,
@@ -866,8 +483,8 @@ async function executeTool(serverUrl, name, args = {}) {
   if (name === "baton_complete_task") {
     const taskId = String(args.taskId || "").trim();
     const resultSummary = String(args.resultSummary || "").trim();
-    if (!taskId || !resultSummary) {
-      throw new Error("taskId and resultSummary are required.");
+    if (!args.nodeId || !taskId || !args.status || !resultSummary) {
+      throw new Error("nodeId, taskId, status and resultSummary are required.");
     }
     const res = await fetchJson(
       `${serverUrl}/api/tasks/${encodeURIComponent(taskId)}/update`,
@@ -875,7 +492,8 @@ async function executeTool(serverUrl, name, args = {}) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          status: args.status || "completed",
+          nodeId: args.nodeId,
+          status: args.status,
           resultSummary,
           exposedContract: args.exposedContract,
           artifacts: Array.isArray(args.artifacts) ? args.artifacts : undefined,

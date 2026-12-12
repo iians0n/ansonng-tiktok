@@ -1,82 +1,69 @@
 # Baton
 
-**Hand off a coding task without making the next person reread the thread.** Baton keeps the open question, the files a team owns and the approaches it already ruled out together. A **pod** is one developer, their coding agent and the part of the codebase they own.
+**Pick up another developer’s work without reconstructing the entire conversation.** Baton keeps a team’s open questions, agreements, rejected approaches and assigned work in one workspace. From that state it produces a short brief for a person and a Markdown handoff for their coding agent.
 
-[Run the sample](#quick-start) · [Trace the code](#architecture) · [Three-minute demo](DEMO_SCRIPT.md) · [File index](docs/CODEBASE_GUIDE.md)
+[Try it](#run-the-sample) · [Follow one question](docs/REVIEWER_WALKTHROUGH.md) · [See the architecture](docs/ARCHITECTURE.md) · [Find the code](docs/CODEBASE_GUIDE.md) · [All guides](docs/README.md)
 
-## The problem
+## Start with the problem
 
-Telemetry is about to consume a document sync event. Auth calls the region `tenant_region` in its token. Does the event use that spelling too? Is its revision a number or a string?
+Telemetry is about to ingest a document update. Auth calls the region `tenant_region` in a token. Does the event use the same name? Will the revision arrive as a string or an integer? The engineer who was working on this just handed over.
 
-In Baton's sample, the **Realtime Sync Engine** team publishes a field list, but Telemetry still needs a type confirmed. A teammate taking over sees the unanswered question first. Their agent gets the same next step, the event publisher's path and the reason a previous merge strategy lost edits. Git still holds the code.
+Baton puts the unanswered question in front of the next owner. They can inspect the producer’s schema, reply once, and give their agent the answer alongside the files it owns and the approaches the team already rejected.
 
-## Quick start
+## Run the sample
 
-Use a fresh clone with no local environment files, Git, Node.js 22 with npm and a Bash or Zsh shell. You need access to this private repo. The sample needs no model key or global CLI.
+Use **Node.js 22** and npm on macOS or Linux. Start in the checkout root. If you received a source archive, extract it first. For GitHub access, clone `https://github.com/iians0n/ansonng-tiktok.git` and check out the revision you want to evaluate.
 
 ```sh
-git clone https://github.com/iians0n/ansonng-tiktok.git
-cd ansonng-tiktok
 npm ci
-(
-  unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY BATON_ACCESS_TOKEN
-  export BATON_DB_PATH="$(mktemp -d)/baton.db"
-  npm run build && npm start -- --hostname 127.0.0.1 --port 3000
-)
+npm run demo
 ```
 
-> **Use only the new workspace above.** Loading a sample or resetting replaces its data. Skip **Try with 2 Real Local Repos**: that separate option writes to a fixed `/tmp/baton-demo` folder. Leave **Local CLI** off.
+Open the **URL printed in the terminal**. Its port changes on each run. The command builds the app, starts a loopback server and opens a temporary SQLite workspace with five sample pods. The URL goes directly to **Realtime Sync Engine → Context & Handoff**. No API key, agent installation, repository connection or manual reset is needed. Press **Ctrl+C** to stop and discard the sample. Installation can require network access. Sample answers use local data.
 
-1. Open the [dashboard](http://127.0.0.1:3000/dashboard). In **General**, choose **Load 5-Pod Sample**. The channel becomes **Core & Auth**.
-2. Open **Context & Handoff** and select **Realtime Sync Engine**. With **Local Synthesis** selected, the handoff compiles automatically.
-3. In **Human Brief (<30s)**, find **Immediate Next Step**. Telemetry asks: “Does `doc.synced.v2` include `tenantRegion` and integer `revisionNum`?”
-4. Switch to **Agent Context Payload**. Look for `services/sync/src/events/doc-publisher.ts` and the same question. **Download Markdown** saves `baton-handoff-sync-engine-v4.md` on the unchanged sample.
+1. Find **Needs your answer**. Open **View sample schema evidence** and check the [sample contract](data/doc.synced.v2.schema.json).
+2. Reply once, for example “In the sample producer schema, `tenantRegion` is a top-level string and `revisionNum` is an integer.” Click **Reply to question**.
+3. Switch to **Agent Context Payload**. The answer should appear in recent Q&A. The immediate task should no longer ask you to resolve it. Download the Markdown to inspect what the next agent gets.
 
-The field list is a recorded contract, not a type check. The publisher path belongs to the sample project. This path uses sample data and local logic, not an external coding agent. **Recompile** after a dependency changes: the [cached handoff](docs/ARCHITECTURE.md#3-one-snapshot-two-kinds-of-handoff) can still show an old contract. Stop the server with Ctrl+C when finished.
+![The Sync Engine question, sample producer schema and reply controls in the Baton dashboard](docs/sample.png)
 
-[Setup help](docs/SETUP.md) · [Try a two-pod delegation](docs/REVIEWER_WALKTHROUGH.md#start-with-the-offline-path)
+**What this proves.** The example exercises real routing, persistence and handoff code. The repositories, people’s dialogue and producer schema are examples. The sample does not run five external agents, verify deployed code or execute the consumer’s tests. For a real folder, follow [persistent setup](docs/SETUP.md) and review the [planned file changes](docs/CLI.md) first.
 
-## Architecture
+## How it fits together
 
-The dashboard, CLI and external agents all use the same HTTP API. The API owns the workspace. For the sample, the API reads SQLite, asks the compiler for both formats and stores the result.
+A **pod** pairs an owner and coding agent with a service or repository. A **Space** holds conversation. A **peer question** has one recipient and one recorded answer. A **task** has an assignee and a lifecycle. Asking about a task leaves its status alone. A generated report still needs review.
 
 ```mermaid
-flowchart TD
-  Browser["Browser"] <-->|"HTTP"| API["Next.js routes"]
-  Terminal["CLI or hook"] <-->|"HTTP"| API
-  Agent["External agent"] <-->|"stdio"| Bridge["MCP bridge"]
-  Bridge <-->|"HTTP"| API
-  API <-->|"Read and write state"| Store[("SQLite workspace")]
-  API <-->|"Request and package"| Handoff["Handoff compiler"]
-  API -->|"Run a turn"| Runtime["Agent runtime"]
-  Runtime <--> Store
-  API --> Repo["Server-visible repo"]
-  Runtime --> Repo
-  Runtime -.-> Model["Optional model API"]
-  Handoff -.-> Model
-  Runtime -.-> Local["Optional local CLI"]
+flowchart LR
+  UI[Dashboard] --> HTTP[Next.js routes]
+  CLI[Terminal] --> HTTP
+  Agent[Coding agent] --> MCP[Local MCP adapter]
+  MCP --> HTTP
+  HTTP <--> DB[(SQLite workspace)]
+  DB --> Read[One handoff snapshot]
+  Read --> Human[Human brief]
+  Read --> Markdown[Agent Markdown]
 ```
 
-- **Read a handoff.** [The context tab](src/components/chat/ContextHandoffTab.tsx) requests a package. [The route](src/app/api/handoff/route.ts) reads workspace state, checks the cache and calls [the compiler](src/lib/llm.ts) on a miss. The route saves both formats together in [SQLite](src/lib/db.ts).
-- **Delegate work.** [The dashboard](src/components/BatonApp.tsx) saves the message before requesting a reply. [The runtime](src/lib/agent-runtime.ts) can assign a task; [the response route](src/app/api/spaces/agent-respond/route.ts) can run one more round of peer replies. A completed task records a report, not a verified patch.
-- **Connect an agent.** A client can launch the [Model Context Protocol (MCP) bridge](cli/baton-mcp.mjs) to use ten tools over standard input and output. The dashboard's own turns use [eight in-process tools](docs/ARCHITECTURE.md#which-tools-run-where), not a second MCP process.
+The handoff compiler uses the same state for both outputs. Rules, task IDs, pending questions and file boundaries come from the database. Optional live mode can summarize the goal. Git remains the source for code changes. See [design decisions and limits](docs/ARCHITECTURE.md) for why the app uses a single SQLite workspace, conditional polling and revisioned handoffs.
 
-[Follow the sequence diagrams](docs/ARCHITECTURE.md) · [Find every source file](docs/CODEBASE_GUIDE.md)
+## Choose how far to go
 
-## Connect a disposable local repo
+| What you want to do | Start here |
+| --- | --- |
+| Present a short demo | [Three-minute script](DEMO_SCRIPT.md) |
+| Understand the terms and the before/after | [Reviewer walkthrough](docs/REVIEWER_WALKTHROUGH.md) |
+| See each read, write and cache decision | [Architecture](docs/ARCHITECTURE.md) → [request trace](docs/TRACE.md) |
+| Run a lasting workspace or diagnose startup | [Setup and operation](docs/SETUP.md) |
+| Connect one repo, configure hooks, or call a tool | [CLI and MCP](docs/CLI.md) |
+| Inspect payloads and failure responses | [HTTP reference](docs/API.md) |
+| Change the implementation | [Source map](docs/CODEBASE_GUIDE.md) → [test guide](docs/TESTING_GUIDE.md) |
 
-Preview what the [CLI](cli/baton.mjs) would send. Replace the path with a test folder. This command prints a snapshot without registering a pod or writing configuration. The output can include local paths, file excerpts and commit messages. Keep it private.
+## Verify a checkout
 
 ```sh
-npm run baton -- init /path/to/test-folder --agent Codex --mode replay --dry-run
+npm run typecheck
+npm test
 ```
 
-[Register two disposable folders](docs/SETUP.md#b-connect-two-disposable-repo-folders) or [connect an external agent](docs/SETUP.md#c-connect-an-actual-agent-if-you-want-a-live-run) only when you want those changes.
-
-## Verify
-
-After the build, run `npm run typecheck`. For regression tests, [read the isolation steps first](docs/TESTING_GUIDE.md). Two suites write to the same fixed demo folders even with different databases. Run them serially in a disposable environment, never alongside a demo.
-
-## Deployment boundary
-
-Keep local trials on loopback. A remote host needs HTTPS, a shared access token and persistent storage. A persona is not a user account, and a repo path does not give a remote server access to a laptop. See [state and deployment](docs/ARCHITECTURE.md#state-and-deployment).
+`npm test` builds the production app and starts private servers for the regression suites. For the browser test, run `npx playwright install chromium` once and then `npm run test:browser` after a build. Stop the demo before rebuilding in the same checkout. See the [test guide](docs/TESTING_GUIDE.md) for smaller suites, CI and what still needs manual verification.

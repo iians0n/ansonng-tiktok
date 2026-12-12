@@ -1,50 +1,3 @@
-/**
- * ============================================================================
- * FILE: src/app/api/spaces/messages/[id]/replies/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Space thread-reply endpoint. Appends a `ChatReply` beneath an existing
- *   parent `ChatMessage` (used both by humans in the Thread Drawer UI and by
- *   coding agents answering `unreadSpaceMentions` via `baton_post_space_message`).
- *   When a human thread reply explicitly mentions `@Baton Brain`, automatically
- *   synthesizes and persists a grounded Baton Brain follow-up reply in the same
- *   thread inside one atomic SQLite transaction.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `POST /api/spaces/messages/[id]/replies`:
- *     - Path param: `id` (URL-encoded parent `ChatMessage.id`).
- *     - Request JSON: `{ body: string, authorType?: "human" | "agent" | "brain" | "system",
- *       authorName?: string, authorRole?: string, agentKind?: string,
- *       nodeId?: string, mcpTool?: string }`.
- *     - Response `200`: `{ reply: ChatReply, autoReplies: ChatReply[] }`.
- *     - Response `400`: empty parent `id`, invalid JSON, or missing `body`.
- *     - Response `404`: parent `ChatMessage` not found.
- *     - Response `500`: unexpected LLM or DB error.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Changing thread reply validation caps, `@Baton Brain` thread auto-reply
- *     behavior, or thread reply attribution metadata.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Posting top-level Space messages — use `src/app/api/spaces/messages/route.ts`.
- *   - Triggering an on-demand pod agent reply inside a thread — use
- *     `src/app/api/spaces/agent-respond/route.ts`.
- *   - Answering cross-pod `PeerMessage` inbox questions — use
- *     `src/app/api/messages/[id]/reply/route.ts`.
- *   - Critical invariant: keep `authorType === "human"` on the `@baton brain`
- *     auto-reply trigger so agent/brain replies cannot self-trigger loops.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `src/components/BatonApp.tsx` (Thread Drawer reply composer)
- *     and `cli/baton-mcp.mjs` (`baton_post_space_message` when `parentMessageId`
- *     is provided).
- *   - Depends on `src/lib/db.ts` (`getChatMessage`, `getGlobalContext`,
- *     `listDomainNodes`, `listPeerMessages`, `detectLlmStatus`,
- *     `runInTransaction`, `saveChatReply`) and `generateGroundedBrainReply`
- *     from `src/lib/llm.ts`.
- * ============================================================================
- */
-
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -52,7 +5,7 @@ import {
   getChatMessage,
   getGlobalContext,
   listDomainNodes,
-  listPeerMessages,
+  listOpenQuestions,
   runInTransaction,
   saveChatReply,
 } from "@/lib/db";
@@ -112,6 +65,7 @@ export async function POST(
       nodeId?: unknown;
       body?: unknown;
       mcpTool?: unknown;
+      mode?: unknown;
     };
     try {
       body = (await req.json()) as typeof body;
@@ -178,8 +132,11 @@ export async function POST(
     if (authorType === "human" && text.toLowerCase().includes("@baton brain")) {
       const ctx = getGlobalContext();
       const nodes = listDomainNodes();
-      const openMsgs = listPeerMessages(50).filter((m) => m.status === "open");
-      const mode: ExecutionMode = detectLlmStatus().configured ? "live" : "replay";
+      const openMsgs = listOpenQuestions();
+      const mode: ExecutionMode = body.mode === "live" ? "live" : "replay";
+      if (mode === "live" && !detectLlmStatus().configured) {
+        return NextResponse.json({error:"No live provider configured."}, {status:400});
+      }
       const generated = await generateGroundedBrainReply(
         `${parent.body}\nThread follow-up: ${text}`,
         ctx,
@@ -194,6 +151,7 @@ export async function POST(
         authorName: "Baton Brain",
         agentKind: "brain",
         body: generated.reply,
+        traceLabel: generated.traceLabel,
         mcpTool: "baton_sync_context",
         // +50ms timestamp offset guarantees deterministic ordering after the human reply.
         createdAt: new Date(Date.now() + 50).toISOString(),

@@ -1,32 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const CLI_SCRIPT = path.join(ROOT_DIR, "cli", "baton.mjs");
 const MCP_SCRIPT = path.join(ROOT_DIR, "cli", "baton-mcp.mjs");
-const TEST_PORT = 3202;
-const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
-
-let serverProc = null;
-let tempDir = null;
-
-async function waitForServer(url, timeoutMs = 25000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${url}/api/health`);
-      if (res.ok) return;
-    } catch {
-      // retry
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`Collaboration test server at ${url} did not start in time`);
-}
+import { startWorkspace } from '../scripts/workspace.mjs';
+let BASE_URL, workspace, tempDir;
 
 function runMcpSession(requests, extraArgs = []) {
   return new Promise((resolve, reject) => {
@@ -75,19 +57,9 @@ function runMcpSession(requests, extraArgs = []) {
 
 describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () => {
   before(async () => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-collab-test-"));
-    const dbPath = path.join(tempDir, "baton-collab.db");
-    const nextBin = path.join(ROOT_DIR, "node_modules", ".bin", "next");
-
-    serverProc = spawn(nextBin, ["start", "-H", "127.0.0.1", "-p", String(TEST_PORT)], {
-      cwd: ROOT_DIR,
-      env: { ...process.env, BATON_DB_PATH: dbPath },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    await waitForServer(BASE_URL);
-
-    // Connect 2 real demo repos (session-vault with Claude Code + realtime-notifier with Codex)
+    workspace = await startWorkspace();
+    BASE_URL = workspace.origin;
+    tempDir = workspace.dir;
     const conn = await fetch(`${BASE_URL}/api/repos/connect`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -96,15 +68,7 @@ describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () =
     assert.equal(conn.status, 200);
   });
 
-  after(async () => {
-    if (serverProc && !serverProc.killed) {
-      serverProc.kill("SIGTERM");
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    if (tempDir && fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
+  after(async () => { await workspace?.close(); });
 
   test("Plain-English delegation triggers Agent A MCP tools (baton_delegate_task) AND auto-wakes Peer Agent B (baton_complete_task) with persisted traces", async () => {
     // 1. Human posts plain-English delegation message in #General
@@ -142,21 +106,21 @@ describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () =
     assert.equal(data.delegatedTasks.length, 1);
     assert.equal(data.delegatedTasks[0].toNodeId, "realtime-notifier");
 
-    // Verify Hop-2 automatically woke Agent B (Codex on realtime-notifier) and completed the task
+    // Verify Hop-2 automatically woke Agent B (Codex on realtime-notifier) and drafted a report
     assert.equal(data.peerFollowUps.length, 1);
     assert.equal(data.peerFollowUps[0].nodeId, "realtime-notifier");
     const toolNamesB = (data.peerFollowUps[0].toolCalls || []).map((t) => t.tool);
     assert.ok(toolNamesB.includes("baton_sync_context"));
     assert.ok(toolNamesB.includes("baton_complete_task"));
 
-    // Verify full persistence in GET /api/state (tasks completed + thread has BOTH agent replies with toolCalls)
+    // Verify full persistence in GET /api/state (report retained + thread has BOTH agent replies with toolCalls)
     const stateRes = await fetch(`${BASE_URL}/api/state`);
     const state = await stateRes.json();
     const persistedTask = state.tasks.find(
       (t) => t.id === data.delegatedTasks[0].id
     );
     assert.ok(persistedTask, "Delegated task must be persisted in state.tasks");
-    assert.equal(persistedTask.status, "completed");
+    assert.equal(persistedTask.status, "in_progress");
     assert.ok(persistedTask.resultSummary && persistedTask.resultSummary.length > 10);
 
     const hydratedParent = state.chatMessages.find((m) => m.id === message.id);
@@ -224,7 +188,7 @@ describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () =
     assert.ok(taskId);
 
     // Now Peer Pod B calls baton_sync_context -> sees pendingDelegatedTasks -> calls baton_complete_task
-    const [syncRes, completeRes] = await runMcpSession([
+    const [syncRes, progressRes, completeRes] = await runMcpSession([
       {
         jsonrpc: "2.0",
         id: 10,
@@ -241,6 +205,21 @@ describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () =
         params: {
           name: "baton_complete_task",
           arguments: {
+            nodeId: "realtime-notifier",
+            taskId,
+            status: "in_progress",
+            resultSummary: "Started reviewing the tenant header requirements.",
+          },
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "baton_complete_task",
+          arguments: {
+            nodeId: "realtime-notifier",
             taskId,
             status: "completed",
             resultSummary: "Validated x-tenant-region in dispatch/notify.ts and added unit guard.",
@@ -252,6 +231,9 @@ describe("Baton Autonomous Tool-Calling & 2-Hop Agent Collaboration Suite", () =
 
     const syncText = syncRes.result.content[0].text;
     assert.ok(syncText.includes(taskId), "Peer sync must surface pendingDelegatedTasks");
+    const progressPayload = JSON.parse(progressRes.result.content[0].text);
+    assert.equal(progressPayload.status, "TASK_UPDATED");
+    assert.equal(progressPayload.taskStatus, "in_progress");
     const completePayload = JSON.parse(completeRes.result.content[0].text);
     assert.equal(completePayload.status, "TASK_UPDATED");
     assert.equal(completePayload.taskStatus, "completed");

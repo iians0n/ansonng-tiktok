@@ -1,57 +1,69 @@
-# Reviewer walkthrough
+# 1 · What happens when someone takes over?
 
-[Run the sample](SETUP.md#a-run-the-offline-reviewer-demo) · [Present it in three minutes](../DEMO_SCRIPT.md) · [Trace the system](ARCHITECTURE.md)
+[All guides](README.md) → **Reviewer walkthrough** → [Architecture](ARCHITECTURE.md)
 
-## Explain the problem first
+A developer is halfway through a cross-service change when another person takes over. The code shows what exists. The incoming person also needs the promises made to other teams, the unsettled questions and the approaches that already failed. Baton keeps those facts attached to the service.
 
-A field list can be correct yet leave a teammate blocked. In the sample, Auth's JWT claim is `tenant_region`. The Sync event lists `tenantRegion` and `revisionNum`, but Telemetry needs to know whether that revision is an integer. A useful handoff should preserve the distinction between a published name and an unanswered question.
+## Meet the five sample pods
 
-## Start with the offline path
+Each row represents one owner, their coding agent and the part of Atlas Open Notes they work on. The sample uses stable IDs so two people can use the same agent without sharing an inbox.
 
-Use the [fresh sample workspace](SETUP.md#a-run-the-offline-reviewer-demo) only. Loading the sample replaces the active workspace. No disk-repo setup is needed.
+| Pod | What it owns | Why it matters here |
+| --- | --- | --- |
+| Edge API Gateway · `api-gateway` | Incoming requests | Routes calls to services. |
+| Auth & Identity Service · `auth-service` | Tokens and identity | Its token contains a `tenant_region` claim. |
+| **Realtime Sync Engine · `sync-engine`** | Collaborative document changes | Produces the `doc.synced.v2` event. This is the pod you take over. |
+| Search & Vector Indexer · `search-indexer` | Searchable document versions | Needs an ordered revision and a way to recognize duplicate writes. |
+| Event & Trace Telemetry · `telemetry-pipeline` | Event consumption | Asks Sync Engine about the event’s region field and revision type. |
 
-1. **Read first.** Open **Context & Handoff → Realtime Sync Engine** with **Local Synthesis**. In **Human Brief (<30s)**, match the event contract to Telemetry's open question under **Immediate Next Step**. Under **DO NOT REPEAT**, look for the failed last-write-wins strategy.
-2. **Compare formats.** Switch to **Agent Context Payload**. It names `services/sync/src/events/doc-publisher.ts` and tells the next agent to sync context before replying. The path is sample data. Download the Markdown to inspect both the question and the file scope together.
-3. **Create a distinct task.** In **Core & Auth → Messages**, enable **Auto-reply @agents**, leave **Local CLI** off and post:
+A token claim and an event field can describe the same information using different names. A list of fields also leaves their types unspecified. A useful handoff preserves that uncertainty until someone resolves it.
 
-   ```text
-   @auth-service delegate the tenant_region validation check to @sync-engine
-   ```
+## Follow the question
 
-4. **Verify the relay.** The thread should have two replies. The Auth turn delegates; the Sync turn reports completion. The tool names appear beneath the replies. This separate token-validation task does not, by itself, answer the event-schema question.
-5. **Check the saved state.** Refresh and reopen the thread. For more detail, inspect the local [state response](http://127.0.0.1:3000/api/state) or the browser's Network panel. Keep the JSON private: a connected workspace can include local paths and project context.
+1. **Start from a fresh example.** Use [the two-command setup](../README.md#run-the-sample). The printed URL selects Sync Engine in Context & Handoff. The five pods and their conversation history are seeded examples.
+2. **Read the human brief.** Find the current goal, locked decisions, blockers, things to avoid and immediate next step. A recorded dead end is last-write-wins merging without vector clocks. That matters when two collaborators edit at once.
+3. **Inspect the evidence.** Under **Needs your answer**, expand **View sample schema evidence**. The [sample producer contract](../data/doc.synced.v2.schema.json) places both fields under the outer object’s `properties` and lists them in `required`. The type of `tenantRegion` is `string`. The type of `revisionNum` is `integer`.
+4. **Answer the selected question.** Type “For the sample event, `tenantRegion` is a required top-level string and `revisionNum` is a required integer.” Click **Reply to question**. If you cannot verify a detail in your own project, use **Request evidence** to start a conversation. Leave the question open until you know.
+5. **Check the result.** Switch to **Agent Context Payload**. Find the answer in the recent Q&A, look for `services/sync/src/events/doc-publisher.ts` in the owned files and check the next action. Download the Markdown. Reopen the same URL while the server is running to verify the answer persisted.
 
-| Inspect | Look for |
-| --- | --- |
-| `POST /api/spaces/messages` | The saved `message.id` and the pods resolved from the mentions. |
-| `POST /api/spaces/agent-respond` | `toolCalls` includes `baton_delegate_task`. Match `delegatedTasks[0].id` with the task in the next snapshot. The peer's `toolCalls` includes `baton_complete_task`. |
-| `GET /api/state` | Find the same task ID in `tasks` with `status: "completed"`. Find the original post in `chatMessages` and inspect both replies. |
+| Observable | Before answering | After answering |
+| --- | --- | --- |
+| Telemetry question `msg-seed-2` | Open and addressed to Sync Engine | Answered by the selected person |
+| Human brief | Resolve this event question | Resume work or handle the next outstanding item |
+| Agent export | Open question with an ID | Question and reply together in recent Q&A |
+| Rules version | v4 | Still v4. No policy changed. |
+| Handoff revision | One value | A higher value because the question changed |
 
-The initial response describes the delegation. Check **persisted state** for the subsequent result. A successful report does not prove a patch exists. For actual code changes, inspect the Git diff and relevant tests.
+**Why this is the first demo.** It changes one fact, makes the effect visible in both outputs and gives the reviewer a file they can inspect. It needs no provider, agent process or real repository. The [three-minute script](../DEMO_SCRIPT.md) follows this order.
 
-## Show the two-pod flow without live credentials
+## A second example, after the first
 
-The [collaboration test](../tests/agent-collaboration.test.mjs) is a **different fixture**: `session-vault` delegates to `realtime-notifier`. It checks the task, result, thread and both tool traces. It also starts the external stdio bridge to verify ten tools, then exercises delegation, sync and completion.
+In **Messages**, send `@auth-service delegate the tenant_region validation check to @sync-engine`. The first pod receives the instruction. Sync Engine is the assignee. Look at the thread’s tool history and the assignments for Sync Engine. A generated report can move the work to `in_progress`. Read it and check the implementation before accepting it. For the sample, treat the report as a demonstration of coordination. There is no working producer checkout here.
 
-**Do not run this alongside the sample or on a working machine.** The test writes fixed paths under `/tmp/baton-demo`. Follow the [disposable test instructions](TESTING_GUIDE.md#1-quick-commands), or read the assertions without running them.
+| If you want to… | Use | What changes |
+| --- | --- | --- |
+| Talk to someone | A Space message, mention or thread reply | A conversation entry and possibly an agent response |
+| Request a specific fact | A peer question | A tracked inbox item |
+| Resolve the fact | Direct reply by question ID | One answer plus the updated handoff |
+| Assign a deliverable | A task with instructions | An assignee and a tracked status |
+| Propagate a project decision | A global rule update | A new version and an acknowledgement due from each pod |
 
-## Explain the code in 90 seconds
+## Questions a reviewer can ask
 
-1. **Save the request.** [`BatonApp.tsx`](../src/components/BatonApp.tsx) sends the post to the [message route](../src/app/api/spaces/messages/route.ts). It waits for a message ID before requesting a reply. For this delegation, it sends the first mentioned pod as the lead.
-2. **Route one turn and one peer round.** [The response route](../src/app/api/spaces/agent-respond/route.ts) calls [`runAutonomousAgentTurn`](../src/lib/agent-runtime.ts). In this example the runtime syncs, assigns a task and returns the peer to wake. The route passes the task ID to Sync and saves the replies. It will not recursively follow the second turn's requests.
-3. **Read the shared record.** [`db.ts`](../src/lib/db.ts) stores the task and the thread separately. The dashboard polls [`/api/state`](../src/app/api/state/route.ts). The [stdio bridge](../cli/baton-mcp.mjs) sends an external client's tool calls to the same API; the dashboard's own turn uses in-process handlers.
-4. **Prepare the next handoff.** [The handoff route](../src/app/api/handoff/route.ts) reads the pod, rules, peer messages and neighboring contracts. On a cache miss, [`compileHandoffPackage`](../src/lib/llm.ts) returns the brief and Markdown together. [Recompile after a dependency changes](ARCHITECTURE.md#3-one-snapshot-two-kinds-of-handoff).
+**What does the model decide?** Local synthesis composes records into a template. Live mode can summarize the goal. The server keeps the workspace’s file boundaries, rules, tasks and open questions in the output. Other optional model paths can generate chat replies or select tools. Inspect the source label and recorded calls.
 
-### Good questions to be ready for
+**What changes in Git?** The demo makes no changes to another checkout. Explicit setup on a real project can install local context, hooks and agent settings. [Inspect those effects first](CLI.md). A task status is a coordination record and does not certify a commit.
 
-- **Why not just use chat?** A thread shows what people said. A task has a separate owner and status. A handoff can surface an unanswered question and rejected approach even when the original conversation is long.
-- **Why SQLite and polling?** One file and a simple refresh cycle are enough for a single shared workspace. The tradeoffs are polling delay, limited write concurrency and no independent tenant isolation.
-- **What is live here?** The local server and database change as you use them. The sample's content comes from fixture data and deterministic logic. A real model call, a local CLI invocation and an external MCP tool call are [different paths](ARCHITECTURE.md#execution-modes).
-- **What does an ACK mean?** Sync records receipt of a rules version. It does not enforce the rule. A reviewer checks the code and tests.
-- **How fresh is the payload?** A dependency-only update can leave the consumer's cached package stale. Click **Recompile** before sharing it. Reopening an existing package is not sufficient.
+**What breaks at team scale?** One database, a shared passcode, bounded recent history and polling work for this exercise. Separate user identities, access controls, reliable event delivery and stronger conflict handling would come before broad deployment.
+
+## What changed in this revision
+
+The starting code already had a dashboard, local CLI, MCP adapter, five-pod scenario, rule sync and dual handoffs. This revision focuses on the reliability of taking over work. It adds the isolated demo, explicit answer and acceptance controls, grounded sample evidence, shared routing and revision checks, previewable setup and regression tests. It also replaces the separate onboarding explanations with a single path through this example. See [the test inventory](TESTING_GUIDE.md) for what can be reproduced locally.
 
 ## Verification and AI use
 
 This assessment builds on earlier private Baton work. AI assisted with the import, documentation and verification.
 
-The [testing guide](TESTING_GUIDE.md) separates the checks run during documentation review from the full regression inventory. Neither the offline sample nor the test results demonstrate a production deployment or a live cross-device agent session.
+The [testing guide](TESTING_GUIDE.md) distinguishes automated checks from live integration work. A passing sample does not demonstrate a production deployment or a live cross-device agent session.
+
+Next, [see the components and their responsibilities](ARCHITECTURE.md).

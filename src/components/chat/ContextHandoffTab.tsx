@@ -1,49 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/chat/ContextHandoffTab.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   The "Context & Handoff" center-stage tab inside a Baton Space. Combines:
- *   1. Org-wide PM Global Rules summary + MCP sync status & admin trigger.
- *   2. Pod selector + Live Disk Repo File Browser (`GET /api/repos/files`) for
- *      pods bound to real folders on disk, with rescanning and inline code view.
- *   3. Dual-Mode Handoff Compiler switching between `<30s Human Brief` (with
- *      inline DO NOT REPEAT dead-end logging) and copyable/downloadable
- *      `Agent Context Payload`, plus `Live API` vs. `Local Synthesis` toggle.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - selectedPodId / onSelectPodId / handoffSlots / onCompileHandoff: Controlled
- *     pod selection and handoff compilation cache managed by `BatonApp`.
- *   - Auto-compile useEffect: Invokes `onCompileHandoff(activeNode.id, false)`
- *     strictly when `handoffSlot.status === "idle"` to avoid error retry loops.
- *   - Disk file listing useEffect + handleOpenDiskFile + handleRescan: Fetch
- *     live repository file trees and individual file contents directly from
- *     `GET /api/repos/files` (with `cancelled` unmount/pod-switch guard).
- *   - handleSaveDeadEnd / handleSyncAll / handleCopyPayload / handleDownload:
- *     Local action wrappers managing loading states and clipboard timeout cleanup.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Changing the PM Rules card, live disk file viewer UX, Human Brief cards,
- *     Agent Context Payload viewer, or inline dead-end logging form.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing handoff compilation race-condition guards or caching logic
- *     (handled in `BatonApp.handleCompileHandoff` / `invalidateHandoffs`).
- *   - Changing file-reading security checks or truncation limits (handled
- *     server-side in `GET /api/repos/files`).
- *   - Keep the Fluid Functionalism light palette (`#FAFAFB` scroll canvas,
- *     `bg-white` cards, rose DO NOT REPEAT surface, blue Next Step callout).
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/components/BatonApp.tsx` (when `centerTab === "context"`).
- *   - Calls: `GET /api/repos/files` directly for live disk inspection, plus
- *     parent callbacks (`onCompileHandoff`, `onAddRuledOut`, `onSyncAllPodsViaMcp`,
- *     `onRescanRepo`, `onOpenPmRulesModal`, `onOpenConnectModal`).
- * ============================================================================
- */
-
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -61,15 +17,17 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import sampleDocSyncedSchema from "../../../data/doc.synced.v2.schema.json";
 import type {
   AgentTask,
   DomainNode,
+  PeerMessage,
   ExecutionMode,
   GlobalContext,
   HandoffPackage,
   LlmStatus,
 } from "@/lib/types";
-import type { HandoffSlot } from "../NodeContextDrawer";
+import type { HandoffSlot } from "../handoff-types";
 import { AgentAvatar, inferAgentKind, renderRichChatBody } from "./AgentAvatar";
 
 /** Props passed from `BatonApp` into the Context & Handoff workspace tab. */
@@ -113,6 +71,10 @@ interface ContextHandoffTabProps {
   onRescanRepo: (node: DomainNode) => Promise<void>;
   /** Opens `CliQuickstartModal` to connect a real local folder on disk. */
   onOpenConnectModal: () => void;
+  demoMode: boolean;
+  onReplyPeerQuestion: (messageId: string, reply: string) => Promise<boolean>;
+  onConfirmTask: (task: AgentTask) => Promise<boolean>;
+  onRequestEvidence: (question: PeerMessage) => void;
 }
 
 /**
@@ -136,6 +98,10 @@ export function ContextHandoffTab({
   onSyncAllPodsViaMcp,
   onRescanRepo,
   onOpenConnectModal,
+  demoMode,
+  onReplyPeerQuestion,
+  onConfirmTask,
+  onRequestEvidence,
 }: ContextHandoffTabProps) {
   /** Active handoff output view: scannable Human Brief vs. raw Agent Payload markdown. */
   const [handoffFormat, setHandoffFormat] = useState<"human" | "agent">("human");
@@ -168,6 +134,11 @@ export function ContextHandoffTab({
   const [loadingFileContent, setLoadingFileContent] = useState(false);
   /** Loading lock while rescanning the active pod's repo on disk. */
   const [rescanning, setRescanning] = useState(false);
+  const [fileReadError, setFileReadError] = useState<string | null>(null);
+  const [peerDrafts, setPeerDrafts] = useState<Record<string, string>>({});
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [acceptingTask, setAcceptingTask] = useState<string | null>(null);
+  const fileRequestRef = useRef(0);
   /** Timeout handle used to reset `copied` after 1.8s (cleared on unmount). */
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -196,8 +167,11 @@ export function ContextHandoffTab({
   // Load real live files from disk whenever the selected pod changes and has a `repoPath`.
   useEffect(() => {
     let cancelled = false;
+    ++fileRequestRef.current;
     setSelectedFile(null);
     setFileContent(null);
+    setFileReadError(null);
+    setRepoFiles([]);
     if (!activeNode?.repoPath) {
       setRepoFiles([]);
       return;
@@ -225,25 +199,30 @@ export function ContextHandoffTab({
   /** Reads a specific relative file path directly off local disk via `GET /api/repos/files`. */
   const handleOpenDiskFile = async (relPath: string) => {
     if (!activeNode) return;
+    const requestId = ++fileRequestRef.current;
+    const nodeId = activeNode.id;
     setSelectedFile(relPath);
+    setFileContent(null);
+    setFileReadError(null);
     setLoadingFileContent(true);
     try {
       const res = await fetch(
         `/api/repos/files?nodeId=${encodeURIComponent(activeNode.id)}&path=${encodeURIComponent(relPath)}`,
         { cache: "no-store" }
       );
-      if (res.ok) {
-        const data = await res.json();
-        const f = data.file || data;
-        setFileContent({
+      if (!res.ok) throw new Error(`File preview failed (${res.status})`);
+      const data = await res.json();
+      const f = data.file || data;
+      if (fileRequestRef.current === requestId && activeNode.id === nodeId) setFileContent({
           path: f.path,
           content: f.content,
           bytes: typeof f.bytes === "number" ? f.bytes : f.content?.length || 0,
           truncated: Boolean(f.truncated),
         });
-      }
+    } catch (error) {
+      if (fileRequestRef.current === requestId) setFileReadError(error instanceof Error ? error.message : "Could not load this file.");
     } finally {
-      setLoadingFileContent(false);
+      if (fileRequestRef.current === requestId) setLoadingFileContent(false);
     }
   };
 
@@ -273,6 +252,8 @@ export function ContextHandoffTab({
   };
 
   /** Pods still awaiting MCP ACK for the latest `globalContext.contextVersion`. */
+  const podTasks = tasks.filter((task) => task.fromNodeId === activeNode?.id || task.toNodeId === activeNode?.id);
+  const openQuestions = (pkg?.openQuestions || []).filter((question) => question.status === "open" && (question.toNodeId === activeNode?.id || question.toNodeId === "all"));
   const pendingPods = nodes.filter(
     (n) =>
       n.status === "rule_update" ||
@@ -398,7 +379,7 @@ export function ContextHandoffTab({
       </section>
 
       {/* Section 1.5: Live Agent-to-Agent Delegated Tasks (`baton_delegate_task` / `baton_complete_task`) */}
-      {tasks.length > 0 && (
+      {podTasks.length > 0 && activeNode && (
         <section className="rounded-2xl bg-white border border-black/[0.08] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -407,7 +388,7 @@ export function ContextHandoffTab({
                 Delegated Agent Tasks
               </h3>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-[#FFF1F4] text-[#E11D48]">
-                {tasks.filter((t) => t.status === "completed").length}/{tasks.length} completed
+                {podTasks.filter((t) => t.status === "completed").length}/{podTasks.length} complete
               </span>
             </div>
             <span className="text-[11px] text-[#6E6E77] font-mono">
@@ -416,7 +397,7 @@ export function ContextHandoffTab({
           </div>
 
           <div className="space-y-2">
-            {tasks.slice(0, 8).map((task) => {
+            {podTasks.slice(0, 8).map((task) => {
               const statusStyle =
                 task.status === "completed"
                   ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
@@ -441,23 +422,59 @@ export function ContextHandoffTab({
                     </span>
                   </div>
                   <div className="text-[11px] text-[#6E6E77]">
+                    <code className="mr-2">{task.id}</code>
                     <span className="font-medium text-[#27272A]">{task.fromLabel}</span>{" "}
                     →{" "}
                     <span className="font-medium text-[#27272A]">{task.toLabel}</span>
                   </div>
+                  {task.expectedContract && <p>Expected contract · {task.expectedContract}</p>}
+                  {task.resultSummary && <p className="text-zinc-600">{task.instructions}</p>}
                   {task.resultSummary ? (
                     <p className="text-[11.5px] text-[#27272A] leading-relaxed pt-0.5">
-                      {task.resultSummary}
+                      {task.status === "in_progress" ? "Report received · unverified: " : "Report: "}{task.resultSummary}
                     </p>
                   ) : (
                     <p className="text-[11.5px] text-[#52525B] leading-relaxed pt-0.5">
                       {task.instructions}
                     </p>
                   )}
+                  {task.status === "in_progress" && task.resultSummary && (
+                    <button type="button" disabled={acceptingTask === task.id} onClick={async () => { setAcceptingTask(task.id); try { await onConfirmTask(task); } finally { setAcceptingTask(null); } }} className="mt-1 rounded-lg bg-[#111114] px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-50">
+                      {acceptingTask === task.id ? "Accepting…" : "Accept report"}
+                    </button>
+                  )}
                 </div>
               );
             })}
           </div>
+        </section>
+      )}
+
+      {openQuestions.length > 0 && activeNode && (
+        <section aria-label="Open handoff questions" className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
+          <div><h3 className="text-sm font-semibold text-[#111114]">Needs your answer</h3><p className="mt-1 text-xs text-[#6E6E77]">These questions are still open for {activeNode.name}. Replies resolve only the selected question.</p></div>
+          {openQuestions.map((question) => (
+            <div key={question.id} className="rounded-xl border border-black/[0.07] bg-white p-3 space-y-2">
+              <div className="text-sm font-semibold text-[#111114]">{question.subject}</div>
+              <p className="text-xs leading-relaxed text-[#52525B]">{question.body}</p>
+              {question.id === "msg-seed-2" && <details className="rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-3 py-2"><summary className="cursor-pointer text-[11px] font-semibold text-[#1D4ED8]">View sample schema evidence</summary><p className="mt-1 text-[10px] text-[#52525B]">Bundled sample fixture · data/doc.synced.v2.schema.json. This is sample evidence, not a live repository read.</p><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-white p-2 text-[10px] leading-relaxed text-[#27272A]">{JSON.stringify(sampleDocSyncedSchema)}</pre></details>}
+              {question.suggestedReply && (
+                <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3 text-xs">
+                  <div className="font-medium">Suggested reply · review before sending</div>
+                  <div className="text-zinc-600">{question.suggestionSource}</div>
+                  <p className="whitespace-pre-wrap break-words">{question.suggestedReply}</p>
+                  <button type="button" className="font-semibold text-blue-800 underline disabled:opacity-50"
+                    disabled={Boolean(peerDrafts[question.id]?.trim())}
+                    onClick={() => setPeerDrafts(prev => ({...prev, [question.id]:question.suggestedReply || ""}))}>
+                    Use suggestion
+                  </button>
+                </div>
+              )}
+              <label className="sr-only" htmlFor={`peer-reply-${question.id}`}>Reply to {question.fromPodLabel}</label>
+              <textarea id={`peer-reply-${question.id}`} value={peerDrafts[question.id] || ""} onChange={(e) => setPeerDrafts((prev) => ({ ...prev, [question.id]: e.target.value }))} maxLength={1500} rows={2} placeholder={`Reply to ${question.fromPodLabel}…`} className="w-full rounded-lg border border-black/10 bg-white px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-[#2563EB]" />
+              <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[10px] text-[#71717A]">{(peerDrafts[question.id] || "").length}/1500</span><div className="flex gap-2"><button type="button" onClick={() => onRequestEvidence(question)} className="rounded-lg border border-black/10 px-2.5 py-1.5 text-[11px] font-medium text-[#3F3F46]">Request evidence</button><button type="button" disabled={!peerDrafts[question.id]?.trim() || replyingTo === question.id} onClick={async () => { setReplyingTo(question.id); try { if (await onReplyPeerQuestion(question.id, peerDrafts[question.id].trim())) setPeerDrafts((prev) => ({ ...prev, [question.id]: "" })); } finally { setReplyingTo(null); } }} className="rounded-lg bg-[#111114] px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-50">{replyingTo === question.id ? "Sending…" : "Reply to question"}</button></div></div>
+            </div>
+          ))}
         </section>
       )}
 
@@ -512,7 +529,7 @@ export function ContextHandoffTab({
           </div>
 
           {/* Subsection 2A: Real Local Filesystem Repo Inspector (or Connect Folder prompt) */}
-          {activeNode.repoPath ? (
+          {!demoMode && activeNode.repoPath ? (
             <div className="rounded-xl bg-[#F7F7F8] border border-black/[0.07] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -577,6 +594,7 @@ export function ContextHandoffTab({
                 </div>
               )}
 
+              {fileReadError && <div role="alert" className="p-3 text-xs text-[#BE123C]">{fileReadError} <button type="button" className="underline" onClick={() => selectedFile && void handleOpenDiskFile(selectedFile)}>Retry</button></div>}
               {fileContent && !loadingFileContent && (
                 <div className="rounded-xl bg-white border border-black/[0.08] overflow-hidden">
                   <div className="px-3 py-1.5 border-b border-[#F0F0F3] bg-[#FAFAFB] flex items-center justify-between text-[11px] font-mono text-[#52525B]">
@@ -592,6 +610,8 @@ export function ContextHandoffTab({
                 </div>
               )}
             </div>
+          ) : demoMode ? (
+            <div className="rounded-xl bg-[#F4F4F5] border border-black/[0.07] px-3.5 py-2.5 text-xs text-[#52525B]">Sample workspace preview · local repository browsing and connection are disabled.</div>
           ) : (
             <div className="rounded-xl bg-[#FAFAFB] border border-dashed border-black/[0.1] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E6E77]">
               <span>
@@ -704,6 +724,7 @@ export function ContextHandoffTab({
                   <button
                     type="button"
                     onClick={handleDownload}
+                    aria-label={`Download ${activeNode.name} handoff as Markdown`}
                     title="Download Markdown"
                     className="p-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#52525B] cursor-pointer"
                   >
@@ -718,7 +739,7 @@ export function ContextHandoffTab({
           {handoffSlot.status === "loading" && !pkg && (
             <div className="py-10 flex flex-col items-center gap-2 text-xs text-[#6E6E77]">
               <Loader2 className="w-5 h-5 text-[#2563EB] animate-spin" />
-              <span>Compiling live handoff for {activeNode.name}…</span>
+              <span role="status">Preparing handoff for {activeNode.name}…</span>
             </div>
           )}
 
@@ -741,6 +762,9 @@ export function ContextHandoffTab({
               )}
             </div>
           )}
+
+          {pkg && <div className="rounded-lg border border-black/[0.07] bg-[#FAFAFB] px-3 py-2 text-[11px] text-[#52525B]">Source: {pkg.traceLabel || (pkg.replayed ? "Local synthesis · sample or recorded data" : "Configured API response")} · built {new Date(pkg.generatedAt).toLocaleString()}</div>}
+          {pkg?.humanBrief.activeBlockers?.length ? <section aria-label="Current blockers" className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3"><h3 className="text-xs font-semibold text-[#9F1239]">Current blockers</h3><ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-[#881337]">{pkg.humanBrief.activeBlockers.map((blocker, index) => <li key={`${activeNode.id}-blocker-${index}`}>{renderRichChatBody(blocker)}</li>)}</ul></section> : null}
 
           {/* Subsection 2C: Human Brief 4-Card Grid (Goal, Next Step, Locked Decisions, Dead Ends) */}
           {pkg && handoffFormat === "human" && (

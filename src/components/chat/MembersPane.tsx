@@ -1,45 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/chat/MembersPane.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Fixed-width (`232px`) right-hand "Members" directory pane inspired by
- *   OpenMeld's Organization + People & Agents hierarchy. Displays Baton Brain
- *   at the top, followed by collapsible human owners with their paired local
- *   coding agents indented underneath, live search filtering, MCP rule sync
- *   indicators (`vN`), disk-repo badges, and quick actions to `@mention` an
- *   agent, sync rules, or jump to Context & Handoff.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - globalContext / nodes: Drives total member count (`1 + nodes.length * 2`),
- *     rule sync dots (green vs. amber), and owner-grouped pod tree.
- *   - onMentionInChat: Disambiguates mentions (uses `node.name` if multiple
- *     pods share the same agent name, otherwise uses the agent short name).
- *   - onSelectPodForHandoff / onSyncPodViaMcp / onOpenBrainSpace / onOpenMcpModal:
- *     Navigation and MCP action callbacks coordinated by `BatonApp`.
- *   - groupedByOwner (`useMemo`): Filters nodes by search query across human
- *     owner, agent name, and pod name, then groups pods under each owner.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adjusting the Members directory layout, search behavior, owner collapse
- *     interaction, per-pod status badges, or quick-action icons.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing what happens when an `@mention` is inserted into the composer
- *     (`SpaceChatView.tsx`) or how MCP sync updates SQLite (`POST /api/mcp/sync`).
- *   - Preserve the pane width invariant (`w-[232px] shrink-0`) and light-mode
- *     chrome (`bg-white`, `border-l border-[#E8E8EC]`) so the 4-pane dashboard
- *     fits cleanly alongside `ThreadPane` (`308px`).
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/components/BatonApp.tsx` (Pane 4B when `membersOpen` is true).
- *   - Calls: `AgentAvatar` / `inferAgentKind` from `./AgentAvatar` and parent
- *     callbacks in `BatonApp`; no direct `fetch`.
- * ============================================================================
- */
-
 import React, { useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -71,6 +31,7 @@ interface MembersPaneProps {
   onOpenBrainSpace: () => void;
   /** Opens `CliQuickstartModal` from the bottom "Add Agent" button. */
   onOpenMcpModal: () => void;
+  demoMode?: boolean;
 }
 
 /**
@@ -86,6 +47,7 @@ export function MembersPane({
   onSyncPodViaMcp,
   onOpenBrainSpace,
   onOpenMcpModal,
+  demoMode = false,
 }: MembersPaneProps) {
   /** Toggles the inline member filter input below the pane header. */
   const [searchOpen, setSearchOpen] = useState(false);
@@ -248,15 +210,7 @@ export function MembersPane({
                         /\s*\(MCP\)$/i,
                         ""
                       );
-                      // Disambiguate @mention target: use specific pod name if >1 pod runs this agent brand.
-                      const sharedAgentCount = nodes.filter(
-                        (x) =>
-                          x.activeAgent
-                            .replace(/\s*\(MCP\)$/i, "")
-                            .toLowerCase() === shortAgent.toLowerCase()
-                      ).length;
-                      const mentionLabel =
-                        sharedAgentCount > 1 ? node.name : shortAgent;
+                      const mentionLabel = node.id;
                       const needsSync =
                         node.status === "rule_update" ||
                         node.ackedContextVersion < globalContext.contextVersion;
@@ -352,6 +306,7 @@ export function MembersPane({
         </div>
       </div>
 
+      {!demoMode && <>
       {/* Footer: Quick "Add Agent (baton init)" Modal Trigger */}
       <div className="p-3 border-t border-[#E8E8EC]">
         <button
@@ -366,6 +321,7 @@ export function MembersPane({
           </code>
         </button>
       </div>
+      </>}
     </aside>
   );
 }

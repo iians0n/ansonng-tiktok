@@ -1,47 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/chat/ThreadPane.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Fixed-width (`308px`) right-hand Thread slide-out pane (`Pane 4A`) shown
- *   beside `SpaceChatView` whenever a Space message thread is open. Renders
- *   the parent message, all chronological replies (with MCP tool attribution),
- *   a smart pod-selector bar to trigger a grounded local agent response on the
- *   thread, and an inline reply composer with `@mention` autocomplete.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - message / nodes / currentPersona / onClose: Active parent message record,
- *     selectable responder pods, active human persona, and close callback.
- *   - useLocalCli / onToggleUseLocalCli / hasLocalCli: Mirrors `BatonApp`'s
- *     local CLI execution toggle directly in the thread responder bar.
- *   - defaultPodId (`useMemo`) + responderPodId sync effect: Picks the most
- *     relevant default pod for the thread (owning `nodeId` -> exact pod name/id
- *     mention -> disk-bound agent brand mention -> first pod) and updates when
- *     switching threads.
- *   - handleSubmit / handleRunGroundedAgent: Post human replies (`onReply`) or
- *     invoke `onRunAgentResponse` for the selected pod with in-flight locks.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adjusting thread bubble presentation, default responder pod heuristics,
- *     the thread `@mention` menu, or thread reply keyboard shortcuts.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing backend thread persistence or agent synthesis (`POST
- *     /api/spaces/messages/:id/replies`, `POST /api/spaces/agent-respond`).
- *   - Preserve the pane width invariant (`w-[308px] shrink-0`, `bg-white`,
- *     `border-l border-[#E8E8EC]`) so the 4-pane dashboard maintains clean
- *     horizontal proportions alongside `MembersPane` (`232px`).
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/components/BatonApp.tsx` (Pane 4A when `railMode ===
- *     "spaces"`, `centerTab === "messages"`, and `activeThreadMessage` is non-null).
- *   - Calls: `AgentAvatar` formatting helpers and parent callbacks (`onReply`,
- *     `onRunAgentResponse`, `onToggleUseLocalCli`, `onClose`); no direct `fetch`.
- * ============================================================================
- */
-
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, AtSign, Bot, Loader2, Terminal, X, Zap } from "lucide-react";
 import type { ChatMessage, DomainNode } from "@/lib/types";
@@ -93,6 +51,7 @@ export function ThreadPane({
   const [draft, setDraft] = useState("");
   /** In-flight lock while submitting a human thread reply. */
   const [sending, setSending] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
   /** In-flight lock while executing a grounded pod agent response. */
   const [runningAgent, setRunningAgent] = useState(false);
   /** Visibility toggle for the compact `@mention` picker above the reply composer. */
@@ -157,9 +116,13 @@ export function ThreadPane({
     e?.preventDefault();
     if (!draft.trim() || sending) return;
     setSending(true);
+    setReplyError(null);
     try {
-      await onReply(message.id, draft.trim());
-      setDraft("");
+      const submitted = draft.trim();
+      await onReply(message.id, submitted);
+      setDraft((current) => current === submitted ? "" : current);
+    } catch (error) {
+      setReplyError(error instanceof Error ? error.message : "Reply failed. Draft preserved.");
     } finally {
       setSending(false);
     }
@@ -218,6 +181,7 @@ export function ThreadPane({
                 message.authorType === "human" ? "bg-[#E8EEFF]" : "bg-[#F4F4F5]"
               }`}
             >
+              {message.traceLabel && <p className="break-all text-[11px] text-zinc-600">{message.traceLabel}</p>}
               {renderRichChatBody(message.body, message.mentions)}
             </div>
           </div>
@@ -251,6 +215,7 @@ export function ThreadPane({
                     isHuman ? "bg-[#E8EEFF]" : "bg-[#F4F4F5]"
                   }`}
                 >
+                  {rep.traceLabel && <p className="break-all text-[11px] text-zinc-600">{rep.traceLabel}</p>}
                   {renderRichChatBody(rep.body)}
                   {rep.toolCalls && rep.toolCalls.length > 0 ? (
                     <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -368,9 +333,12 @@ export function ThreadPane({
         )}
 
         {/* Thread Reply Composer (Enter submits, Shift+Enter adds newline) */}
-        <form onSubmit={handleSubmit} className="composer-surface px-3 py-2">
+        {replyError && <div role="alert" className="mx-3 mb-2 rounded-lg bg-[#FFF1F2] px-3 py-2 text-xs text-[#9F1239]">{replyError} Draft preserved.</div>}
+          <form onSubmit={handleSubmit} className="composer-surface px-3 py-2">
           <textarea
             rows={2}
+            aria-label={`Reply to ${message.authorName}`}
+            maxLength={1500}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {

@@ -1,202 +1,116 @@
-# Baton architecture
+# 2 · How Baton works
 
-[System overview](../README.md#architecture) · [Handoff cache](#3-one-snapshot-two-kinds-of-handoff) · [Tool catalog](#which-tools-run-where) · [File index](CODEBASE_GUIDE.md)
+[All guides](README.md) · [Previous · product](REVIEWER_WALKTHROUGH.md) → **Architecture** → [One request in detail](TRACE.md)
 
-The [sample](SETUP.md#a-run-the-offline-reviewer-demo) starts with a question. Telemetry needs to confirm a field type before consuming Sync's event. The system has to preserve the request, the team responsible and the next action without confusing a plausible answer with tested code.
+## One workspace, several clients
 
-## What Baton owns
+A Next.js process owns the application logic. A local SQLite database holds the shared records. The dashboard, terminal and editor integrations use the same HTTP routes. Inside the server, a planner can also invoke a smaller set of tools directly. A handoff is a derived view of this state.
 
-A **pod** is a developer, an agent and a code boundary. The dashboard, CLI and MCP bridge work against one workspace. Baton owns coordination records, not Git repositories, model accounts or independent verification of a patch.
+```mermaid
+flowchart TB
+  subgraph Clients
+    UI[Browser dashboard]
+    CLI[Baton CLI]
+    Editor[Coding agent]
+    Adapter[Local stdio MCP adapter]
+    Editor -->|JSON RPC| Adapter
+  end
+  subgraph Server
+    HTTP[Next.js App Router]
+    Runtime[Agent runtime]
+    Compiler[Handoff compiler]
+    Inputs[Snapshot reader]
+    DB[(SQLite)]
+    HTTP --> Runtime
+    HTTP --> Inputs
+    Runtime --> Inputs
+    HTTP <--> DB
+    Runtime <--> DB
+    Inputs -->|one read transaction| DB
+    Inputs --> Compiler
+    Compiler -->|save if revision matches| HTTP
+  end
+  UI <-->|JSON| HTTP
+  CLI <-->|JSON| HTTP
+  Adapter <-->|JSON| HTTP
+  CLI --> Local[Developer checkout]
+  HTTP -. server folder only .-> Disk[Server-visible files]
+  Runtime -. optional .-> LLM[Model provider or local CLI]
+  Compiler -. optional goal summary .-> LLM
+```
 
-| A teammate needs to… | Baton records or returns | Evidence and limit |
+**Where the files are matters.** A CLI can scan the machine it runs on. An HTTP server can read only files available to its own process. A client-supplied path is not a file transfer. Use [setup](SETUP.md) to choose the right path. The browser can inspect a connected server folder when permitted. The sample contains displayed paths and fixtures.
+
+## A message becomes a peer handoff
+
+A chat mention routes a conversation. A peer question is a separate record, created by an explicit request for a fact. In the sample, the question already exists. When someone answers it, the dashboard posts to the [direct reply route](../src/app/api/messages/%5Bid%5D/reply/route.ts). The handler updates the question, posts a Space notification, revisits affected pod states and appends an activity event in one transaction. The next handoff reads the answer. A stale answer cannot overwrite a question already closed through this route.
+
+See the [request-by-request trace](TRACE.md) for concrete bodies, column names, expected outputs and a reproducible before/after check.
+
+## What belongs where
+
+| Concern | Authoritative record | Derived views or side effects |
 | --- | --- | --- |
-| Ask who owns an interface | Pod identity, exposed contracts and a peer question | [Peer messages](../src/app/api/messages/route.ts) carry their own status. A field list need not specify its type. |
-| Delegate a check | Task ID, recipient, status, result and thread replies | [Two-pod assertions](../tests/agent-collaboration.test.mjs) check persisted results, not a source change. |
-| Know who received new rules | Global rule version and each pod's acknowledged version | [Sync](../src/app/api/mcp/sync/route.ts) records receipt, not compliance. |
-| Take over without repeating a failure | Human brief, scoped Markdown and rejected approaches | [Handoff](../src/app/api/handoff/route.ts) compiles stored context. A changed dependency can require a forced refresh. |
+| Goal and PM rules | `global_context` | Version and outstanding acknowledgements |
+| Ownership and decisions | `domain_nodes` | Service cards, boundaries, contracts, active ADRs and rejected paths |
+| Formal Q&A | `peer_messages` | Inbox, blockers, recent answers, peer graph edges |
+| Delegation | `agent_tasks` | Work queue, report, acceptance and requester updates |
+| Conversation | `spaces`, `chat_messages`, `chat_replies` | Threads, mention delivery, tool traces and labels |
+| History | `activity_events` | Recent activity for the dashboard |
+| Derived state | `workspace_versions`, `handoff_cache` | Conditional responses and reusable compiled packages |
+| Source code and tests | Connected Git checkout | Snapshot, searchable snippets, local context and hook files |
 
-These are behaviors of the current implementation, not claims about user interviews or production scale.
+The DB uses write-ahead logging and a five-second busy timeout. Repeated fields such as ownership lists and decisions live in JSON columns. That keeps a small pod compact. The cost is rewriting those aggregates when a single element changes. [Database code](../src/lib/db.ts) creates the tables, runs additive compatibility changes and seeds missing workspace data on first use.
 
-## Reading the data model
+## How the handoff stays current
 
-The names below are [TypeScript interfaces](../src/lib/types.ts), not database tables. A channel thread, a peer question and a delegated task are distinct records. They need not all exist for one interaction.
+There are three independent counters. They answer different questions.
 
-```mermaid
-classDiagram
-  class DomainNode {
-    id
-    humanOwner
-    activeAgent
-    ownedFiles
-    ackedContextVersion
-  }
-  class AgentTask {
-    fromNodeId
-    toNodeId
-    status
-    resultSummary
-  }
-  class PeerMessage {
-    fromNodeId
-    toNodeId
-    kind
-    status
-  }
-  class HandoffPackage {
-    nodeId
-    contextVersion
-    humanBrief
-    agentPayload
-  }
-  DomainNode "1" --> "0..*" AgentTask : receives
-  DomainNode --> PeerMessage : sends or receives
-  DomainNode "1" --> "0..1" HandoffPackage : cached copy
-  Space "1" --> "0..*" ChatMessage : contains
-  ChatMessage "1" --> "0..*" ChatReply : replies
-  ChatReply --> "0..*" ToolTraceEntry : reports
-```
-
-A task uses `fromNodeId` and `toNodeId` to identify its two sides. A peer message can also target everyone. A thread reply points back to a post via `parentMessageId`. [SQLite](../src/lib/db.ts) holds at most one cached handoff per pod, so switching the compilation mode can replace that entry.
-
-## 1. A message becomes a peer handoff
-
-In [the walkthrough](REVIEWER_WALKTHROUGH.md#start-with-the-offline-path), Auth delegates a token check to Sync. Posting the message and running the first turn are separate HTTP requests. A saved message can therefore exist without a reply.
-
-```mermaid
-sequenceDiagram
-  actor Human
-  participant UI as BatonApp
-  participant Chat as Spaces messages route
-  participant Run as Agent respond route
-  participant Logic as Agent runtime
-  participant DB as SQLite
-
-  Human->>UI: Post a message mentioning a pod
-  UI->>Chat: POST /api/spaces/messages
-  Chat->>DB: Persist post and route mentions
-  Chat-->>UI: Message ID and mentioned pod IDs
-  opt Auto-reply enabled, or human runs agent
-    UI->>Run: POST /api/spaces/agent-respond
-    Run->>Logic: Run first pod with prompt and thread history
-    Logic->>DB: Sync context and apply recorded tool actions
-    Logic-->>Run: Reply, trace and optional peer work
-    Run->>DB: Save first reply or post
-    opt A peer is queued and relay is enabled
-      Run->>Logic: Run peer, passing task ID when present
-      Logic->>DB: Update task or peer question
-      Run->>DB: Save peer reply with tool trace
-    end
-    Run-->>UI: Reply, provenance and peer results
-  end
-```
-
-1. [`spaces/messages/route.ts`](../src/app/api/spaces/messages/route.ts) creates the channel post and resolves mentions. [`BatonApp.tsx`](../src/components/BatonApp.tsx) decides whether to call the agent response route or leave work in an MCP inbox.
-2. [`spaces/agent-respond/route.ts`](../src/app/api/spaces/agent-respond/route.ts) chooses the target and mode, sends the prompt and thread history to [`runAutonomousAgentTurn`](../src/lib/agent-runtime.ts), then persists the resulting message/reply and tool trace.
-3. The runtime can ask a peer a question or delegate a task. A question lives in the peer relay; a task has its own status and result. When a tool queues a peer follow-up, the response route can run **one additional hop**, with a maximum of two peers in that hop. The route does not recursively run follow-ups from the peers. [Task collection](../src/app/api/tasks/route.ts) and [task update](../src/app/api/tasks/%5Bid%5D/update/route.ts) also support an external MCP client.
-4. The browser fetches the resulting thread and pod state. While the page is visible it also polls every two seconds, skips overlapping polls and compares the raw response with the previous snapshot before updating. The [two-hop regression test](../tests/agent-collaboration.test.mjs) checks what is actually persisted; the offline planner is not proof of a live model or a newly written code change.
-
-**When an answer matters:** the [response handler](../src/app/api/spaces/agent-respond/route.ts) can attach the primary pod's reply to its latest open inbox question. Check the actual question and answer before treating an “answered” flag as confirmation of a contract.
-
-## 2. A rule goes from the dashboard into a repo
-
-```mermaid
-sequenceDiagram
-  actor Human
-  participant API as Baton API
-  participant DB as SQLite
-  participant Client as Daemon, hook or MCP client
-  participant Repo as Local repo
-
-  Human->>API: Add, edit or retire a PM rule
-  API->>DB: Increment rules version and record broadcast
-  Client->>API: POST /api/mcp/sync for a pod
-  API->>DB: Read current rules and record the pod's ACK
-  API-->>Client: Version, inbox and context Markdown
-  opt Daemon or native hook
-    Client->>Repo: Refresh local Baton context
-  end
-  opt External agent publishes an update
-    Client->>API: POST /api/mcp/publish
-    API->>DB: Save update and eligible chat or relay records
-  end
-```
-
-- [`admin/rules/route.ts`](../src/app/api/admin/rules/route.ts) changes the shared rules version and marks pods for update. [`mcp/sync/route.ts`](../src/app/api/mcp/sync/route.ts) returns rules, assigned work and relevant inbox context while recording an acknowledgement.
-- [`baton.mjs`](../cli/baton.mjs) registers a repo via [`onboard/route.ts`](../src/app/api/onboard/route.ts). Its daemon polls, and its optional native hooks pull fresh context at supported client lifecycle events. The hook can return context to the agent and refresh local files; the [stdio bridge](../cli/baton-mcp.mjs) lets a client call tools directly.
-- Acknowledgement means a client fetched the current version. It does **not** establish that the agent followed the rule, modified code, or passed a test. Inspect the change and its verification separately.
-
-## 3. One snapshot, two kinds of handoff
-
-In the sample, the Sync brief asks the human to answer Telemetry. The Markdown gives the agent the same question plus `services/sync/src/events/doc-publisher.ts`, a rule against direct cross-service database reads and the rejected merge strategy. This diagram follows the HTTP handoff route.
-
-```mermaid
-flowchart TD
-  Request["UI / CLI / MCP requests a handoff"] --> Handoff["Handoff route"]
-  Handoff --> Cache{"Cached package still valid?"}
-  Cache -->|"Yes"| Render["Return saved package"]
-  Cache -->|"No, or forced"| Read["Read pod, rules, neighbors and relevant peer messages"]
-  Read --> Mode{"Compile mode"}
-  Mode -->|"Local Synthesis"| Offline["Synthesize from current state with optional fixture context"]
-  Mode -->|"Live"| Live["Call configured provider"]
-  Offline --> Package["Return Human Brief and Agent Context Payload"]
-  Live --> Package
-  Package --> Persist[("Cache package and record activity")]
-  Persist --> Render
-```
-
-- [`handoff/route.ts`](../src/app/api/handoff/route.ts) accepts a pod and mode. It compares the cached mode, rule version, and timestamp against current pod state, unless a fresh compile was requested. On a miss, it selects dependencies in either direction and filters the latest 80 peer messages to those involving the pod or broadcast to all. It does not summarize the entire chat history.
-- [`compileHandoffPackage`](../src/lib/llm.ts) uses pod ownership, exposed interfaces, active decisions, rejected approaches and unresolved questions. The **Human Brief** explains what is fixed, what is blocked and what to do next. The **Agent Context Payload** supplies file boundaries, active constraints, what not to repeat and a copyable next-action prompt.
-- [`ContextHandoffTab.tsx`](../src/components/chat/ContextHandoffTab.tsx) displays the two outputs; the CLI can print, copy or write the payload. It is a context package, not a permission grant or a code patch. [`replay-fallback.test.mjs`](../tests/replay-fallback.test.mjs) verifies that a missing fixture still produces a handoff and that the saved package survives a restart.
-
-### When to recompile
-
-[The database helpers](../src/lib/db.ts) clear all handoff entries for a global context or task write, both participants' entries for a peer message, and the changed pod's own entry for a pod update. A **neighbor-only** update can leave a consumer's cache intact. For example, after Auth publishes a contract, Sync's next cached handoff can still show Auth's previous contract.
-
-- In the dashboard, use **Recompile** before passing on a handoff after a dependency changes.
-- The CLI's `handoff` command sends `force: true`. The external `baton_get_handoff` tool calls the same HTTP route **without** forcing a refresh.
-- The server's [in-process tool](../src/lib/agent-runtime.ts) is a separate path. It calls the compiler directly in replay mode with the other pods and relevant messages from the latest 40, then returns the brief. It does not use the HTTP handoff cache.
-
-## 4. How the diagrams are built
-
-```mermaid
-flowchart LR
-  DB[("Pods, rule version and peer messages")] --> Snapshot["getWorkspaceState"]
-  Snapshot --> Convert["mermaid.ts derives edges and Mermaid text"]
-  Convert --> API["GET /api/state"]
-  API --> UI["BatonApp"]
-  UI --> Flow["DynamicGraphView: clickable React Flow nodes"]
-  UI --> Diagram["MermaidView: strict-mode SVG rendering"]
-```
-
-On the far-left rail, **Parallel Pods Graph** uses structured node and edge data to inspect pods. **Mermaid Architecture** renders generated diagram text and offers copy/export. Both come from [`db.ts`](../src/lib/db.ts) and [`mermaid.ts`](../src/lib/mermaid.ts) via the [state route](../src/app/api/state/route.ts); the client renderers are [`DynamicGraphView.tsx`](../src/components/graph/DynamicGraphView.tsx) and [`MermaidView.tsx`](../src/components/MermaidView.tsx). The Mermaid blocks in these docs are static explanations; the in-app diagram is rebuilt from workspace state.
-
-## Which tools run where
-
-[The external bridge](../cli/baton-mcp.mjs) advertises **ten** tools via `tools/list`. [The server runtime](../src/lib/agent-runtime.ts) declares **eight** tool specifications. A tool name in the dashboard's thread is not evidence that an external process launched.
-
-| Purpose | Shared names |
-| --- | --- |
-| Find pods and sync rules | `baton_list_pods`, `baton_sync_context` |
-| Request work and record a result | `baton_delegate_task`, `baton_complete_task` |
-| Request a contract or publish progress | `baton_ask_peer`, `baton_publish_update` |
-| Preserve a failed approach or request a handoff | `baton_log_dead_end`, `baton_get_handoff` |
-
-The two extra stdio tools are `baton_reply_peer` and `baton_post_space_message`. The response route can persist a reply or post directly. [The collaboration test](../tests/agent-collaboration.test.mjs) checks the external count and task pair.
-
-## Execution modes
-
-| Mode | What runs | How to read the trace |
+| Value | Changes when | Who uses it |
 | --- | --- | --- |
-| Local Synthesis (API `replay`) | Deterministic rules, data already in SQLite and available local repo evidence. The sample can reference a recorded trace. | Shows the workflow without a fresh model call. A replayed label belongs to the fixture, not this session. |
-| Live API | A configured provider can compile a handoff or answer. Native tool-calling turns are implemented for Gemini and OpenAI; the general LLM wrapper also supports Anthropic. An agent turn can fall back; check the trace. | Requires configuration for live handoffs. Check the recorded mode and provenance before describing a result as live. |
-| Local CLI | Optional server-side invocation of a supported installed agent CLI for a bound repo. A failed or unavailable CLI can fall back to another reply path. | Requires the executable, access to the correct directory and any vendor sign-in. A detected executable is not a completed agent run. |
-| External stdio MCP | An agent launches the bridge and chooses tools; the bridge calls the Baton API. | This is a transport, not an execution mode or a model. A tool call records a workspace action, not necessarily a code edit. |
+| `contextVersion` | A rule or project goal changes | People see the rules version. A pod compares it with `ackedContextVersion`. |
+| `handoffRevision` | A pod’s content, global context, peer message or task changes | Compiler and dashboard check whether an existing handoff is current. |
+| State ETag | Visible records change, including chat or activity | A visible dashboard polls periodically with `If-None-Match`. A match returns `304` without rebuilding graph and chat. |
 
-**Defaults matter.** The dashboard can start in live mode when keys are configured. `init --mode replay` applies to onboarding, not every future call. A `connect` request can omit the mode and let the server choose based on its environment. See [isolated setup](SETUP.md#a-run-the-offline-reviewer-demo).
+SQLite triggers update the counters with each relevant write. One user operation can increase a counter several times. Pure sync timestamps are excluded. A new chat message can change the ETag without forcing every handoff to regenerate. A dependency publishing a contract changes the handoff revision even when the selected pod itself was untouched.
 
-## State and deployment
+The [snapshot reader](../src/lib/handoff-inputs.ts) reads the pod, rules, direct and reverse dependencies, incoming open questions, recent related messages and active assignments in one transaction. [The HTTP handler](../src/app/api/handoff/route.ts) checks mode and revision before using the per-pod cached package. On a miss, it compiles outside the transaction, then checks the revision again in the transaction that saves the result. Local compilation may retry once. A stale live result returns `409` to avoid a second unrequested model call. The revision is workspace-wide. This favors correctness over fine-grained reuse when unrelated pods change.
 
-- **Data model.** [`types.ts`](../src/lib/types.ts) defines the contracts. [`db.ts`](../src/lib/db.ts) owns the schema and transactions: shared rules and pods; spaces, messages and threaded replies; peer questions and delegated tasks; activity and handoff cache.
-- **Persistence.** Default data path is `data/baton.db`, with an override via `BATON_DB_PATH`. SQLite uses write-ahead logging. Sample loading and reset replace workspace data. Separate database paths do not isolate the [fixed demo folders used in tests](TESTING_GUIDE.md#1-quick-commands).
-- **Trust boundary.** [`middleware.ts`](../src/middleware.ts) and [`auth.ts`](../src/lib/auth.ts) implement a shared token gate for the dashboard and API when configured. This is not multi-tenant authorization. The [file route](../src/app/api/repos/files/route.ts) checks paths inside the bound repo. Cloud mode restricts that route to demo paths and disables direct arbitrary folder binding in [the connect route](../src/app/api/repos/connect/route.ts). Remote hosting does not mount the client's filesystem.
-- **Hosting.** Use HTTPS, set `BATON_ACCESS_TOKEN` and keep the database on persistent storage. Generated client state may contain the token. The [Dockerfile](../Dockerfile) and [Railway config](../railway.json) describe how to build and run the app with a low-data health endpoint. They are not proof of an active deployment, multi-instance scaling or cross-device testing.
+A browser’s downloaded Markdown is static. Recompile or sync to get later changes. The state API presents recent history plus outstanding work. It is not an unlimited conversation archive.
+
+## Lifecycle of an assignment
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: delegate
+  pending --> in_progress: report or start
+  pending --> blocked: obstacle
+  in_progress --> blocked: obstacle
+  blocked --> in_progress: resume
+  in_progress --> completed: explicit reviewed update
+  completed --> [*]
+```
+
+An assignment carries its requester, target pod, instructions, priority and optional expected contract. The target’s report is a claim for review. The [update route](../src/app/api/tasks/%5Bid%5D/update/route.ts) validates the assignee ID and transition. Completion requires a summary. Retrying completion on an already completed task returns the stored result. Supplying an ID checks routing, while a shared workspace passcode cannot prove which individual made the request.
+
+## Execution paths and limits
+
+| Path | What runs | What the result means |
+| --- | --- | --- |
+| Sample | Local app, temporary DB, fixture | Reproducible workflow. No provider or connected repo. |
+| Local synthesis (`replay`) | Rules and templates over current state, with file search for connected agent replies | A summary of records or a matched snippet. A snippet is not a test result. |
+| Live API | Configured model, optionally a native tool loop | Generated response and any recorded tool actions. Check the label for fallback or partial results. |
+| Local CLI | Selected installed CLI in a bound server folder, when explicitly requested and permitted | That CLI’s output, subject to its own configuration and privileges. |
+| External MCP | Local stdio adapter translates client tool calls into HTTP requests | Ten tools, listed in [the catalog](../cli/tools.json). The internal planner has eight and binds its current pod itself. |
+
+OpenAI and Gemini support the internal native tool loop here. Anthropic can serve the JSON generation path. Provider choice is read from [the shared resolver](../src/lib/db.ts). If a provider stops after successful actions, the turn exposes partial results. Replaying a user request manually can still produce duplicate actions, so inspect the trace first. Agent-to-agent follow-up is bounded to one additional hop.
+
+## Deliberate limits
+
+- **One workspace per database.** Run one stateful service with durable storage. Independent ephemeral replicas can disagree.
+- **Polling.** The browser is eventually consistent. Conditional reads save work at idle. A larger product could use event delivery with reconnect and catch-up.
+- **Trust.** Shared access and local execution assume a trusted team and machine. Personas and pod IDs are labels. There is no per-user authorization model. Inspect imported repository text and model output before acting on either.
+- **History.** The dashboard and handoff emphasize recent context. All incoming open questions and active assignments are collected separately. A larger history needs pagination and bounded prompt budgets.
+- **Atomicity.** A database transaction can protect related DB writes. It cannot roll back file installation, provider charges or an external process. Inspect the result before retrying.
+
+Continue with [one question from UI to SQLite and back](TRACE.md), or jump to the [source map](CODEBASE_GUIDE.md).

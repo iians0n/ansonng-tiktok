@@ -1,51 +1,3 @@
-/**
- * ============================================================================
- * FILE: src/app/api/messages/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Cross-pod Agent Relay messaging API (`baton_ask_peer`).
- *   `GET` lists recent peer messages (optionally filtered to a specific
- *   `nodeId` plus `"all"` broadcasts). `POST` sends a direct question or
- *   broadcast notice from one pod to another (or `"all"`), atomically saves
- *   the `PeerMessage`, mirrors an `@mention` message into `#space-core`,
- *   flags the recipient pod with `needs_input` (without overwriting a stale
- *   `rule_update` status), and logs a `peer_question` activity event.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `GET /api/messages[?nodeId=<id>]`:
- *     - Response `200`: `{ messages: PeerMessage[] }` (up to 100 recent rows).
- *     - Response `500`: `{ error: string }`.
- *   - `POST /api/messages`:
- *     - Request JSON: `{ fromNodeId: string, toNodeId: string | "all",
- *       subject: string, body: string, kind?: PeerMessageKind,
- *       fromPodLabel?: string }`.
- *     - Response `200`: `{ message: PeerMessage }`.
- *     - Response `400`: invalid JSON, missing required fields, or self-targeted
- *       question (`toNode.id === fromNode.id`).
- *     - Response `404`: `fromNodeId` or non-broadcast `toNodeId` not found.
- *     - Response `500`: unexpected DB failure.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adding new `PeerMessageKind` routing rules, changing how peer questions
- *     mirror into `#space-core`, or adjusting recipient pod status flags.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Answering an existing peer question — use
- *     `src/app/api/messages/[id]/reply/route.ts`.
- *   - Human/agent Space chat messages unrelated to peer inbox Q&A — use
- *     `src/app/api/spaces/messages/route.ts`.
- *   - Critical invariants: never allow a pod to send a question to itself,
- *     and never downgrade a recipient pod's `rule_update` status when setting
- *     `needs_input` (always check `ackedContextVersion < contextVersion`).
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `cli/baton-mcp.mjs` (`baton_ask_peer` MCP tool).
- *   - Depends on `src/lib/db.ts` (`getDomainNode`, `getGlobalContext`,
- *     `listPeerMessages`, `runInTransaction`, `savePeerMessage`,
- *     `saveChatMessage`, `upsertDomainNode`, `addActivityEvent`).
- * ============================================================================
- */
-
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -63,23 +15,6 @@ import type { DomainNode, PeerMessage, PeerMessageKind } from "@/lib/types";
 // Disable caching so live peer inbox queries always reflect latest SQLite writes.
 export const dynamic = "force-dynamic";
 
-/** Normalizes arbitrary pod names/IDs into kebab-case for fallback lookup. */
-function slugify(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/** Resolves a pod by exact ID, slugified ID, or `<slug>-cli` collision alias. */
-function resolveNode(nodeId: string): DomainNode | null {
-  return (
-    getDomainNode(nodeId) ||
-    getDomainNode(slugify(nodeId)) ||
-    getDomainNode(`${slugify(nodeId)}-cli`)
-  );
-}
-
 /**
  * GET /api/messages
  * Returns up to 100 recent peer messages, optionally scoped to messages sent
@@ -88,7 +23,7 @@ function resolveNode(nodeId: string): DomainNode | null {
 export async function GET(req: NextRequest) {
   try {
     const nodeId = req.nextUrl.searchParams.get("nodeId")?.trim();
-    const all = listPeerMessages(100);
+    const all = listPeerMessages(100, nodeId);
     const messages = nodeId
       ? all.filter(
           (m) =>
@@ -151,7 +86,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Resolve sender and target pods (or `"all"` broadcast) and block self-directed questions.
-    const fromNode = resolveNode(body.fromNodeId.trim());
+    const fromNode = getDomainNode(body.fromNodeId.trim());
     if (!fromNode) {
       return NextResponse.json(
         { error: `Sender pod '${body.fromNodeId}' not found.` },
@@ -160,7 +95,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isBroadcast = body.toNodeId.trim().toLowerCase() === "all";
-    const toNode = isBroadcast ? null : resolveNode(body.toNodeId.trim());
+    const toNode = isBroadcast ? null : getDomainNode(body.toNodeId.trim());
     if (!isBroadcast && !toNode) {
       return NextResponse.json(
         { error: `Target pod '${body.toNodeId}' not found.` },

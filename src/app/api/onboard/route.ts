@@ -1,55 +1,3 @@
-/**
- * ============================================================================
- * FILE: src/app/api/onboard/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   CLI onboarding ingestion endpoint (`baton init`). Accepts a sanitized
- *   `IntentSnapshot` collected from a developer's local repository, synthesizes
- *   an architectural summary, ADRs, exposed contracts, ruled-out approaches,
- *   and cross-pod dependencies (via Live LLM or deterministic replay), then
- *   non-destructively merges and persists the resulting `DomainNode` in SQLite,
- *   announces the connection in `#space-core`, logs an `onboard` activity
- *   event, and returns rendered `.baton/CURRENT_CONTEXT.md` markdown.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `POST /api/onboard`:
- *     - Request JSON (`<= 256KB`): `IntentSnapshot`-shaped payload requiring
- *       non-empty `repoName`, plus optional `repoPath`, `owner`, `branch`,
- *       `directoryTree` (max 200), `manifests`, `docs` (max 20),
- *       `intentComments` (max 50), `recentCommits` (max 20), `capturedAt`,
- *       `activeAgent`, and `mode` (`"live" | "replay"`).
- *     - Response `200`: `{ node, localContextMarkdown, executionMode, replayed, traceLabel }`
- *     - Response `413`: payload exceeds `MAX_ONBOARD_BODY_BYTES` (256KB).
- *     - Response `400`: invalid JSON, missing `repoName`, or `"live"` requested
- *       when no LLM API key is configured (`LIVE_API_NOT_CONFIGURED`).
- *     - Response `500`: unexpected synthesis or DB error.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adjusting snapshot payload size caps, field sanitization limits, or
- *     non-destructive ADR / contract / ruled-out merge rules on re-sync.
- *   - Changing the onboarding Space chat announcement or `onboard` event format.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Local disk scanning and `.mcp.json` / `SKILL.md` file installation from
- *     the Web UI — that lives in `src/app/api/repos/connect/route.ts` and
- *     `src/lib/repo-reader.ts`.
- *   - LLM prompt construction or deterministic replay synthesis — edit
- *     `synthesizeOnboardSnapshot` and `buildLocalContextMarkdown` in
- *     `src/lib/llm.ts`.
- *   - Security / integrity invariants: NEVER remove the 256KB body cap, the
- *     `-cli` slug collision guard protecting `"seeded"` nodes, or the
- *     non-destructive merge that preserves superseded/versioned ADRs on re-init.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `cli/baton.mjs` (`runInit` during `baton init`).
- *   - Depends on `src/lib/db.ts` (`getDomainNode`, `getGlobalContext`,
- *     `listDomainNodes`, `listPeerMessages`, `detectLlmStatus`,
- *     `runInTransaction`, `upsertDomainNode`, `saveChatMessage`,
- *     `addActivityEvent`) and `src/lib/llm.ts` (`synthesizeOnboardSnapshot`,
- *     `buildLocalContextMarkdown`).
- * ============================================================================
- */
-
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -57,13 +5,16 @@ import {
   detectLlmStatus,
   getDomainNode,
   getGlobalContext,
+  listAgentTasks,
   listDomainNodes,
+  listOpenQuestions,
   listPeerMessages,
   runInTransaction,
   saveChatMessage,
   upsertDomainNode,
 } from "@/lib/db";
 import { buildLocalContextMarkdown, synthesizeOnboardSnapshot } from "@/lib/llm";
+import { resolveRepoIdentity } from "@/lib/repo-identity";
 import type {
   ADR,
   DomainNode,
@@ -105,6 +56,12 @@ export async function POST(req: NextRequest) {
   try {
     // 1. Read raw body first so we can enforce the 256KB byte-length cap before JSON.parse.
     const rawBody = await req.text();
+    if (process.env.BATON_DEMO_MODE === "1" || process.env.BATON_DEMO_MODE === "true") {
+      return NextResponse.json(
+        { error: "Repository onboarding is unavailable in the isolated reviewer demo." },
+        { status: 403 }
+      );
+    }
     if (Buffer.byteLength(rawBody, "utf8") > MAX_ONBOARD_BODY_BYTES) {
       return NextResponse.json(
         { error: "IntentSnapshot payload exceeds 256KB limit." },
@@ -239,8 +196,9 @@ export async function POST(req: NextRequest) {
     const existingNodes = listDomainNodes();
 
     // 5. Resolve target nodeId: avoid clobbering a seeded baseline service if a local repo shares its slug.
-    let nodeId = slugifyRepoName(snapshot.repoName);
-    let existingSelf = getDomainNode(nodeId);
+    const identity = resolveRepoIdentity(snapshot.repoName, snapshot.repoPath, existingNodes);
+    let nodeId = identity.id;
+    let existingSelf = identity.existing || getDomainNode(nodeId);
     if (existingSelf && existingSelf.dataSource === "seeded") {
       nodeId = `${nodeId}-cli`;
       existingSelf = getDomainNode(nodeId);
@@ -351,12 +309,16 @@ export async function POST(req: NextRequest) {
 
     // 8. Compile `.baton/CURRENT_CONTEXT.md` scoped to direct dependency neighbors (or all peers if isolated).
     const allMessages = listPeerMessages(60);
-    const relatedMessages = allMessages.filter(
+    const recentRelatedMessages = allMessages.filter(
       (m) =>
         m.toNodeId === node.id ||
         m.fromNodeId === node.id ||
         m.toNodeId === "all"
     );
+    const relatedMessages = Array.from(new Map(
+      [...recentRelatedMessages, ...listOpenQuestions(node.id)].map((message) => [message.id, message])
+    ).values());
+    const assignments = listAgentTasks(-1, { toNodeId: node.id, activeOnly: true });
     const neighbors = otherNodes.filter(
       (n) =>
         node.dependencies.includes(n.id) || n.dependencies.includes(node.id)
@@ -365,7 +327,8 @@ export async function POST(req: NextRequest) {
       node,
       globalContext,
       neighbors.length > 0 ? neighbors : otherNodes,
-      relatedMessages
+      relatedMessages,
+      assignments
     );
 
     // 9. Atomically persist the pod, post a Space join/resync announcement, and append an activity event.

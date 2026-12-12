@@ -1,47 +1,5 @@
-/**
- * ============================================================================
- * FILE: src/lib/repo-reader.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Server-side local filesystem bridge for connected repositories. Provides
- *   strict path-traversal-safe file listing/reading, live disk code search for
- *   grounded agent replies, local repository snapshot harvesting, installed coding
- *   CLI detection (`claude`, `codex`, `gemini`), and non-destructive MCP/Skill
- *   file wiring into local repos.
- *
- * KEY EXPORTS / SECTIONS:
- *   - `detectLocalRuntimeStatus`: Probes & caches installed `claude`/`codex`/`gemini` CLIs.
- *   - `resolveContainedFile`: Two-stage `realpathSync` containment guard blocking traversal & symlink escapes.
- *   - `listSafeRepoFiles`: Bounded recursive file lister skipping build/vendor directories.
- *   - `readSafeRepoFile`: Safe UTF-8 file reader with byte cap and truncation indicator.
- *   - `LiveCodeMatch` / `searchLiveRepoCode`: Live disk keyword/identifier ranker + Git status probe.
- *   - `scanLocalRepository`: Harvests manifests, docs, architectural comment tags, and Git commits into an `IntentSnapshot`.
- *   - `wireLocalRepoMcpAndSkill`: Writes `.baton/*`, merges `.mcp.json`/`.cursor/mcp.json`, and updates `CLAUDE.md`/`AGENTS.md`/`.cursor/rules/baton.mdc`.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Improving live code search scoring/tokenization, adding supported manifest or
- *     source file extensions, or updating the skill/MCP files written by `/api/repos/connect`.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - NEVER weaken `resolveContainedFile` (`realpathSync` checks on both `repoPath` and
- *     the target file are a critical security boundary verified by `tests/baton.test.mjs`).
- *   - NEVER pass user-supplied strings to shell-interpolating `execSync`; `findBinary`
- *     must remain `execFileSync("which", [bin])`, and `safeGit` only executes fixed
- *     constant Git commands.
- *   - CLI-side repo harvesting (for standalone `baton init`) lives in `cli/baton.mjs`
- *     so the CLI stays zero-dependency; keep marker strings (`BATON_START_MARKER` /
- *     `BATON_END_MARKER`) identical across both files.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Dependencies: Node built-ins (`node:child_process`, `node:fs`, `node:os`, `node:path`)
- *     and `src/lib/types.ts`.
- *   - Called by: `src/lib/db.ts` (`detectLocalRuntimeStatus`), `src/lib/llm.ts`
- *     (`detectLocalRuntimeStatus`, `searchLiveRepoCode`), `src/app/api/repos/files/route.ts`
- *     (`listSafeRepoFiles`, `readSafeRepoFile`), and `src/app/api/repos/connect/route.ts`
- *     (`scanLocalRepository`, `wireLocalRepoMcpAndSkill`).
- * ============================================================================
- */
 import { execSync, execFileSync } from "node:child_process";
+import { canReadRepo } from "./demo-root";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -359,7 +317,7 @@ export function searchLiveRepoCode(
   prompt: string,
   maxMatches = 6
 ): { matches: LiveCodeMatch[]; branch: string; gitStatusShort: string; fileCount: number } {
-  if (!repoPath || !fs.existsSync(repoPath)) {
+  if (!repoPath || !canReadRepo(repoPath) || !fs.existsSync(repoPath)) {
     return { matches: [], branch: "main", gitStatusShort: "", fileCount: 0 };
   }
 
@@ -597,7 +555,7 @@ function upsertManagedFile(
 ): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, `${defaultHeader}\n\n${managedBlock}\n`, "utf8");
+    writeTextAtomically(filePath, `${defaultHeader}\n\n${managedBlock}\n`);
     return;
   }
   const existing = fs.readFileSync(filePath, "utf8");
@@ -608,13 +566,12 @@ function upsertManagedFile(
       existing.slice(0, startIdx) +
       managedBlock +
       existing.slice(endIdx + BATON_END_MARKER.length);
-    fs.writeFileSync(filePath, next, "utf8");
+    writeTextAtomically(filePath, next);
   } else {
     const trimmed = existing.trimEnd();
-    fs.writeFileSync(
+    writeTextAtomically(
       filePath,
-      trimmed ? `${trimmed}\n\n${managedBlock}\n` : `${managedBlock}\n`,
-      "utf8"
+      trimmed ? `${trimmed}\n\n${managedBlock}\n` : `${managedBlock}\n`
     );
   }
 }
@@ -624,7 +581,6 @@ function upsertManagedFile(
  * `.cursor/mcp.json` file while preserving any pre-existing user MCP server entries.
  */
 function upsertMcpJson(filePath: string, mcpScript: string, serverUrl: string): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
   let existing: Record<string, unknown> = {};
   if (fs.existsSync(filePath)) {
     try {
@@ -633,7 +589,7 @@ function upsertMcpJson(filePath: string, mcpScript: string, serverUrl: string): 
         existing = parsed as Record<string, unknown>;
       }
     } catch {
-      existing = {};
+      throw new Error(`Cannot safely update ${filePath}: invalid JSON. Fix the file before connecting this repository.`);
     }
   }
   const servers =
@@ -646,11 +602,18 @@ function upsertMcpJson(filePath: string, mcpScript: string, serverUrl: string): 
     command: "node",
     args: [mcpScript, "--url", serverUrl],
   };
-  fs.writeFileSync(
-    filePath,
-    JSON.stringify({ ...existing, mcpServers: servers }, null, 2) + "\n",
-    "utf8"
-  );
+  writeTextAtomically(filePath, JSON.stringify({ ...existing, mcpServers: servers }, null, 2) + "\n");
+}
+
+function writeTextAtomically(filePath: string, contents: string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.baton-${process.pid}-${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, contents, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    fs.renameSync(tempPath, filePath);
+  } finally {
+    if (fs.existsSync(tempPath)) fs.rmSync(tempPath, { force: true });
+  }
 }
 
 /**
@@ -674,6 +637,7 @@ export function wireLocalRepoMcpAndSkill(
 ): string[] {
   const root = path.resolve(repoPath);
   const mcpScript = path.resolve(process.cwd(), "cli", "baton-mcp.mjs");
+  const planned = planLocalRepoFiles(root);
   const batonDir = path.join(root, ".baton");
   fs.mkdirSync(batonDir, { recursive: true });
 
@@ -697,17 +661,9 @@ export function wireLocalRepoMcpAndSkill(
   ].join("\n");
 
   // Step 1: Persist Baton's local context, standalone SKILL.md, and pod state.json
-  fs.writeFileSync(
-    path.join(batonDir, "CURRENT_CONTEXT.md"),
-    params.localContextMarkdown,
-    "utf8"
-  );
-  fs.writeFileSync(
-    path.join(batonDir, "SKILL.md"),
-    `---\nname: baton-autonomous-sync\ndescription: Autonomous MCP sync & Space collaboration for ${params.nodeName}\n---\n\n${skillBlock}\n`,
-    "utf8"
-  );
-  fs.writeFileSync(
+  writeTextAtomically(path.join(batonDir, "CURRENT_CONTEXT.md"), params.localContextMarkdown);
+  writeTextAtomically(path.join(batonDir, "SKILL.md"), `---\nname: baton-autonomous-sync\ndescription: Autonomous MCP sync & Space collaboration for ${params.nodeName}\n---\n\n${skillBlock}\n`);
+  writeTextAtomically(
     path.join(batonDir, "state.json"),
     JSON.stringify(
       {
@@ -720,8 +676,7 @@ export function wireLocalRepoMcpAndSkill(
       },
       null,
       2
-    ) + "\n",
-    "utf8"
+    ) + "\n"
   );
 
   // Step 2: Merge Baton stdio MCP server config into Claude Code & Cursor MCP JSON files
@@ -746,15 +701,30 @@ export function wireLocalRepoMcpAndSkill(
 
   const cursorRulePath = path.join(root, ".cursor", "rules", "baton.mdc");
   fs.mkdirSync(path.dirname(cursorRulePath), { recursive: true });
-  fs.writeFileSync(
-    cursorRulePath,
-    `---\ndescription: Baton Autonomous MCP Skill for ${params.nodeName}\nalwaysApply: true\n---\n\n${skillBlock}\n`,
-    "utf8"
-  );
+  writeTextAtomically(cursorRulePath, `---\ndescription: Baton Autonomous MCP Skill for ${params.nodeName}\nalwaysApply: true\n---\n\n${skillBlock}\n`);
 
+  return planned;
+}
+
+export function planLocalRepoFiles(root: string) {
+  // Validate all existing configs before the first write so malformed files cannot be overwritten.
+  for (const relative of [".mcp.json", ".cursor/mcp.json"]) {
+    const filePath = path.join(root, relative);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const config = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (!config || typeof config !== "object" || Array.isArray(config) ||
+          ("mcpServers" in config && (!config.mcpServers || typeof config.mcpServers !== "object" || Array.isArray(config.mcpServers)))) {
+        throw new Error("Expected an object and a map of servers.");
+      }
+    } catch {
+      throw new Error(`Cannot safely update ${relative}: invalid JSON object or mcpServers map. Fix the file before connecting this repository.`);
+    }
+  }
   return [
     ".mcp.json",
     ".cursor/mcp.json",
+    ".baton/state.json",
     ".baton/SKILL.md",
     ".baton/CURRENT_CONTEXT.md",
     "CLAUDE.md",

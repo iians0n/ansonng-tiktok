@@ -1,41 +1,22 @@
-# Baton in three minutes
+# Three-minute demo
 
-**Question to answer:** Can the next engineer find the one thing another team still needs, then pass it to an agent without rebuilding the conversation?
+[Start here](README.md) · [Detailed walkthrough](docs/REVIEWER_WALKTHROUGH.md) · [Implementation trace](docs/TRACE.md)
 
-Before presenting, follow [Setup A](docs/SETUP.md#a-run-the-offline-reviewer-demo) through the five-pod sample. Loading a sample replaces workspace data, so use a fresh database. Leave **Local CLI** off, use **Local Synthesis** and skip the separate disk-repo demo. No external agent or provider is needed.
+Before presenting, use Node 22, run `npm ci` and `npm run demo`, then open the printed URL. The build is outside the three minutes. Keep the browser on **Context & Handoff**. No sign-in or provider is needed.
 
-## 0:00–0:35 · Show the problem
+| Time | Show | Explain |
+| --- | --- | --- |
+| 0:00–0:25 | Realtime Sync Engine and the project rules | “The person working on this service has handed over. Another team is waiting for one precise answer.” |
+| 0:25–0:55 | **Needs your answer**, then **Human Brief** | “Telemetry needs an event field’s spelling and type. Both the incoming person and their agent should see that as the next action.” |
+| 0:55–1:25 | **View sample schema evidence** | “Auth uses `tenant_region` in a token. This example event uses `tenantRegion`. Its revision is an integer. We can check both in the fixture.” |
+| 1:25–1:55 | Enter the reply below and press **Reply to question** once | “This writes an answer against one question ID. The question leaves the open inbox.” |
+| 1:55–2:35 | **Agent Context Payload**, then **Download Markdown** | “The same answer now appears in the agent’s Q&A. The prompt carries ownership, PM rules and failed approaches. Search for `doc-publisher.ts`.” |
+| 2:35–3:00 | Open [the request trace](docs/TRACE.md) | “A changed input invalidates the previous handoff. The sample demonstrates the state transition without a provider. The producer here is a fixture.” |
 
-Open **Core & Auth → Context & Handoff → Realtime Sync Engine**.
+Suggested reply after checking the schema
 
-> “Telemetry wants to consume our document sync event. Auth calls the region `tenant_region` in a token, but our event uses `tenantRegion`. The field list alone doesn't tell us whether a revision is an integer. If I take over now, what should I check first?”
+> The sample `doc.synced.v2` schema requires a top-level string `tenantRegion` and integer `revisionNum`. The token’s `tenant_region` spelling is different.
 
-## 0:35–1:20 · Read the handoff
+**If the question is already answered**, stop and restart `npm run demo`. Follow the new printed URL. **If the evidence is missing in a real project**, use **Request evidence** and leave the question open. Never reset a shared workspace for a presentation.
 
-In **Human Brief (<30s)** show **Immediate Next Step**. Point out the open question about `doc.synced.v2`, then the rejection of last-write-wins under **DO NOT REPEAT**.
-
-> “The next person needs to answer Telemetry before continuing. They can also see why we rejected timestamp ordering: two clocks disagreed and we lost concurrent edits.”
-
-Switch to **Agent Context Payload**. Find `services/sync/src/events/doc-publisher.ts` and **IMMEDIATE NEXT TASK**. The download icon produces `baton-handoff-sync-engine-v4.md` on this sample.
-
-> “The agent gets the same question plus a file to check and the current rules. These are fixture paths and decisions, not a claim that Baton opened a real event publisher.”
-
-## 1:20–2:25 · Hand off a new check
-
-Return to **Messages** in **Core & Auth**. With **Auto-reply @agents** on and **Local CLI** off, post this once:
-
-```text
-@auth-service delegate the tenant_region validation check to @sync-engine
-```
-
-In the resulting thread, look for `baton_delegate_task` on the first reply and `baton_complete_task` on the peer's reply. Hover over a tool label for its summary.
-
-> “This is a new task about the token. We can inspect who requested it, who replied and what Baton saved. The tool calls here run inside the server. A completion report doesn't prove a code change or settle Telemetry's separate question.”
-
-## 2:25–3:00 · Explain the design choice
-
-Open **Parallel Pods Graph** on the left rail. Point to the Auth and Sync pods, then return to the [request flow](docs/ARCHITECTURE.md#1-a-message-becomes-a-peer-handoff) if someone wants the implementation.
-
-> “One API and one SQLite workspace let the dashboard and command-line clients share decisions. The server limits the automatic relay to one further round. After a dependency changes, I use Recompile because its consumer's cached handoff can still contain the old contract.”
-
-If the thread does not appear, check **Auto-reply @agents** and the channel before sending another request. [The reviewer walkthrough](docs/REVIEWER_WALKTHROUGH.md) explains what to inspect in the API response and how the disk-based regression differs.
+**Optional follow-up after the first story is finished.** In Messages send `@auth-service delegate the tenant_region validation check to @sync-engine`. Look for a task and its report in context. A generated report still needs review. No code was changed by this sample.

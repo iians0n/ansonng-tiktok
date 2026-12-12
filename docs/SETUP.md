@@ -1,102 +1,102 @@
-# Set up Baton step by step
+# Setup and operation
 
-Start with [A: the sample](#a-run-the-offline-reviewer-demo). Stop there for the [three-minute demo](../DEMO_SCRIPT.md). [B: local folders](#b-connect-two-disposable-repo-folders) writes files; [C: real clients](#c-connect-an-actual-agent-if-you-want-a-live-run) is optional.
+[All guides](README.md) · [Three-minute demo](../DEMO_SCRIPT.md) · [CLI and MCP](CLI.md) · [Test guide](TESTING_GUIDE.md)
 
-## A. Run the offline reviewer demo
+## Choose a workspace
 
-### 1. Clone and install
+| Goal | Command after installation | Data lifetime |
+| --- | --- | --- |
+| Try the five-pod example | `npm run demo` | Fresh temporary DB per run. Ctrl+C shuts down the private server and discards its workspace. |
+| Develop the app | `npm run dev` | Persistent local database. A new one starts with no registered pods. |
+| Run a production build locally | `npm run build` then `npm start` | Same persistent DB as development unless overridden. |
+| Verify the checkout | `npm test` | Builds once. Each integration suite gets a private database and port. |
 
-Use Git, npm and Bash or Zsh. The [package](../package.json) declares Node.js 20 or newer. Node 22 matches the [container](../Dockerfile). Installation needs network access unless your npm cache is complete. The walkthrough itself needs neither a provider key nor a coding agent.
+Use separate checkouts for simultaneous builds. Next.js shares `.next` between development, builds and local servers.
+
+## Install from a checkout
+
+Use **Node.js 22**, npm and Git. The scripts and examples target macOS or Linux with Bash or Zsh. The repository includes `.nvmrc` for nvm users. Check that `node` and `npm` refer to the same runtime.
 
 ```sh
-git clone https://github.com/iians0n/ansonng-tiktok.git
-cd ansonng-tiktok
 node --version
+npm --version
 npm ci
 ```
 
-If GitHub says **Repository not found**, check that your authenticated account has access to the private repository. If the native SQLite binding fails to install, try Node 22 and reinstall from the lockfile. A missing prebuilt binary can require Python, Make and a C++ compiler.
+The first install may download packages and a native SQLite binding. If no prebuilt binding is available, compiling it requires a C++ toolchain, Python and make. Re-run `npm ci` after switching Node versions.
 
-### 2. Launch an isolated workspace
-
-Use a fresh clone, without credential-bearing `.env*` files. Next.js can load these even after you clear shell variables. With a provider configured, the dashboard can select **Live API** on its first load. Leave **Local CLI** off.
+### Path A · Evaluate without configuring anything
 
 ```sh
-(
-  unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY BATON_ACCESS_TOKEN
-  export BATON_DB_PATH="$(mktemp -d)/baton.db"
-  npm run build && npm start -- --hostname 127.0.0.1 --port 3000
-)
+npm run demo
 ```
 
-Leave that terminal open. Visit the [dashboard](http://127.0.0.1:3000/dashboard) or run `curl -fsS http://127.0.0.1:3000/api/health` from a second terminal. Expect `"ok":true` and `"service":"baton"`. Use the same port everywhere if you change it. A health check only tells you the server responds.
+Open the exact URL printed by the launcher. It ends in `/dashboard?node=sync-engine`. The production server binds a free loopback port and runs in a temporary directory with its own DB, example directory and environment. No provider or repository onboarding is enabled on this server. The build itself still runs in the checkout.
 
-### 3. Try the core workflow
+Follow the [reviewer walkthrough](REVIEWER_WALKTHROUGH.md). Stop with Ctrl+C. Starting again gives you a new URL and fresh data. `npm run demo:setup` is a compatibility alias. It no longer resets a running server or rewrites a shared directory.
 
-> **Protect existing work.** The sample and reset buttons replace the active database contents. Only use the new workspace above. Skip **Try with 2 Real Local Repos**, which writes under `/tmp/baton-demo` independently of the database. The separate `demo:setup` script deletes that directory and attempts a workspace reset. Neither is needed here.
-
-1. In **General**, click **Load 5-Pod Sample**. Expect **Core & Auth** and five pods. The API calls this seed profile `real_repos`, but these are sample records, not five folders on disk.
-2. Open **Context & Handoff** and choose **Realtime Sync Engine**. The **Local Synthesis** handoff compiles automatically. If you use **Members**, click the sparkle icon next to the pod. Clicking an agent's name inserts a mention instead.
-3. Find Telemetry's `doc.synced.v2` question under **Immediate Next Step**. Switch to **Agent Context Payload** and find `services/sync/src/events/doc-publisher.ts`. The download icon saves the Markdown. **Recompile** requests a fresh package.
-4. Use **Parallel Pods Graph** or **Mermaid Architecture** on the far-left rail to see the [same relationships in two views](ARCHITECTURE.md#4-how-the-diagrams-are-built). To see a new task cross pods, [try the delegation prompt](REVIEWER_WALKTHROUGH.md#start-with-the-offline-path).
-
-Stop with Ctrl+C. Restarting the entire block makes a **new** database. It does not delete the previous temporary directory.
-
-## B. Connect two disposable repo folders
-
-For an empty workspace, restart the block in A, skip loading the sample and leave the server running. In another shell, enter the Baton checkout. Use fresh folders, not a working repository. These examples use the CLI from this checkout, without a global install.
-
-### Preview before sending anything
+### Path B · Keep your changes
 
 ```sh
-unset BATON_URL BATON_TOKEN
-url=http://127.0.0.1:3000
-demo_root="$(mktemp -d)"
-mkdir "$demo_root/review-core" "$demo_root/review-web"
-printf '# Review Core\nPublishes document events.\n' > "$demo_root/review-core/README.md"
-printf '# Review Web\nConsumes document events.\n' > "$demo_root/review-web/README.md"
-
-npm run baton -- init "$demo_root/review-core" --agent Codex --mode replay --dry-run
-npm run baton -- init "$demo_root/review-web" --agent Gemini --mode replay --dry-run
+npm run dev
 ```
 
-Inspect the JSON. `--dry-run` reads the folder and prints a snapshot. It does not send it or install anything. With a real project, the snapshot can contain local paths, file excerpts, annotations, authorship information and commit history.
+Open [the dashboard](http://127.0.0.1:3000/dashboard) on the port printed by Next. A new database has no registered pods. The public [guide](http://127.0.0.1:3000/docs) explains the first steps. In another terminal, check liveness with `curl -fsS http://127.0.0.1:3000/api/health`. This tests HTTP availability. Read `/api/state` to also exercise SQLite.
 
-### Register the folders and check the result
+**Loading sample data in this workspace replaces its records.** The dashboard asks for confirmation. The isolated demo is preferable when you want to keep existing work intact. Reset does not undo changes made to connected repositories.
 
-These commands **send the snapshots** to the local server and create `.baton/` in each folder. `--no-agent-files` skips agent instructions, hooks and MCP configuration. It does **not** prevent `.baton/state.json` from storing a token if one is in use. Keep local state and generated config private.
+### Path C · Connect a folder
 
-```sh
-npm run baton -- init "$demo_root/review-core" --agent Codex --mode replay --no-agent-files --url "$url"
-npm run baton -- init "$demo_root/review-web" --agent Gemini --mode replay --no-agent-files --url "$url"
-npm run baton -- status "$demo_root/review-core" --url "$url"
-npm run baton -- handoff "$demo_root/review-core" --human --mode replay --url "$url"
-```
+Start with a small disposable example. The web and CLI flows have different file effects.
 
-Look for **Review Core** and **Review Web** in the dashboard. `status` reads the pod's rule version and inbox. `handoff` compiles a new brief and updates the cache. **Codex** and **Gemini** are labels here. Neither command starts those clients.
-
-## C. Connect an actual agent, if you want a live run
-
-Choose **one** path. Disable **Auto-reply @agents** in the composer if an external client or bridge should handle mentions instead of the dashboard. Use only test data you are permitted to send to that client or provider.
-
-| Path | How to opt in | What to check |
+| Entry point | Inspect first | After approval |
 | --- | --- | --- |
-| External MCP client | Install and sign in separately. In a disposable folder from B, repeat its `init` command without `--no-agent-files`. Review the generated instructions, hook and MCP files before allowing them to run. Open the client there and enable the integration if required. | Have the client list tools and call `baton_sync_context` with its pod ID. Compare the returned rules and inbox with the dashboard. |
-| CLI bridge | Use `npm run baton -- connect "$demo_root/review-core" --url "$url" --no-agent-files --once` only if you want it to process the inbox. Omit `--once` to poll until Ctrl+C. | Even one cycle can acknowledge rules, write local context, answer questions and mark tasks complete. **Use `status` for inspection.** |
-| Server-run CLI | Enable **Local CLI** for a dashboard reply, or explicitly pass `--live-cli` to the bridge. | The server needs the installed executable, sign-in and access to the bound repo. Check the actual reply path and any fallback. |
-| Live API | Configure an allowed provider on the server using [the settings template](../.env.example), restart and select **Live API**. | Check the response provenance. A configured key alone does not show a successful call. |
+| Dashboard connection dialog | Enter an absolute server-visible path, preview planned files, check the owner and agent. | Registers a pod and installs the eight paths below. A later rescan updates metadata without reinstalling files. |
+| Local CLI | `init --dry-run` shows the snapshot. `init --plan` lists paths. | Sends a snapshot, registers the pod and writes context. Full installation can also configure native hooks and client settings. |
+| CLI with `--no-agent-files` | Same preview, include the same flag for the plan. | Writes the three `.baton` files only. |
+| Two example folders | Use the example action in the connection dialog on a persistent server. | Creates Session Vault and Realtime Notifier under a private temporary root and registers both. These are illustrative folders. |
 
-**Mode is per request.** `init --mode replay` controls onboarding, not future replies. The bridge can omit the mode, letting the server use a configured provider. For an offline walkthrough, keep the server free of keys and the local CLI disabled. See [execution modes](ARCHITECTURE.md#execution-modes).
+Web installation manages `.baton/state.json`, `.baton/CURRENT_CONTEXT.md`, `.baton/SKILL.md`, `.mcp.json`, `.cursor/mcp.json`, `CLAUDE.md`, `AGENTS.md` and `.cursor/rules/baton.mdc`. The CLI’s extra settings and hooks are listed in the [CLI reference](CLI.md). Review the snapshot before sending it. It can contain paths, selected documentation, comments, recent commits and manifest text.
 
-## Common setup problems
+A canonical path lets the server recognize a repeat registration. Two folders can share a basename and still receive distinct IDs. A moved folder or a remote path can have different identity semantics. Use the returned pod ID and inspect the registered workspace before retrying.
 
-| Symptom | Check |
+## Configuration
+
+The demo needs none of these settings. For a persistent server, copy only the settings you need from [the example](../.env.example) into an untracked `.env.local` or configure the process environment. Restart the server after changes. Export CLI variables in the terminal running the CLI. Its Node process does not load Next’s environment file.
+
+| Setting | Scope and default |
 | --- | --- |
-| Dashboard starts empty | Expected. Follow A for sample records or B for two new folders. |
-| CLI cannot connect | Check the server URL, port and health response. For a protected workspace, use the matching `BATON_TOKEN` and keep generated files private. |
-| Wrong workspace appears | Stop before resetting anything. Check the URL, server process and database path. |
-| No provider configured | Use **Local Synthesis** for handoffs. |
-| Repo files do not appear | The folder must exist on the server's filesystem. See [hosting boundaries](ARCHITECTURE.md#state-and-deployment). |
-| No new reply | Check the target pod ID and whether the dashboard or an external client is responsible for responding. |
+| `BATON_DB_PATH` | Server. Defaults to `data/baton.db` in the working directory. Use a writable absolute path for a durable volume. |
+| `BATON_ACCESS_TOKEN` | Server. Optional shared workspace passcode. Without it the workspace is open to clients that can reach the server. |
+| `BATON_CLOUD_MODE=1` | Server. Disables arbitrary server-folder connections and local CLI execution, and limits server disk lookup to example folders. It does not add user accounts. |
+| `BATON_LLM_PROVIDER` | Server. `openai`, `gemini` or `anthropic`. When omitted, keys are considered in that order. An explicit selection needs its own key. |
+| `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | Server. Optional. Configure only providers you intend to use. |
+| `OPENAI_MODEL`, `GEMINI_MODEL`, `ANTHROPIC_MODEL` | Server. Optional model override. Check the selected status in the dashboard. |
+| `BATON_URL` | CLI or MCP adapter. Defaults to `http://localhost:3000`. Use the actual server origin. |
+| `BATON_TOKEN` | CLI or MCP client environment. Supply the workspace passcode privately. The installer does not embed it in a project. |
+| `BATON_DEMO_MODE`, `BATON_DEMO_ROOT`, `BATON_FAST_REPLAY` | Internal launcher and tests. Setting the demo flag alone does not create an isolated process or temporary DB. |
 
-For automated checks, use the [testing guide](TESTING_GUIDE.md) in a separate disposable environment.
+The dashboard starts with local synthesis. Selecting a live provider can transmit project information outside your machine. CLI onboarding in auto mode can also use a configured key. Use `--mode replay` for local synthesis. Explicit `--live-cli` can run an installed agent on the **server** with its existing permissions. Review the selected folder and tool before enabling it.
+
+## Persistence and recovery
+
+- Keep the database on durable storage for one server instance. The supplied [Dockerfile](../Dockerfile) sets cloud mode and serves port 3000 by default. Mount persistent storage at `/app/data`, or point `BATON_DB_PATH` at a mounted path. Set a passcode before sharing a deployment. The app assumes a trusted team.
+- Stop writes before copying a database, or use SQLite’s online backup facility. A live WAL database can contain recent writes in sidecar files. Check a restored copy under a separate `BATON_DB_PATH` before relying on it.
+- To disconnect installed files, compare the checkout with the preview and inspect `git status --short` and `git diff`. Remove only Baton-managed entries and blocks, preserving pre-existing settings. There is no automatic uninstall. Resetting the server is a separate action.
+- A normal stop cleans up the isolated demo. A crash can leave a temporary folder. The next launch uses a different folder. A persistent server’s temporary two-folder examples may need to be recreated after a restart.
+
+## Diagnose by symptom
+
+| Symptom | Check next |
+| --- | --- |
+| SQLite binding or module version error | Select Node 22, reinstall with `npm ci` and rebuild. |
+| Missing production build | Use `npm run demo` or `npm test`, or build before running individual suites. |
+| Port in use | Use the demo’s printed port or supply `--port 3001` to Next and set `BATON_URL` accordingly. |
+| Empty dashboard | The persistent workspace starts empty. Check which origin and DB you opened. |
+| `401` or unlock page | Sign in through the browser, or set the passcode in the environment of the actual CLI/MCP process. |
+| `403` on folder connection | Sample or cloud mode restricts local folders. Use a local persistent server for server-side folder access. |
+| `409` on a reply, task or handoff | Refresh and check current state. The question may be answered, the report may have changed, or the compiled snapshot may be stale. |
+| Agent appears idle | Use a unique `@pod-id`. Check whether there is already a reply, pending suggestion or progress report. Inspect the tool trace before retrying. |
+| Missing file preview | A listed path may be sample metadata. Confirm the server can read the actual connected checkout. |
+
+Next, [connect a disposable repository and inspect the tool catalog](CLI.md).

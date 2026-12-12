@@ -256,7 +256,7 @@ ${ANSI.bold}One-Time Zero-Friction Setup:${ANSI.reset}
 
 ${ANSI.bold}Live Local Agent Bridge & Native Hooks:${ANSI.reset}
   ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Stay connected to Baton Brain: auto-sync local skill files when PM rules change,
-  ${ANSI.dim}                                 and auto-answer @mentions & peer questions from live disk code (add --live-cli to run claude/codex/gemini).${ANSI.reset}
+  ${ANSI.dim}                                 and reply to mentions or draft answers to open questions (add --live-cli to run claude/codex/gemini).${ANSI.reset}
   ${ANSI.cyan}baton hook${ANSI.reset} [--event <name>]     Fast non-blocking hook runner for Codex / Gemini CLI / Claude Code (outputs hookSpecificOutput JSON)
 
 ${ANSI.bold}Optional Utilities:${ANSI.reset}
@@ -278,7 +278,7 @@ ${ANSI.bold}Common Options:${ANSI.reset}
   --once               (connect) Run a single sync + inbox reply cycle and exit
   --interval <ms>      (connect) Polling interval in milliseconds (default: 2000)
   --no-agent-files     Skip writing CLAUDE.md / AGENTS.md / GEMINI.md / hook & MCP configs
-  --dry-run            (init) Print extracted IntentSnapshot JSON without syncing
+  --plan               (init) Preview managed paths without writing or registering\n  --dry-run            (init) Print extracted IntentSnapshot JSON without syncing
 `);
 }
 
@@ -318,6 +318,7 @@ function parseCli(argv) {
     reason: null,
     author: null,
     dryRun: false,
+    plan: false,
     noAgentFiles: false,
     liveCli: false,
     once: false,
@@ -345,6 +346,8 @@ function parseCli(argv) {
       opts.mode = "replay";
     } else if (arg === "--live-cli") {
       opts.liveCli = true;
+    } else if (arg === "--plan" || arg === "--preview") {
+      opts.plan = true;
     } else if (arg === "--once") {
       opts.once = true;
     } else if (arg === "--interval" && rest[i + 1]) {
@@ -434,7 +437,6 @@ function resolveTargetAndServer(opts, positionalIndex = 0) {
   ).replace(/\/+$/, "");
   activeAuthToken = (
     opts.authToken ||
-    localState?.authToken ||
     process.env.BATON_TOKEN ||
     ""
   ).trim();
@@ -554,8 +556,8 @@ function upsertMcpJsonConfig(filePath, serverUrl) {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         existing = parsed;
       }
-    } catch {
-      existing = {};
+    } catch (error) {
+      throw new Error(`Cannot safely update ${filePath}: invalid JSON (${error.message}). Fix the file or remove it, then retry.`);
     }
   }
 
@@ -567,9 +569,6 @@ function upsertMcpJsonConfig(filePath, serverUrl) {
       : {};
 
   const mcpArgs = [MCP_SERVER_SCRIPT, "--url", serverUrl];
-  if (activeAuthToken) {
-    mcpArgs.push("--token", activeAuthToken);
-  }
   mcpServers.baton = {
     command: "node",
     args: mcpArgs,
@@ -579,7 +578,31 @@ function upsertMcpJsonConfig(filePath, serverUrl) {
     ...existing,
     mcpServers,
   };
-  fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  writeJsonAtomically(filePath, next);
+}
+
+function writeJsonAtomically(filePath, value) {
+  const tempPath = `${filePath}.baton-${process.pid}-${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, JSON.stringify(value, null, 2) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    fs.renameSync(tempPath, filePath);
+  } finally {
+    if (fs.existsSync(tempPath)) fs.rmSync(tempPath, { force: true });
+  }
+}
+
+function preflightAgentJsonFiles(targetDir, syncAgentFiles) {
+  const paths = [".baton/state.json"];
+  if (syncAgentFiles) paths.push(".mcp.json", ".cursor/mcp.json", ".codex/hooks.json", ".claude/settings.json", ".gemini/settings.json");
+  for (const relative of paths) {
+    const filePath = path.join(targetDir, relative);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      JSON.parse(fs.readFileSync(filePath, "utf8"));
+    } catch (error) {
+      throw new Error(`Cannot safely update ${relative}: invalid JSON. Fix the file before running baton init.`);
+    }
+  }
 }
 
 /**
@@ -617,8 +640,8 @@ function upsertCommandHooksJson(filePath, events, { includeStatusMessage = false
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         existing = parsed;
       }
-    } catch {
-      existing = {};
+    } catch (error) {
+      throw new Error(`Cannot safely update ${filePath}: invalid JSON (${error.message}). Fix the file or remove it, then retry.`);
     }
   }
 
@@ -661,7 +684,7 @@ function upsertCommandHooksJson(filePath, events, { includeStatusMessage = false
     ...existing,
     hooks: hooksObj,
   };
-  fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  writeJsonAtomically(filePath, next);
 }
 
 /**
@@ -678,8 +701,8 @@ function upsertGeminiSettingsJson(filePath, serverUrl) {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         existing = parsed;
       }
-    } catch {
-      existing = {};
+    } catch (error) {
+      throw new Error(`Cannot safely update ${filePath}: invalid JSON (${error.message}). Fix the file or remove it, then retry.`);
     }
   }
 
@@ -691,9 +714,6 @@ function upsertGeminiSettingsJson(filePath, serverUrl) {
       : {};
 
   const mcpArgs = [MCP_SERVER_SCRIPT, "--url", serverUrl];
-  if (activeAuthToken) {
-    mcpArgs.push("--token", activeAuthToken);
-  }
   mcpServers.baton = {
     command: "node",
     args: mcpArgs,
@@ -751,7 +771,7 @@ function upsertGeminiSettingsJson(filePath, serverUrl) {
     mcpServers,
     hooks: hooksObj,
   };
-  fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  writeJsonAtomically(filePath, next);
 }
 
 /**
@@ -785,17 +805,12 @@ function installLocalSkillAndMcp(
     nodeId: node.id,
     name: node.name,
     serverUrl,
-    ...(activeAuthToken ? { authToken: activeAuthToken } : {}),
     status: node.status,
     ackedContextVersion: node.ackedContextVersion,
     contextVersion: globalContext.contextVersion,
     syncedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(
-    path.join(batonDir, "state.json"),
-    JSON.stringify(stateData, null, 2) + "\n",
-    "utf8"
-  );
+  writeJsonAtomically(path.join(batonDir, "state.json"), stateData);
 
   const installedFiles = [
     ".baton/SKILL.md",
@@ -1106,10 +1121,7 @@ function extractRecentCommits(rootDir) {
     .filter((c) => c.hash && c.message);
 }
 
-/**
- * Calls a Baton Brain JSON endpoint with a 30s timeout, printing a concise ANSI
- * error message and exiting with code 1 on network failure or non-2xx responses.
- */
+/** Calls a Baton Brain JSON endpoint. Errors are thrown so the bridge can retry. */
 async function fetchJsonOrExit(url, init = {}) {
   const headers = { ...(init.headers || {}) };
   if (activeAuthToken && !headers.Authorization) {
@@ -1122,26 +1134,26 @@ async function fetchJsonOrExit(url, init = {}) {
       headers,
       signal: AbortSignal.timeout(30_000),
     });
-  } catch {
-    console.error(
-      `${ANSI.red}✗ Could not reach Baton Brain at ${url}.${ANSI.reset}\n  Start the server first: ${ANSI.cyan}npm run dev${ANSI.reset}`
-    );
-    process.exit(1);
+  } catch (error) {
+    const failure = new Error(`Could not reach Baton Brain at ${url}. Start the server first with npm run dev.`);
+    failure.retryable = true;
+    failure.cause = error;
+    throw failure;
   }
 
   let data;
   try {
     data = await response.json();
   } catch {
-    console.error(`${ANSI.red}✗ Non-JSON response (${response.status}).${ANSI.reset}`);
-    process.exit(1);
+    const failure = new Error(`Baton Brain returned a non-JSON response (${response.status}).`);
+    failure.retryable = response.status >= 500;
+    throw failure;
   }
 
   if (!response.ok) {
-    console.error(
-      `${ANSI.red}✗ Brain returned ${response.status}:${ANSI.reset} ${data.error || "Unknown error"}`
-    );
-    process.exit(1);
+    const failure = new Error(`Baton Brain returned ${response.status}: ${data.error || "Unknown error"}`);
+    failure.retryable = response.status >= 500 || response.status === 429;
+    throw failure;
   }
   return data;
 }
@@ -1186,7 +1198,6 @@ async function runInit(opts) {
   ).replace(/\/+$/, "");
   activeAuthToken = (
     opts.authToken ||
-    priorState?.authToken ||
     process.env.BATON_TOKEN ||
     ""
   ).trim();
@@ -1228,6 +1239,16 @@ async function runInit(opts) {
     console.log(JSON.stringify(snapshot, null, 2));
     return;
   }
+
+  if (opts.plan) {
+    const files = [".baton/CURRENT_CONTEXT.md", ".baton/SKILL.md", ".baton/state.json"];
+    if (!opts.noAgentFiles) files.push(".mcp.json", ".cursor/mcp.json", ".codex/hooks.json", ".claude/settings.json", ".gemini/settings.json", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursor/rules/baton.mdc");
+    console.log(JSON.stringify({ plan: true, repoPath: targetDir, files }, null, 2));
+    return { plan: true, files };
+  }
+
+  // Validate every existing JSON config before making the server-side pod or any local changes.
+  preflightAgentJsonFiles(targetDir, !opts.noAgentFiles);
 
   const payloadBytes = Buffer.byteLength(JSON.stringify(snapshot), "utf8");
   console.log(
@@ -1273,6 +1294,7 @@ async function runInit(opts) {
   console.log(
     `   ${ANSI.gray}Installed:${ANSI.reset}   ${installedFiles.join(", ")}`
   );
+  if (activeAuthToken) console.log(`${ANSI.dim}Set BATON_TOKEN in your agent client's environment for MCP access. This token is not saved in the repository.${ANSI.reset}`);
   console.log(
     `   ${ANSI.gray}Dashboard:${ANSI.reset}   ${ANSI.cyan}${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}${ANSI.reset}`
   );
@@ -1410,7 +1432,6 @@ async function runConnect(opts) {
 
     for (const mention of unreadMentions) {
       if (handledMentions.has(mention.messageId)) continue;
-      handledMentions.add(mention.messageId);
       console.log(
         `${ANSI.cyan}← Space @mention from ${mention.from}:${ANSI.reset} "${mention.body.slice(0, 120)}"`
       );
@@ -1424,9 +1445,11 @@ async function runConnect(opts) {
             parentMessageId: mention.messageId,
             prompt: mention.body,
             useLocalCli: opts.liveCli,
+            mode: opts.mode === "live" ? "live" : "replay",
           }),
         }
       );
+      handledMentions.add(mention.messageId);
       answeredCount++;
       console.log(
         `${ANSI.green}→ Replied in thread${ANSI.reset} ${ANSI.dim}(${replyRes.traceLabel || "live"})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
@@ -1442,11 +1465,10 @@ async function runConnect(opts) {
         m.toNodeId === nodeId &&
         m.status === "open" &&
         !String(m.subject || "").startsWith("Mentioned in Space:") &&
-        !handledQuestions.has(m.id)
+        !m.suggestedReply && !handledQuestions.has(m.id)
     );
 
     for (const q of directQuestions) {
-      handledQuestions.add(q.id);
       console.log(
         `${ANSI.purple}← Peer question from ${q.fromPodLabel}:${ANSI.reset} "${q.subject}"`
       );
@@ -1457,14 +1479,17 @@ async function runConnect(opts) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nodeId,
+            questionId: q.id,
             prompt: `${q.subject}\n${q.body}`,
             useLocalCli: opts.liveCli,
+            mode: opts.mode === "live" ? "live" : "replay",
           }),
         }
       );
+      handledQuestions.add(q.id);
       answeredCount++;
       console.log(
-        `${ANSI.green}→ Answered peer question${ANSI.reset} ${ANSI.dim}(${replyRes.traceLabel || "live"})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
+        `${ANSI.green}→ Drafted peer reply for review${ANSI.reset} ${ANSI.dim}(${replyRes.traceLabel || "live"})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
       );
     }
 
@@ -1474,7 +1499,6 @@ async function runConnect(opts) {
     ).filter((t) => t.status === "pending" && !handledTasks.has(t.id));
 
     for (const task of pendingTasks) {
-      handledTasks.add(task.id);
       console.log(
         `${ANSI.amber}← Delegated task from ${task.fromLabel}:${ANSI.reset} "${task.title}"`
       );
@@ -1485,34 +1509,25 @@ async function runConnect(opts) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nodeId,
+            taskId: task.id,
             spaceId: task.spaceId || "space-core",
-            prompt: `Execute delegated task "${task.title}" from ${task.fromLabel}: ${task.instructions}${task.expectedContract ? ` (Expected contract: ${task.expectedContract})` : ""}`,
+            prompt: `Prepare a report on "${task.title}" from ${task.fromLabel}: ${task.instructions}${task.expectedContract ? ` (Expected contract: ${task.expectedContract})` : ""}`,
             useLocalCli: opts.liveCli,
             skipPeerRelay: true,
+            mode: opts.mode === "live" ? "live" : "replay",
           }),
         }
       );
-      await fetchJsonOrExit(
-        `${serverUrl}/api/tasks/${encodeURIComponent(task.id)}/update`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            status: "completed",
-            resultSummary: String(replyRes.text || "Completed delegated task."),
-            postToSpace: false,
-          }),
-        }
-      );
+      handledTasks.add(task.id);
       answeredCount++;
       console.log(
-        `${ANSI.green}→ Completed delegated task${ANSI.reset} ${ANSI.dim}(${task.id})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
+        `${ANSI.green}→ Prepared task report for review${ANSI.reset} ${ANSI.dim}(${task.id})${ANSI.reset}: ${String(replyRes.text || "").slice(0, 160)}`
       );
     }
 
     if (opts.once) {
       console.log(
-        `${ANSI.green}✓ Single sync cycle complete${ANSI.reset} — Rules v${latestVersion} · ${answeredCount} message(s) answered.\n`
+        `${ANSI.green}✓ Single sync cycle complete${ANSI.reset} — Rules v${latestVersion} · ${answeredCount} item(s) processed.\n`
       );
     }
   };
@@ -1531,16 +1546,20 @@ async function runConnect(opts) {
   process.on("SIGINT", onStop);
   process.on("SIGTERM", onStop);
 
+  let retryDelayMs = opts.intervalMs;
   while (!stopped) {
     try {
       await runCycle();
+      retryDelayMs = opts.intervalMs;
     } catch (err) {
+      if (err?.retryable !== true) throw err;
       console.error(
         `${ANSI.amber}⚠ Bridge sync retry:${ANSI.reset}`,
         err instanceof Error ? err.message : String(err)
       );
+      retryDelayMs = Math.min(Math.max(opts.intervalMs, retryDelayMs * 2), 30_000);
     }
-    await new Promise((resolve) => setTimeout(resolve, opts.intervalMs));
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
   }
 }
 
@@ -1833,7 +1852,7 @@ function formatHookContext(data, serverUrl, hookEventName) {
         `- [taskId: "${t.id}"] From ${fromText} (${t.fromNodeId}): "${t.title}"${detailText ? ` — ${detailText}` : ""}${t.expectedContract ? ` (Expected contract: ${t.expectedContract})` : ""}`
       );
       lines.push(
-        `  -> When done, call baton_complete_task({ taskId: "${t.id}", status: "completed", resultSummary: "..." })`
+        `  -> Report progress with baton_complete_task({ nodeId: "${node.id}", taskId: "${t.id}", status: "in_progress", resultSummary: "..." }). Complete only after review.`
       );
     }
   }
@@ -1928,7 +1947,6 @@ async function runHook(opts) {
     ).replace(/\/+$/, "");
     const token = (
       opts.authToken ||
-      localState.authToken ||
       process.env.BATON_TOKEN ||
       ""
     ).trim();
@@ -1978,8 +1996,9 @@ async function runHook(opts) {
           "utf8"
         );
       }
+      const { authToken: _legacyAuthToken, ...safeLocalState } = localState;
       const nextState = {
-        ...localState,
+        ...safeLocalState,
         status: data.node?.status ?? localState.status,
         ackedContextVersion:
           data.node?.ackedContextVersion ?? localState.ackedContextVersion,
@@ -1989,11 +2008,7 @@ async function runHook(opts) {
           localState.contextVersion,
         syncedAt: new Date().toISOString(),
       };
-      fs.writeFileSync(
-        path.join(batonDir, "state.json"),
-        JSON.stringify(nextState, null, 2) + "\n",
-        "utf8"
-      );
+      writeJsonAtomically(path.join(batonDir, "state.json"), nextState);
     } catch {
       // Never fail a hook over local disk write permissions.
     }
@@ -2023,9 +2038,7 @@ function runMcpConfig(opts) {
     process.env.BATON_URL ||
     "http://localhost:3000"
   ).replace(/\/+$/, "");
-  const token = (opts.authToken || process.env.BATON_TOKEN || "").trim();
   const args = [MCP_SERVER_SCRIPT, "--url", serverUrl];
-  if (token) args.push("--token", token);
 
   const config = {
     mcpServers: {
@@ -2079,6 +2092,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(`${ANSI.red}✗ Unexpected Baton CLI error:${ANSI.reset}`, err);
+  console.error(`${ANSI.red}✗ Baton CLI error:${ANSI.reset}`, err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

@@ -7,27 +7,8 @@ import { after, before, describe, test } from "node:test";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const CLI_PATH = path.join(ROOT_DIR, "cli", "baton.mjs");
-const TEST_PORT = 3199;
-const BASE_URL = process.env.BATON_TEST_URL || `http://127.0.0.1:${TEST_PORT}`;
-
-let serverProc = null;
-let tempDir = null;
-
-async function waitForServer(url, timeoutMs = 25000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${url}/api/state`);
-      if (res.ok) return;
-    } catch {
-      // retry until ready
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(
-    `Test server at ${url} did not become ready within ${timeoutMs}ms`
-  );
-}
+import { startWorkspace } from '../scripts/workspace.mjs';
+let BASE_URL, workspace;
 
 async function apiPost(route, body, rawString = false) {
   const res = await fetch(`${BASE_URL}${route}`, {
@@ -131,44 +112,17 @@ describe("Baton CLI Extractor & Regression Suite", () => {
 
 describe("Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite", () => {
   before(async () => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-test-db-"));
-    if (!process.env.BATON_TEST_URL) {
-      const nextBin = path.join(ROOT_DIR, "node_modules", ".bin", "next");
-      const hasBuild = fs.existsSync(path.join(ROOT_DIR, ".next", "BUILD_ID"));
-      const args = hasBuild
-        ? ["start", "-H", "127.0.0.1", "-p", String(TEST_PORT)]
-        : ["dev", "-H", "127.0.0.1", "-p", String(TEST_PORT)];
-
-      serverProc = spawn(nextBin, args, {
-        cwd: ROOT_DIR,
-        env: {
-          ...process.env,
-          BATON_DB_PATH: path.join(tempDir, "baton-test.db"),
-          BATON_FAST_REPLAY: "1",
-          OPENAI_API_KEY: "",
-          GEMINI_API_KEY: "",
-          ANTHROPIC_API_KEY: "",
-        },
-        stdio: "ignore",
-      });
-      await waitForServer(BASE_URL);
-    }
+    workspace = await startWorkspace();
+    BASE_URL = workspace.origin;
   });
 
-  after(() => {
-    if (serverProc && !serverProc.killed) {
-      serverProc.kill("SIGTERM");
-    }
-    if (tempDir) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
+  after(async () => { await workspace?.close(); });
 
   test("Landing page (/), live workspace (/dashboard), and legacy /?node= redirect all work cleanly", async () => {
     const landingRes = await fetch(`${BASE_URL}/`);
     assert.equal(landingRes.status, 200);
     const landingHtml = await landingRes.text();
-    assert.ok(landingHtml.includes("Launch Live Orchestrator Hub"));
+    assert.ok(landingHtml.includes("Open workspace"));
 
     const dashRes = await fetch(`${BASE_URL}/dashboard`);
     assert.equal(dashRes.status, 200);

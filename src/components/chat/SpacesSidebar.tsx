@@ -1,48 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/chat/SpacesSidebar.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Left-side dual-column navigation shell (Panes 1 & 2 of the dashboard):
- *   1. Far-left slim icon rail (`52px`) for switching top-level center views
- *      (`spaces` | `graph` | `mermaid`), opening the PM Rules or MCP modals,
- *      returning to `/`, and switching the active human posting persona.
- *   2. Spaces channel list (`208px`) showing Pinned and Recent Spaces, an
- *      inline `+` Space creator form, and a bottom MCP Live sync status card
- *      with a 1-click "Connect Local Agent" trigger.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - spaces / activeSpaceId / onSelectSpace / onCreateSpace: Manage channel
- *     list selection and creation (`POST /api/spaces` via `BatonApp`).
- *   - activeRailMode / onChangeRailMode: Switch center stage between Spaces,
- *     React Flow Graph, and Mermaid SVG.
- *   - currentPersona / personas / onChangePersona: Controls the bottom-left
- *     human teammate identity switcher popover.
- *   - globalContext / nodes / onOpenMcpModal / onOpenPmRulesModal: Drive the
- *     bottom MCP synced-pod counter and quick modal launchers.
- *   - handleCreate / renderSpaceIcon: Form submission for new Spaces and
- *     kind/id-based Space icon selection.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adding new icon-rail views, customizing Space channel grouping or icons,
- *     or updating the persona switcher / bottom MCP status card.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing the list of demo personas (`PERSONAS` is defined in `BatonApp.tsx`).
- *   - Changing Space creation persistence (`POST /api/spaces`).
- *   - Preserve the fixed sidebar width invariants (`w-[52px]` icon rail +
- *     `w-[208px]` Spaces column, `bg-[#F7F7F8]`, `border-[#E8E8EC]`) so the
- *     center chat column retains stable geometry.
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/components/BatonApp.tsx` (Panes 1 & 2).
- *   - Calls: `AgentAvatar` from `./AgentAvatar`, Next.js `<Link href="/">`, and
- *     parent callbacks in `BatonApp`; no direct `fetch`.
- * ============================================================================
- */
-
 import React, { useState } from "react";
 import Link from "next/link";
 import {
@@ -86,6 +43,7 @@ interface SpacesSidebarProps {
   onChangePersona: (persona: { name: string; role: string }) => void;
   /** Opens `CliQuickstartModal` to connect local folders/agents. */
   onOpenMcpModal: () => void;
+  demoMode?: boolean;
   /** Opens `PmAdminRulesModal` to edit/broadcast PM Global Rules. */
   onOpenPmRulesModal: () => void;
 }
@@ -108,6 +66,7 @@ export function SpacesSidebar({
   onChangePersona,
   onOpenMcpModal,
   onOpenPmRulesModal,
+  demoMode = false,
 }: SpacesSidebarProps) {
   /** Toggles the inline new-Space text input beneath the "Spaces" header. */
   const [creatingSpace, setCreatingSpace] = useState(false);
@@ -223,7 +182,7 @@ export function SpacesSidebar({
             <Shield className="w-[18px] h-[18px]" />
           </button>
 
-          <button
+          {!demoMode && <button
             type="button"
             onClick={onOpenMcpModal}
             title="Effortless MCP Onboarding (baton init)"
@@ -231,7 +190,7 @@ export function SpacesSidebar({
             className="w-9 h-9 rounded-xl flex items-center justify-center text-[#6E6E77] hover:bg-black/[0.04] hover:text-[#2563EB] transition-colors cursor-pointer"
           >
             <Cpu className="w-[18px] h-[18px]" />
-          </button>
+          </button>}
 
           <Link
             href="/docs"
@@ -397,26 +356,19 @@ export function SpacesSidebar({
           )}
         </div>
 
-        {/* Bottom MCP Live Sync Card + Connect Local Agent CTA */}
+        {/* Workspace rule acknowledgement status */}
         <div className="p-2.5 border-t border-[#E8E8EC]">
           <div className="rounded-xl bg-white border border-black/[0.07] p-2.5 space-y-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             <div className="flex items-center justify-between text-[11px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-[#111114]">
-                <span className="w-2 h-2 rounded-full bg-[#00C2BC] ring-2 ring-[#25F4EE]/35" />
-                MCP Live
+                <span className={`w-2 h-2 rounded-full ${syncedCount === nodes.length ? "bg-[#00C2BC]" : "bg-[#F59E0B]"}`} />
+                {syncedCount === nodes.length ? "Rules synced" : "Rules pending"}
               </span>
               <span className="font-mono text-[10.5px] text-[#6E6E77]">
-                {syncedCount}/{nodes.length} · v{globalContext.contextVersion}
+                {syncedCount}/{nodes.length} acknowledged · v{globalContext.contextVersion}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onOpenMcpModal}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-[#111114] hover:bg-[#FE2C55] text-white text-[11.5px] font-medium transition-colors cursor-pointer"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>Connect Local Agent</span>
-            </button>
+            {demoMode ? <div className="text-[10px] text-[#6E6E77]">Sample workspace · local only</div> : <button type="button" onClick={onOpenMcpModal} aria-label="Connect a local coding agent" className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-[#111114] hover:bg-[#FE2C55] text-white text-[11.5px] font-medium transition-colors cursor-pointer"><Cpu className="w-3.5 h-3.5" /><span>Connect Local Agent</span></button>}
           </div>
         </div>
       </aside>

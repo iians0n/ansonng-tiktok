@@ -95,6 +95,9 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Normalize action discriminator (defaults to `"add"`) and admin attribution label.
+    if (!body || (body.action !== undefined && !["add","update","delete","update_goal"].includes(String(body.action)))) {
+      return NextResponse.json({error:"Unknown rule action."}, {status:400});
+    }
     const action =
       body?.action === "update" ||
       body?.action === "delete" ||

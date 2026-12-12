@@ -1,18 +1,4 @@
-/**
- * ============================================================================
- * FILE: src/app/api/tasks/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Agent-to-agent and human-to-agent task delegation endpoints:
- *     - `GET /api/tasks[?nodeId=<id>&status=<status>]`: lists persisted
- *       `AgentTask` records (all or filtered to a pod's inbox/outbox).
- *     - `POST /api/tasks`: creates a delegated task assigned to `toNodeId`,
- *       flags the receiving pod as `needs_input` when appropriate, mirrors a
- *       highlighted Task Handoff card into the target Space (unless
- *       `postToSpace: false`), and logs an activity event.
- * ============================================================================
- */
-
+import { matchingPods } from "@/lib/pod-routing";
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -41,33 +27,10 @@ function detectAgentKind(
   return undefined;
 }
 
-/** Resolves a target pod by exact ID, name substring, or agent label. */
-function resolvePod(query: string, allNodes: DomainNode[]): DomainNode | null {
-  const q = query.trim().toLowerCase();
-  if (!q) return null;
-  return (
-    getDomainNode(query.trim()) ||
-    allNodes.find((n) => n.id.toLowerCase() === q) ||
-    allNodes.find((n) => n.name.toLowerCase() === q) ||
-    allNodes.find((n) => n.name.toLowerCase().includes(q)) ||
-    allNodes.find((n) => n.activeAgent.toLowerCase().includes(q)) ||
-    null
-  );
-}
-
 export async function GET(req: NextRequest) {
   const nodeId = req.nextUrl.searchParams.get("nodeId")?.trim();
   const status = req.nextUrl.searchParams.get("status")?.trim();
-  let tasks = listAgentTasks(100);
-  if (nodeId) {
-    tasks = tasks.filter(
-      (t) => t.toNodeId === nodeId || t.fromNodeId === nodeId
-    );
-  }
-  if (status) {
-    tasks = tasks.filter((t) => t.status === status);
-  }
-  return NextResponse.json({ tasks });
+  return NextResponse.json({ tasks: listAgentTasks(100, {nodeId, status}) });
 }
 
 export async function POST(req: NextRequest) {
@@ -105,7 +68,9 @@ export async function POST(req: NextRequest) {
     }
 
     const allNodes = listDomainNodes();
-    const targetNode = resolvePod(toQuery, allNodes);
+    const targets = matchingPods(toQuery, allNodes);
+    if (targets.length > 1) return NextResponse.json({error: "Multiple assignees match. Use a pod ID."}, {status:409});
+    const targetNode = targets[0];
     if (!targetNode) {
       return NextResponse.json(
         { error: `Target pod '${toQuery}' not found.` },
@@ -117,7 +82,8 @@ export async function POST(req: NextRequest) {
       typeof body.fromNodeId === "string" && body.fromNodeId.trim()
         ? body.fromNodeId.trim()
         : "human";
-    const fromNode = fromNodeId !== "human" ? resolvePod(fromNodeId, allNodes) : null;
+    const fromNode = fromNodeId !== "human" ? getDomainNode(fromNodeId) : null;
+    if (fromNodeId !== "human" && !fromNode) return NextResponse.json({error: "Unknown requesting pod."}, {status:404});
     const shortFromAgent = fromNode
       ? fromNode.activeAgent.replace(/\s*\(MCP\)$/i, "")
       : null;

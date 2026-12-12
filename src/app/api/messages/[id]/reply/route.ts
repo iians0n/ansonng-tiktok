@@ -1,49 +1,3 @@
-/**
- * ============================================================================
- * FILE: src/app/api/messages/[id]/reply/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Peer question resolution endpoint (`baton_reply_peer`). Marks an open
- *   `PeerMessage` as `"answered"`, mirrors the verified answer into
- *   `#space-core`, optionally prepends a newly confirmed `exposedContract`
- *   onto the answering pod, clears `needs_input` status on both the answering
- *   and asking pods once no other open messages remain (reverting to
- *   `rule_update` if their PM rules are stale), and logs a `peer_reply`
- *   activity event inside one atomic SQLite transaction.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `POST /api/messages/[id]/reply`:
- *     - Path param: `id` (URL-encoded `PeerMessage.id`).
- *     - Request JSON: `{ reply: string, repliedBy?: string,
- *       exposedContract?: string }`.
- *     - Response `200`: `{ message: PeerMessage, updatedNode: DomainNode | null }`.
- *     - Response `400`: empty `id`, invalid JSON, or missing `reply`.
- *     - Response `404`: `PeerMessage` not found.
- *     - Response `500`: unexpected DB error.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Changing how answering a peer question updates pod statuses, publishes
- *     contracts, or formats the `#space-core` mirror message.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Posting a thread reply on a Space `ChatMessage` — use
- *     `src/app/api/spaces/messages/[id]/replies/route.ts`.
- *   - Triggering an LLM-synthesized agent reply from the Web UI — use
- *     `src/app/api/spaces/agent-respond/route.ts`.
- *   - Critical invariant: when clearing `needs_input` on `toNode` or
- *     `fromNode`, ALWAYS check `remainingOpen` and `ackedContextVersion <
- *     globalContext.contextVersion` so a pod with another unanswered question
- *     or un-ACKed PM rule is never prematurely marked `"active"`.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `cli/baton-mcp.mjs` (`baton_reply_peer` MCP tool).
- *   - Depends on `src/lib/db.ts` (`getPeerMessage`, `getGlobalContext`,
- *     `getDomainNode`, `listPeerMessages`, `runInTransaction`,
- *     `savePeerMessage`, `saveChatMessage`, `upsertDomainNode`,
- *     `addActivityEvent`).
- * ============================================================================
- */
-
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -51,7 +5,7 @@ import {
   getDomainNode,
   getGlobalContext,
   getPeerMessage,
-  listPeerMessages,
+  listOpenQuestions,
   runInTransaction,
   saveChatMessage,
   savePeerMessage,
@@ -85,6 +39,7 @@ export async function POST(
     // 2. Parse JSON body and enforce mandatory non-empty `reply`.
     let body: {
       reply?: unknown;
+      authorType?: unknown;
       repliedBy?: unknown;
       exposedContract?: unknown;
     };
@@ -113,6 +68,13 @@ export async function POST(
       );
     }
 
+    if (existingMsg.status !== "open" || existingMsg.kind !== "question") {
+      return NextResponse.json({error:"Only open questions can receive an answer."}, {status:409});
+    }
+    if (body.reply.trim().length > 1500) {
+      return NextResponse.json({error:"Reply must be 1,500 characters or fewer."}, {status:400});
+    }
+    const human = body.authorType === "human";
     // 4. Resolve answering (`toNode`) and asking (`fromNode`) pods and compose answered PeerMessage.
     const now = new Date().toISOString();
     const globalContext = getGlobalContext();
@@ -138,7 +100,7 @@ export async function POST(
     };
 
     // Snapshot all OTHER open messages so we know whether `toNode`/`fromNode` can safely clear `needs_input`.
-    const allMessages = listPeerMessages(100);
+    const allMessages = listOpenQuestions();
     const remainingOpen = allMessages.filter(
       (m) => m.id !== existingMsg.id && m.status === "open"
     );
@@ -150,17 +112,17 @@ export async function POST(
       savePeerMessage(updatedMsg);
 
       // Mirror verified peer reply live into the collaborative Space
-      const replyAgentName = toNode
+      const replyAgentName = human ? repliedBy : toNode
         ? toNode.activeAgent.replace(/\s*\(MCP\)$/i, "")
         : repliedBy;
       const replyLower = replyAgentName.toLowerCase();
       saveChatMessage({
         id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
         spaceId: "space-core",
-        authorType: "agent",
+        authorType: human ? "human" : "agent",
         authorName: replyAgentName,
         authorRole: toNode?.humanOwner,
-        agentKind: replyLower.includes("claude")
+        agentKind: human ? undefined : replyLower.includes("claude")
           ? "claude"
           : replyLower.includes("cursor")
             ? "cursor"
@@ -171,10 +133,9 @@ export async function POST(
                 : undefined,
         nodeId: toNode?.id,
         body: `Replied to **${updatedMsg.subject}**: ${updatedMsg.reply}`,
-        mentions: fromNode
-          ? [fromNode.activeAgent.replace(/\s*\(MCP\)$/i, "")]
-          : [],
-        mcpTool: "baton_reply_peer",
+        mentions: [],
+        traceLabel: human ? "Human answer" : "Peer answer",
+        mcpTool: human ? undefined : "baton_reply_peer",
         createdAt: now,
       });
 
@@ -206,7 +167,7 @@ export async function POST(
                 ? "rule_update"
                 : "active"
               : toNode.status,
-          lastMcpSyncAt: now,
+          lastMcpSyncAt: human ? toNode.lastMcpSyncAt : now,
           updatedAt: now,
         };
         upsertDomainNode(updatedToNode);

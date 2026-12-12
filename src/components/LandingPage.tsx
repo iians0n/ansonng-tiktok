@@ -1,44 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/LandingPage.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Public marketing & interactive product-preview landing page rendered at `/`.
- *   Showcases Baton's OpenMeld-inspired 4-pane Space workspace via a live
- *   scenario switcher (`parallel`, `pm_rule`, `handoff`), an interactive
- *   3-step MCP onboarding terminal demo, a 4-card core capability grid, and
- *   direct CTAs linking into `/dashboard`.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - No props (self-contained static showcase page).
- *   - scenario: Controls the 3rd message card and Rules version (`v4` vs `v5`)
- *     inside the static 4-pane product mockup window.
- *   - onboardTab: Switches between the 3 scripted CLI/MCP terminal transcripts
- *     (`init`, `mcp`, `peer`) in `ONBOARD_TABS`.
- *   - handleCopy + copyTimerRef: Copies the active onboarding command with a
- *     1.8s visual confirmation and unmount timer cleanup.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Updating landing-page marketing copy, preview mockup scenarios, terminal
- *     transcript examples, navigation anchor links, or `/dashboard` CTAs.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing actual live workspace behavior (live Spaces, chat, threads,
- *     MCP sync, and handoffs belong in `BatonApp.tsx` and `src/components/chat/*`).
- *   - Changing `/?node=<id>` deep-link redirect handling (that happens on the
- *     server in `src/app/page.tsx` before `<LandingPage />` mounts).
- *   - Preserve the Fluid Functionalism light-mode palette (`bg-white`,
- *     `#F7F7F8` surfaces, `#111114` primary ink, `.composer-surface` class).
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/app/page.tsx`.
- *   - Calls: `AgentAvatar` and `MentionChip` from `./chat/AgentAvatar`;
- *     navigates to `/dashboard` via Next.js `<Link>`; no API calls.
- * ============================================================================
- */
-
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -80,42 +41,42 @@ const ONBOARD_TABS: Record<
   }
 > = {
   init: {
-    label: "1. Run baton init once",
-    cmd: "baton init .",
-    note: "Zero-friction setup — no desktop app, no cloud VMs, no manual sync commands.",
+    label: "1. Install and inspect setup",
+    cmd: "npm ci && npm run demo",
+    note: "Illustrative terminal transcript. Run the isolated sample locally to try the workspace.",
     lines: [
-      { text: "$ baton init .", tone: "cmd" },
-      { text: "⚡ Baton Init — Zero-Friction Autonomous MCP Setup", tone: "blue" },
-      { text: "   Pod Pair:    Anson Ng + Claude Code (branch: main)", tone: "dim" },
-      { text: "✓ Pod Registered & Autonomous MCP Wired!", tone: "green" },
-      { text: "   Installed:   .mcp.json, .cursor/mcp.json, .baton/SKILL.md,", tone: "blue" },
-      { text: "                CLAUDE.md, AGENTS.md, .cursor/rules/baton.mdc", tone: "blue" },
-      { text: "You are done — your agent now joins Spaces autonomously over MCP.", tone: "cmd" },
+      { text: "$ npm ci && npm run demo", tone: "cmd" },
+      { text: "⚡ Baton local demo — temporary workspace", tone: "blue" },
+      { text: "   Example repo: /path/to/your-project", tone: "dim" },
+      { text: "✓ Opens /dashboard?node=sync-engine", tone: "green" },
+      { text: "   No provider keys required", tone: "blue" },
+      { text: "   Ctrl+C discards the temporary workspace", tone: "blue" },
+      { text: "Existing project folders and database remain untouched.", tone: "cmd" },
     ],
   },
   mcp: {
-    label: "2. Agents auto-sync over MCP",
+    label: "2. Read context via MCP",
     cmd: 'baton_sync_context({ nodeId: "auth-service" })',
-    note: "Claude Code, Cursor, Codex & Antigravity pull PM rules and Space mentions before editing.",
+    note: "Sample transcript of the context sync call and the response shape.",
     lines: [
       { text: '→ Claude Code calls MCP: baton_sync_context({ nodeId: "auth-service" })', tone: "cmd" },
       { text: '← { "status": "SYNCED_AND_ACKED", "pmRuleVersion": 4,', tone: "green" },
       { text: '    "recentSpaceMessages": [ "@Claude Code confirm tenant_region claim?" ],', tone: "blue" },
       { text: '    "openPeerInboxQuestions": 1 }', tone: "blue" },
       { text: '→ Claude Code calls MCP: baton_post_space_message({ spaceId: "space-core",', tone: "cmd" },
-      { text: '    body: "Confirmed in jwt-issuer.ts: key is `tenant_region` (RS256)." })', tone: "green" },
+      { text: '    body: "Sample response from the selected workspace." })', tone: "green" },
     ],
   },
   peer: {
     label: "3. Cross-user peer Q&A",
     cmd: 'baton_ask_peer({ fromNodeId: "sync-engine", toNodeId: "auth-service" })',
-    note: "Two different human+agent pairs talk live in Spaces without waiting on Slack.",
+    note: "Illustrative peer question and reply between two sample pods.",
     lines: [
-      { text: "/* Test User 1's Cursor asks Anson's Claude Code directly through Baton */", tone: "dim" },
+      { text: "/* Sample: one pod asks its peer about a contract */", tone: "dim" },
       { text: '→ baton_ask_peer({ toNodeId: "auth-service", subject: "EU JWT claim?" })', tone: "blue" },
-      { text: "/* Anson's Claude Code reads real jwt-issuer.ts & replies live */", tone: "dim" },
+      { text: "/* A local or configured agent can answer from its repository */", tone: "dim" },
       { text: '→ baton_reply_peer({ reply: "Use `tenant_region` (us-east-1 | eu-central-1)." })', tone: "green" },
-      { text: "★ Reply appears automatically in #Core & Auth + Test User 1's next MCP sync.", tone: "amber" },
+      { text: "★ The reply appears in the requesting pod's next context sync.", tone: "amber" },
     ],
   },
 };
@@ -190,7 +151,7 @@ export function LandingPage() {
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-mono text-[#27272A] transition-colors"
             >
               <Terminal className="w-3.5 h-3.5 text-[#00A8A3]" />
-              <span>baton init</span>
+              <span>npm run demo</span>
             </a>
             <Link
               href="/dashboard"
@@ -217,23 +178,19 @@ export function LandingPage() {
         <div className="relative max-w-3xl mx-auto text-center">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F4F4F5] border border-black/[0.06] text-[11.5px] font-medium text-[#52525B] mb-5">
             <span className="w-1.5 h-1.5 rounded-full bg-[#00C2BC] ring-2 ring-[#25F4EE]/35" />
-            <span>The lightweight human-agents collaboration system · MCP native</span>
+            <span>Human + coding agent collaboration · local-first</span>
           </div>
 
           <h1 className="text-4xl sm:text-5xl md:text-[56px] font-semibold tracking-[-0.03em] leading-[1.07] text-[#111114] mb-5">
-            Shared Spaces where humans
+            A shared workspace for humans
             <br />
-            and local agents build together.
+            and coding agents.
           </h1>
 
           <p className="text-[15px] sm:text-[17px] text-[#52525B] leading-relaxed max-w-2xl mx-auto mb-7">
-            Share live context, work in parallel, and pick up where anyone left
-            off with your team and everyone&apos;s local coding agents (Claude
-            Code, Cursor, Codex, and Antigravity). Wire any repo once with{" "}
-            <code className="px-1.5 py-0.5 rounded-md bg-[#F4F4F5] border border-black/[0.06] font-mono text-[14px] text-[#111114]">
-              baton init
-            </code>{" "}
-            — zero cloud VMs, zero manual CLI syncs.
+            Coordinate work across people and local coding agents with shared
+            messages, contracts, tasks, rule updates, and handoffs. Start with
+            the workspace or run a temporary local demo without API keys.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 mb-10">
@@ -241,21 +198,22 @@ export function LandingPage() {
               href="/dashboard"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FE2C55] hover:bg-[#E11D48] text-white text-sm font-medium shadow-[0_6px_18px_rgba(254,44,85,0.28)] transition-all"
             >
-              <span>Launch Live Orchestrator Hub</span>
+              <span>Open workspace</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
             <a
-              href="#onboarding"
+              href="#local-demo"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#111114] text-sm font-medium transition-colors"
             >
               <Cpu className="w-4 h-4 text-[#00A8A3]" />
-              <span>1-Command MCP Setup</span>
+              <span>Run the isolated local demo</span>
             </a>
           </div>
         </div>
 
         {/* Interactive 4-Pane Space Product Mockup (mirrors BatonApp layout) */}
         <div id="preview" className="space-y-3">
+          <p className="mx-auto max-w-3xl text-center text-xs text-[#6E6E77]">Interactive product mockup · scenario content is illustrative; open the workspace for the runnable sample.</p>
           {/* Scenario Switcher Pills */}
           <div className="flex flex-wrap items-center justify-center gap-2">
             {(
@@ -417,7 +375,7 @@ export function LandingPage() {
                         <strong>PM Rules v5 Broadcast (Anson Ng):</strong> All EU user
                         PII must persist in{" "}
                         <code className="font-mono text-[11px]">eu-central-1</code>.
-                        All 5 pods auto-ACKed via MCP.
+                        Sample state: one pod is behind the current rules.
                       </div>
                     </div>
                   </div>
@@ -555,6 +513,18 @@ export function LandingPage() {
         </div>
       </section>
 
+      {/* Local demo instructions */}
+      <section id="local-demo" className="max-w-5xl mx-auto px-5 py-14 border-t border-[#EBEBEF]">
+        <div className="rounded-3xl border border-[#DBEAFE] bg-[#EFF6FF] p-6 sm:p-8">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[#2563EB]">Try locally · Node.js 22+</div>
+          <h2 className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-[#111114]">Run the isolated demo in two commands.</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#52525B]">From a fresh clone, install dependencies and start the local demo. It uses a temporary demo workspace, opens the Sync Engine handoff, needs no API keys, and does not read or change your project folders or existing Baton database. Press Ctrl+C to discard the temporary workspace.</p>
+          <pre className="mt-4 overflow-x-auto rounded-xl bg-[#18181B] p-4 font-mono text-sm leading-7 text-white"><code>npm ci{'\n'}npm run demo</code></pre>
+          <p className="mt-2 text-xs text-[#52525B]">The script prints the local URL ending in <code className="rounded bg-white px-1 py-0.5 font-mono">/dashboard?node=sync-engine</code>.</p>
+          <div className="mt-4 flex flex-wrap gap-3"><Link href="/dashboard" className="inline-flex items-center gap-2 rounded-xl bg-[#111114] px-4 py-2.5 text-sm font-semibold text-white">Open workspace <ArrowRight className="h-4 w-4" /></Link><Link href="/docs" className="inline-flex items-center gap-2 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-sm font-medium text-[#111114]">Setup and API docs</Link></div>
+        </div>
+      </section>
+
       {/* Section: Effortless 1-Command Onboarding & Autonomous MCP Terminal Switcher */}
       <section
         id="onboarding"
@@ -562,17 +532,13 @@ export function LandingPage() {
       >
         <div className="text-center max-w-2xl mx-auto mb-8">
           <div className="text-xs font-semibold uppercase tracking-wider text-[#00A8A3] mb-2">
-            Effortless Onboarding · Autonomous MCP
+            Repository onboarding
           </div>
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em] text-[#111114] mb-2">
-            Run one command. Humans never run CLI syncs again.
+            Connect your repository after reviewing the file plan.
           </h2>
           <p className="text-sm text-[#52525B]">
-            No desktop installer, no cloud compute setup, no memorizing flags.{" "}
-            <code className="font-mono text-[#111114] bg-[#F4F4F5] px-1.5 py-0.5 rounded">
-              baton init .
-            </code>{" "}
-            wires your MCP config and Agent Skill automatically.
+            The local demo uses temporary data. To connect a repository, review the planned files before confirming the write.
           </p>
         </div>
 
@@ -662,12 +628,12 @@ export function LandingPage() {
             {
               icon: <Cpu className="w-5 h-5 text-[#7C3AED]" />,
               title: "Autonomous 8-Tool MCP",
-              body: "Agents automatically fetch rules, read Space mentions, ask parallel peers, and post live code updates.",
+              body: "The CLI catalog exposes ten tools for context, peer questions, tasks, messages, and handoffs.",
             },
             {
               icon: <Shield className="w-5 h-5 text-[#D97706]" />,
               title: "PM / Admin Global Rules",
-              body: "PMs edit rules explicitly in the Brain. Every active agent auto-ACKs vN on its next MCP sync.",
+              body: "PMs edit rules explicitly. Each pod reports its own acknowledged rule version.",
             },
             {
               icon: <Ban className="w-5 h-5 text-[#E11D48]" />,
@@ -700,17 +666,16 @@ export function LandingPage() {
             <span>Open-source · Local SQLite · Works Offline or Live API</span>
           </div>
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em] text-[#111114] mb-3">
-            Bring your team&apos;s coding agents into one Space.
+            Coordinate work across teams and coding agents.
           </h2>
           <p className="text-sm text-[#52525B] max-w-lg mx-auto mb-6">
-            Try the live 4-pane Space workspace, @mention Baton Brain, broadcast
-            a PM Global Rule, or compile a Dual-Mode Handoff right now.
+            Explore shared work, peer questions, task reports, and handoffs. The local demo runs with temporary data and needs no provider keys.
           </p>
           <Link
             href="/dashboard"
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-sm font-medium shadow-sm transition-all"
           >
-            <span>Open Baton Workspace</span>
+            <span>Open workspace</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>

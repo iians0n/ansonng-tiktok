@@ -1,48 +1,3 @@
-/**
- * ============================================================================
- * FILE: src/lib/db.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Single-file SQLite persistence layer (`better-sqlite3`, WAL mode) for the
- *   Baton Orchestrator Brain. Manages database lifecycle, idempotent schema
- *   creation & v1->v3 column migrations, atomic transaction wrappers, automatic
- *   seeding, cache invalidation for Dual-Mode Handoffs, LLM provider env detection,
- *   and full `WorkspaceStateResponse` assembly for `GET /api/state`.
- *
- * KEY EXPORTS / SECTIONS:
- *   - Transactions & Lifecycle: `runInTransaction`, `resetWorkspace`, `getWorkspaceState`
- *   - Global PM Governance: `getGlobalContext`, `saveGlobalContext`
- *   - Domain Pods: `listDomainNodes`, `getDomainNode`, `upsertDomainNode`
- *   - Peer Relay Q&A: `listPeerMessages`, `getPeerMessage`, `savePeerMessage`
- *   - Activity & Handoff Cache: `listActivityEvents`, `addActivityEvent`, `saveCachedHandoff`, `getCachedHandoff`
- *   - Collaborative Spaces: `listSpaces`, `saveSpace`, `listChatMessages`, `getChatMessage`, `saveChatMessage`, `saveChatReply`
- *   - Provider Detection: `detectLlmStatus`
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adding new SQLite tables/columns (pair DDL with an idempotent `PRAGMA table_info`
- *     migration if modifying an existing table), CRUD helpers, or workspace projections.
- *   - Adjusting LLM provider resolution order or default model names in `detectLlmStatus`.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - NEVER remove `COALESCE(excluded.repo_path, domain_nodes.repo_path)` in
- *     `upsertDomainNode`: MCP sync/publish updates omit `repoPath`, so removing
- *     `COALESCE` would silently erase connected local disk paths!
- *   - NEVER change `listDomainNodes` ordering (`ORDER BY created_at ASC, rowid ASC`):
- *     stable insertion order prevents radial graph nodes from teleporting after edits
- *     (guarded by regression test in `tests/baton.test.mjs`).
- *   - NEVER disable WAL mode or `busy_timeout = 5000`, which allow parallel MCP
- *     agents and Next.js API routes to read/write concurrently without `SQLITE_BUSY`.
- *   - Always invalidate `handoff_cache` whenever global rules, a pod, or peer messages mutate.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Dependencies: `better-sqlite3`, `node:fs`, `node:path`, `src/lib/mermaid.ts`,
- *     `src/lib/repo-reader.ts`, `src/lib/seed.ts`, `src/lib/types.ts`.
- *   - Called by: `src/lib/llm.ts` (`detectLlmStatus`) and every route handler under
- *     `src/app/api/**` (`state`, `reset`, `onboard`, `handoff`, `context/[nodeId]`,
- *     `admin/rules`, `mcp/sync`, `mcp/publish`, `messages/**`, `node/ruled-out`,
- *     `repos/connect`, `repos/files`, `spaces/**`).
- * ============================================================================
- */
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
@@ -92,7 +47,7 @@ function getDbPath(): string {
 }
 
 /**
- * Configures SQLite pragmas for concurrent multi-agent access, creates all 8 core
+ * Configures SQLite pragmas for concurrent multi-agent access, creates core
  * tables if missing, and runs idempotent `ALTER TABLE` migrations on legacy v1 DBs.
  */
 function initSchema(db: Database.Database): void {
@@ -235,6 +190,21 @@ function initSchema(db: Database.Database): void {
     );
   `);
 
+  // Versions are durable across restarts. A chat reply or activity event changes
+  // the dashboard, but cannot invalidate a handoff that never reads it.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_versions (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      state INTEGER NOT NULL DEFAULT 0, handoff INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO workspace_versions(id) VALUES (1);
+    CREATE INDEX IF NOT EXISTS chat_recent ON chat_messages(created_at);
+    CREATE INDEX IF NOT EXISTS space_recent ON chat_messages(space_id, created_at);
+    CREATE INDEX IF NOT EXISTS replies_by_parent ON chat_replies(parent_message_id, created_at);
+    CREATE INDEX IF NOT EXISTS questions_by_recipient ON peer_messages(to_node_id, status, created_at);
+    CREATE INDEX IF NOT EXISTS tasks_by_recipient ON agent_tasks(to_node_id, status, created_at);
+  `);
+
   // Graceful, idempotent column migrations so existing v1/v2 `baton.db` files upgrade cleanly in place
   const columns = db
     .prepare("PRAGMA table_info(domain_nodes)")
@@ -264,6 +234,11 @@ function initSchema(db: Database.Database): void {
     db.exec("ALTER TABLE domain_nodes ADD COLUMN repo_path TEXT");
   }
 
+  const questionColumns = db.prepare("PRAGMA table_info(peer_messages)").all() as {name:string}[];
+  for (const name of ["suggested_reply", "suggestion_source"]) {
+    if (!questionColumns.some(c => c.name === name)) db.exec(`ALTER TABLE peer_messages ADD COLUMN ${name} TEXT`);
+  }
+
   const chatMsgCols = new Set(
     (db.prepare("PRAGMA table_info(chat_messages)").all() as { name: string }[]).map((c) => c.name)
   );
@@ -277,7 +252,32 @@ function initSchema(db: Database.Database): void {
   if (!chatReplyCols.has("tool_calls_json")) {
     db.exec("ALTER TABLE chat_replies ADD COLUMN tool_calls_json TEXT NOT NULL DEFAULT '[]'");
   }
+  if (!chatMsgCols.has("trace_label")) db.exec("ALTER TABLE chat_messages ADD COLUMN trace_label TEXT");
+  if (!chatReplyCols.has("trace_label")) db.exec("ALTER TABLE chat_replies ADD COLUMN trace_label TEXT");
+
+  const inputs = ["domain_nodes", "global_context", "agent_tasks", "peer_messages"];
+  for (const table of [...inputs, "spaces", "chat_messages", "chat_replies", "activity_events"]) {
+    for (const action of ["INSERT", "UPDATE", "DELETE"]) {
+      const affectsHandoff = inputs.includes(table);
+      // Compare content fields, ignoring last_mcp_sync_at and updated_at heartbeats.
+      const when = table === "domain_nodes" && action === "UPDATE"
+        ? "WHEN " + [...new Set([...colNames, "acked_context_version", "repo_path", "current_task", "exposed_contracts_json"])]
+            .filter(k => !["updated_at", "last_mcp_sync_at"].includes(k))
+            .map(k => `OLD."${k}" IS NOT NEW."${k}"`).join(" OR ")
+        : "";
+      db.exec(`CREATE TRIGGER IF NOT EXISTS bump_${table}_${action} AFTER ${action} ON ${table}
+        ${when} BEGIN
+          UPDATE workspace_versions SET state = state + 1${affectsHandoff ? ", handoff = handoff + 1" : ""} WHERE id = 1;
+        END;`);
+    }
+  }
 }
+
+export function getVersions(): {state: number; handoff: number} {
+  return getDb().prepare("SELECT state, handoff FROM workspace_versions WHERE id = 1").get() as {state: number; handoff: number};
+}
+
+export const isDemo = () => ["1", "true"].includes(process.env.BATON_DEMO_MODE || "");
 
 /**
  * Lazily opens, initializes, and seeds the singleton SQLite database connection.
@@ -299,8 +299,7 @@ function getDb(): Database.Database {
     .get() as { count: number };
 
   if (row.count === 0) {
-    // Brand-new database: start on a clean onboarding slate with zero fake demo pods
-    seedDatabase(db, "empty");
+    seedDatabase(db, isDemo() ? "real_repos" : "empty");
   } else {
     // Existing pre-Spaces DB: backfill default channels non-destructively
     const spacesRow = db
@@ -399,7 +398,7 @@ export function runInTransaction<T>(fn: () => T): T {
 }
 
 /**
- * Atomically wipes all 8 workspace tables and repopulates them from `src/lib/seed.ts`
+ * Atomically replaces workspace data and repopulates them from `src/lib/seed.ts`
  * for the requested profile (`"real_repos"` or `"empty"`).
  */
 function seedDatabase(
@@ -533,14 +532,14 @@ function seedDatabase(
     const insertChat = db.prepare(
       `INSERT INTO chat_messages (
         id, space_id, author_type, author_name, author_role, agent_kind,
-        node_id, body, mentions_json, mcp_tool, highlight, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        node_id, body, mentions_json, mcp_tool, highlight, trace_label, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sample conversation', ?)`
     );
     const insertReply = db.prepare(
       `INSERT INTO chat_replies (
         id, parent_message_id, author_type, author_name, author_role,
-        agent_kind, node_id, body, mcp_tool, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        agent_kind, node_id, body, mcp_tool, trace_label, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sample conversation', ?)`
     );
     for (const m of chatMsgs) {
       insertChat.run(
@@ -721,7 +720,7 @@ export function getDomainNode(id: string): DomainNode | null {
 }
 
 /**
- * Inserts or updates a `DomainNode` and invalidates its entry in `handoff_cache`.
+ * Inserts or updates a pod. Content changes advance the handoff revision.
  *
  * CRITICAL INVARIANT (`COALESCE` on `repo_path`):
  *   `repo_path = COALESCE(excluded.repo_path, domain_nodes.repo_path)` preserves an
@@ -776,8 +775,7 @@ export function upsertDomainNode(node: DomainNode): void {
     node.createdAt || node.updatedAt,
     node.updatedAt
   );
-  // Invalidate this pod's cached handoff so fresh ADRs, contracts, and dead ends appear immediately
-  db.prepare("DELETE FROM handoff_cache WHERE node_id = ?").run(node.id);
+
 }
 
 /** Snake-case SQLite row shape returned from `SELECT * FROM peer_messages`. */
@@ -792,6 +790,8 @@ interface RawMessageRow {
   body: string;
   reply: string | null;
   replied_by: string | null;
+  suggested_reply: string | null;
+  suggestion_source: string | null;
   replied_at: string | null;
   status: PeerMessage["status"];
   created_at: string;
@@ -810,20 +810,38 @@ function hydrateMessage(r: RawMessageRow): PeerMessage {
     body: r.body,
     reply: r.reply || undefined,
     repliedBy: r.replied_by || undefined,
+    suggestedReply: r.status === "open" ? r.suggested_reply || undefined : undefined,
+    suggestionSource: r.status === "open" ? r.suggestion_source || undefined : undefined,
     repliedAt: r.replied_at || undefined,
     status: r.status,
     createdAt: r.created_at,
   };
 }
 
-/** Returns the most recent `limit` cross-pod messages (newest first). */
-export function listPeerMessages(limit = 60): PeerMessage[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      "SELECT * FROM peer_messages ORDER BY created_at DESC, rowid DESC LIMIT ?"
-    )
-    .all(limit) as RawMessageRow[];
+/** Attach the draft to its question only if it is still awaiting this pod. */
+export function savePeerDraft(id: string, nodeId: string, text: string, source: string) {
+  return getDb().prepare(`UPDATE peer_messages SET suggested_reply = ?, suggestion_source = ?
+    WHERE id = ? AND to_node_id = ? AND kind = 'question' AND status = 'open'`)
+    .run(text.slice(0,1500), source, id, nodeId).changes === 1;
+}
+
+/** Scope before limiting. Old chat mirrors remain on disk but are notifications, not work. */
+export function listPeerMessages(limit = 60, nodeId?: string): PeerMessage[] {
+  const scoped = nodeId ? "AND (from_node_id = ? OR to_node_id = ? OR to_node_id = 'all')" : "";
+  const rows = getDb().prepare(`
+    SELECT * FROM peer_messages
+    WHERE NOT (from_node_id = 'orchestrator-brain' AND subject LIKE 'Mentioned in Space:%')
+    ${scoped} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+    .all(...(nodeId ? [nodeId, nodeId] : []), limit) as RawMessageRow[];
+  return rows.map(hydrateMessage);
+}
+
+export function listOpenQuestions(nodeId?: string): PeerMessage[] {
+  const rows = getDb().prepare(`
+    SELECT * FROM peer_messages WHERE status = 'open' AND kind = 'question'
+    AND NOT (from_node_id = 'orchestrator-brain' AND subject LIKE 'Mentioned in Space:%')
+    ${nodeId ? "AND to_node_id = ?" : ""} ORDER BY created_at DESC, rowid DESC`)
+    .all(...(nodeId ? [nodeId] : [])) as RawMessageRow[];
   return rows.map(hydrateMessage);
 }
 
@@ -961,6 +979,7 @@ export function resetWorkspace(profile: "real_repos" | "empty"): void {
  * Never leaks raw API keys in the returned `LlmStatus` object.
  */
 export function detectLlmStatus(): LlmStatus {
+  if (isDemo()) return { configured: false, provider: null, model: null };
   const explicit = process.env.BATON_LLM_PROVIDER?.toLowerCase();
 
   if (
@@ -1044,26 +1063,33 @@ export function saveSpace(space: Space): void {
   );
 }
 
-/**
- * Lists top-level `ChatMessage` rows (optionally filtered to a single `spaceId`),
- * hydrating every message's nested `replies` array in O(M + R) time via an in-memory Map.
- */
+/** Select the newest window first. Display it in chronological order. */
 export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
+  const sql = `SELECT * FROM chat_messages ${spaceId ? "WHERE space_id = ?" : ""}
+    ORDER BY created_at DESC, rowid DESC LIMIT ?`;
+  return hydrateChatRows(getDb().prepare(sql).all(...(spaceId ? [spaceId] : []), limit).reverse());
+}
+
+/** Delivery is independent of the timeline window. Match structured targets, never substrings. */
+export function listUnreadMentions(node: DomainNode): ChatMessage[] {
+  const aliases = [node.id, node.name, node.activeAgent.replace(/\s*\(MCP\)$/i, "")]
+    .map(v => v.toLowerCase());
+  const rows = getDb().prepare(`
+    SELECT m.* FROM chat_messages AS m
+    WHERE m.author_type = 'human' AND (m.node_id IS NULL OR m.node_id <> ?)
+      AND EXISTS (SELECT 1 FROM json_each(m.mentions_json) WHERE lower(value) IN (?, ?, ?))
+      AND NOT EXISTS (SELECT 1 FROM chat_replies AS r WHERE r.parent_message_id = m.id
+        AND (r.node_id = ? OR (r.node_id IS NULL AND r.author_type = 'agent' AND lower(r.author_name) = ?)))
+    ORDER BY m.created_at ASC, m.rowid ASC LIMIT 40
+  `).all(node.id, ...aliases, node.id, aliases[2]);
+  return hydrateChatRows(rows);
+}
+
+function hydrateChatRows(rows: unknown[]): ChatMessage[] {
+  if (!rows.length) return [];
   const db = getDb();
-  // Step 1: Fetch top-level messages in chronological order
-  const msgRows = (
-    spaceId
-      ? db
-          .prepare(
-            "SELECT * FROM chat_messages WHERE space_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?"
-          )
-          .all(spaceId, limit)
-      : db
-          .prepare(
-            "SELECT * FROM chat_messages ORDER BY created_at ASC, rowid ASC LIMIT ?"
-          )
-          .all(limit)
-  ) as {
+  const msgRows = rows as {
+    trace_label?: string;
     id: string;
     space_id: string;
     author_type: ChatMessage["authorType"];
@@ -1079,10 +1105,11 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     created_at: string;
   }[];
 
-  // Step 2: Fetch all thread replies once and bucket them by parent_message_id (avoids N+1 queries)
   const replyRows = db
-    .prepare("SELECT * FROM chat_replies ORDER BY created_at ASC, rowid ASC")
-    .all() as {
+    .prepare(`SELECT * FROM chat_replies WHERE parent_message_id IN (SELECT value FROM json_each(?))
+              ORDER BY created_at ASC, rowid ASC`)
+    .all(JSON.stringify(msgRows.map(row => row.id))) as {
+    trace_label?: string;
     id: string;
     parent_message_id: string;
     author_type: ChatReply["authorType"];
@@ -1120,6 +1147,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
       body: r.body,
       mcpTool: r.mcp_tool || undefined,
       toolCalls: parseToolCalls(r.tool_calls_json),
+      traceLabel: r.trace_label || undefined,
       createdAt: r.created_at,
     });
     repliesByParent.set(r.parent_message_id, list);
@@ -1138,6 +1166,7 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
     mentions: JSON.parse(m.mentions_json || "[]"),
     mcpTool: m.mcp_tool || undefined,
     toolCalls: parseToolCalls(m.tool_calls_json),
+    traceLabel: m.trace_label || undefined,
     highlight: m.highlight || undefined,
     replies: repliesByParent.get(m.id) || [],
     createdAt: m.created_at,
@@ -1146,8 +1175,8 @@ export function listChatMessages(spaceId?: string, limit = 120): ChatMessage[] {
 
 /** Looks up a single hydrated `ChatMessage` (including its `replies`) by ID, or `null` if not found. */
 export function getChatMessage(id: string): ChatMessage | null {
-  const all = listChatMessages(undefined, 500);
-  return all.find((m) => m.id === id) || null;
+  const row = getDb().prepare("SELECT * FROM chat_messages WHERE id = ?").get(id);
+  return row ? hydrateChatRows([row])[0] : null;
 }
 
 /** Inserts a new top-level `ChatMessage` into `chat_messages`. */
@@ -1156,8 +1185,8 @@ export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
   db.prepare(
     `INSERT INTO chat_messages (
       id, space_id, author_type, author_name, author_role, agent_kind,
-      node_id, body, mentions_json, mcp_tool, tool_calls_json, highlight, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      node_id, body, mentions_json, mcp_tool, tool_calls_json, highlight, trace_label, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     msg.id,
     msg.spaceId,
@@ -1171,6 +1200,7 @@ export function saveChatMessage(msg: Omit<ChatMessage, "replies">): void {
     msg.mcpTool || null,
     JSON.stringify(msg.toolCalls || []),
     msg.highlight || null,
+    msg.traceLabel || null,
     msg.createdAt
   );
 }
@@ -1181,8 +1211,8 @@ export function saveChatReply(reply: ChatReply): void {
   db.prepare(
     `INSERT INTO chat_replies (
       id, parent_message_id, author_type, author_name, author_role,
-      agent_kind, node_id, body, mcp_tool, tool_calls_json, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      agent_kind, node_id, body, mcp_tool, tool_calls_json, trace_label, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     reply.id,
     reply.parentMessageId,
@@ -1194,18 +1224,24 @@ export function saveChatReply(reply: ChatReply): void {
     reply.body,
     reply.mcpTool || null,
     JSON.stringify(reply.toolCalls || []),
+    reply.traceLabel || null,
     reply.createdAt
   );
 }
 
 /** Lists delegated agent tasks ordered newest-first. */
-export function listAgentTasks(limit = 80): AgentTask[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      "SELECT * FROM agent_tasks ORDER BY created_at DESC, rowid DESC LIMIT ?"
-    )
-    .all(limit) as {
+export function listAgentTasks(limit = 80, options: {
+  fromNodeId?: string; toNodeId?: string; activeOnly?: boolean; nodeId?:string; status?:string;
+} = {}): AgentTask[] {
+  const { fromNodeId, toNodeId, activeOnly, nodeId, status } = options;
+  const rows = getDb().prepare(`SELECT * FROM agent_tasks WHERE 1=1
+    ${fromNodeId ? "AND from_node_id = ?" : ""}
+    ${toNodeId ? "AND to_node_id = ?" : ""}
+    ${nodeId ? "AND (from_node_id = ? OR to_node_id = ?)" : ""}
+    ${status ? "AND status = ?" : ""}
+    ${activeOnly ? "AND status <> 'completed'" : ""}
+    ORDER BY ${activeOnly ? "(priority = 'high') DESC," : ""} created_at DESC, rowid DESC LIMIT ?`)
+    .all(...[fromNodeId, toNodeId, nodeId, nodeId, status].filter(Boolean), limit) as {
     id: string;
     from_node_id: string;
     from_label: string;
@@ -1328,14 +1364,20 @@ export function getWorkspaceState(): WorkspaceStateResponse {
   const globalContext = getGlobalContext();
   const nodes = listDomainNodes();
   const messages = listPeerMessages(60);
+  const recent = new Set(messages.map(m => m.id));
+  messages.push(...listOpenQuestions().filter(q => !recent.has(q.id)));
   const tasks = listAgentTasks(80);
+  const visible = new Set(tasks.map(t => t.id));
+  tasks.push(...listAgentTasks(-1, {activeOnly: true}).filter(t => !visible.has(t.id)));
   const spaces = listSpaces();
   const chatMessages = listChatMessages(undefined, 200);
   const edges = buildGraphEdges(globalContext, nodes, messages);
   const mermaidDiagram = generateMermaidDiagram(globalContext, nodes, messages);
   const recentEvents = listActivityEvents(60);
   const llmStatus = detectLlmStatus();
-  const runtimeStatus = detectLocalRuntimeStatus();
+  const runtimeStatus = isDemo()
+    ? {claudeCli:false, codexCli:false, geminiCli:false}
+    : detectLocalRuntimeStatus();
 
   return {
     globalContext,
@@ -1346,6 +1388,8 @@ export function getWorkspaceState(): WorkspaceStateResponse {
     spaces,
     chatMessages,
     mermaidDiagram,
+    demoMode: isDemo(),
+    handoffRevision: getVersions().handoff,
     recentEvents,
     llmStatus,
     runtimeStatus,

@@ -1,41 +1,4 @@
 /**
- * ============================================================================
- * FILE: src/lib/types.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Defines the shared TypeScript domain model for the entire Baton application —
- *   covering PM Global Rules, Human+Agent Domain Pods, Living ADRs, Ruled-Out Dead
- *   Ends, Peer Agent Q&A messages, Collaborative Spaces chat threads, Dual-Mode
- *   Handoffs, Graph edges, and API response contracts.
- *
- * KEY EXPORTS / SECTIONS:
- *   - Core Status / Mode Enums: `NodeStatus`, `ADRStatus`, `ExecutionMode`, `DataSource`
- *   - Global Governance: `GlobalConstraint`, `GlobalContext`, `PresetPmRule`
- *   - Pod & Repo Snapshots: `IntentSnapshot`, `ADR`, `RuledOutItem`, `DomainNode`, `OnboardSynthesisResult`
- *   - Peer Relay & Events: `PeerMessageKind`, `PeerMessageStatus`, `PeerMessage`, `ActivityEventType`, `ActivityEvent`
- *   - Collaborative Spaces: `SpaceKind`, `Space`, `ChatAuthorType`, `ChatReply`, `ChatMessage`
- *   - Handoff & Visualization: `HandoffPackage`, `GraphEdge`, `LlmStatus`, `LocalRuntimeStatus`, `WorkspaceStateResponse`
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adding or evolving fields persisted in SQLite (`src/lib/db.ts`) or returned
- *     by API routes (`src/app/api/**`) and consumed by UI components (`src/components/**`).
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Keep this file 100% type-only (no runtime functions, constants, or Node/browser
- *     imports) so it can be imported safely by both Server Components/API routes and
- *     Client Components (`"use client"`).
- *   - Do not rename existing JSON fields without updating SQLite hydration in
- *     `src/lib/db.ts`, CLI/MCP payloads in `cli/baton*.mjs`, and `tests/baton.test.mjs`.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Dependencies: None (zero imports; leaf type module).
- *   - Imported by: `src/lib/db.ts`, `src/lib/llm.ts`, `src/lib/mermaid.ts`,
- *     `src/lib/repo-reader.ts`, `src/lib/seed.ts`, nearly all `src/app/api/**`
- *     routes, and `src/components/**`.
- * ============================================================================
- */
-
-/**
  * Operational lifecycle status of a DomainNode (Human + Coding Agent pod):
  * - `"active"`: Synced with latest PM Global Rules and idle/healthy.
  * - `"building"`: Actively implementing a task via MCP or local IDE.
@@ -50,7 +13,7 @@ export type ADRStatus = "active" | "superseded";
 /**
  * Dual-mode AI execution toggle surfaced in the dashboard and API routes:
  * - `"live"`: Invokes a real configured LLM provider (OpenAI / Gemini / Anthropic).
- * - `"replay"`: Uses deterministic local synthesis or `data/recorded-run.json` traces.
+ * - `"replay"`: Uses deterministic local synthesis over current workspace data.
  */
 export type ExecutionMode = "live" | "replay";
 
@@ -209,6 +172,9 @@ export interface PeerMessage {
   reply?: string;
   /** Label of the agent or engineer who supplied `reply`. */
   repliedBy?: string;
+  /** A suggestion is reviewable while the question is open. Only a direct reply answers it. */
+  suggestedReply?: string;
+  suggestionSource?: string;
   /** ISO-8601 timestamp when `reply` was recorded. */
   repliedAt?: string;
   /** Current resolution state (`"open"`, `"answered"`, or `"broadcast"`). */
@@ -325,6 +291,8 @@ export interface ChatReply {
   mcpTool?: string;
   /** Ordered trace of MCP tools invoked while generating this reply. */
   toolCalls?: ToolTraceEntry[];
+  /** Evidence source of this response, retained across reloads. */
+  traceLabel?: string;
   /** ISO-8601 timestamp when the reply was posted. */
   createdAt: string;
 }
@@ -356,6 +324,8 @@ export interface ChatMessage {
   mcpTool?: string;
   /** Ordered trace of MCP tools invoked while reasoning/producing this message. */
   toolCalls?: ToolTraceEntry[];
+  /** Evidence source of this response, retained across reloads. */
+  traceLabel?: string;
   /** Optional visual callout treatment (`"self"`, `"rule"`, `"handoff"`, or `"task"`). */
   highlight?: "self" | "rule" | "handoff" | "task";
   /** Chronologically ordered thread replies joined in `listChatMessages()`. */
@@ -415,6 +385,9 @@ export interface DomainNode {
  * a copy-pasteable strict Agent Context Payload.
  */
 export interface HandoffPackage {
+  handoffRevision?: number;
+  openQuestions?: PeerMessage[];
+  assignments?: AgentTask[];
   /** Pod ID this handoff was compiled for. */
   nodeId: string;
   /** ISO-8601 compilation timestamp. */
@@ -545,6 +518,8 @@ export interface LocalRuntimeStatus {
  * `getWorkspaceState()` in `src/lib/db.ts`. Drives the entire Baton web dashboard.
  */
 export interface WorkspaceStateResponse {
+  handoffRevision: number;
+  demoMode: boolean;
   globalContext: GlobalContext;
   nodes: DomainNode[];
   edges: GraphEdge[];

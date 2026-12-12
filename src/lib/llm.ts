@@ -1,64 +1,16 @@
-/**
- * ============================================================================
- * FILE: src/lib/llm.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Dual-mode AI orchestration, prompt assembly, and grounded reply synthesis for
- *   the Baton Orchestrator Brain. Handles:
- *     1. Structured JSON calls to OpenAI, Gemini, and Anthropic (with resilient
- *        JSON extraction and explicit fail-fast errors when keys are absent).
- *     2. Deterministic/offline replay & synthesis pipelines for clean-machine runs.
- *     3. Repository onboarding synthesis (`synthesizeOnboardSnapshot`), Dual-Mode
- *        Handoff compilation (`compileHandoffPackage`), and live context Markdown
- *        generation (`buildLocalContextMarkdown`).
- *     4. Grounded Space chat & peer-question replies via real local coding CLIs
- *        (`runRealLocalCliAgent` using shell-free `execFile`), live LLM + disk scan,
- *        or deterministic pod/Brain synthesis (`generateGroundedAgentReply`,
- *        `generateGroundedBrainReply`).
- *
- * KEY EXPORTS / SECTIONS:
- *   - `extractJsonObject`: Resilient JSON object extractor handling code fences & leading prose.
- *   - `buildLocalContextMarkdown`: Builds `.baton/CURRENT_CONTEXT.md` and MCP sync Markdown.
- *   - `synthesizeOnboardSnapshot`: Converts an `IntentSnapshot` into a `DomainNode` draft.
- *   - `compileHandoffPackage`: Compiles `<30s` Human Brief + strict Agent Context Payload.
- *   - `runRealLocalCliAgent`: Invokes installed `claude`/`codex`/`gemini` CLIs safely via `execFile`.
- *   - `generateGroundedAgentReply`: 4-tier grounded reply generator for `@Agent` mentions & peer Q&As.
- *   - `generateGroundedBrainReply`: Dual-mode responder for `@Baton Brain` queries in Spaces.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Refining system prompts, adding a new LLM provider, tuning deterministic
- *     offline fallbacks, or evolving `CURRENT_CONTEXT.md` / Handoff Markdown format.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - NEVER silently fall back to replay mode inside `callLiveLlmJson` when `mode === "live"`
- *     and no API key is configured: callers and `tests/baton.test.mjs` require the explicit
- *     `LIVE_API_NOT_CONFIGURED` error.
- *   - NEVER replace `execFileAsync` with shell-interpolating `exec` in `runRealLocalCliAgent`:
- *     user prompts from Space chat are passed directly as argv elements and MUST NOT touch a shell.
- *   - Do not persist SQLite rows here; keep this module stateless and let API routes handle DB writes.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Dependencies: `node:fs`, `node:path`, `node:child_process` (`execFile`), `node:util`,
- *     `data/recorded-run.json`, `src/lib/db.ts` (`detectLlmStatus`),
- *     `src/lib/repo-reader.ts` (`detectLocalRuntimeStatus`, `searchLiveRepoCode`), `src/lib/types.ts`.
- *   - Called by: `src/app/api/onboard/route.ts`, `src/app/api/repos/connect/route.ts`,
- *     `src/app/api/context/[nodeId]/route.ts`, `src/app/api/mcp/sync/route.ts`,
- *     `src/app/api/handoff/route.ts`, `src/app/api/spaces/messages/route.ts`,
- *     `src/app/api/spaces/messages/[id]/replies/route.ts`, and
- *     `src/app/api/spaces/agent-respond/route.ts`.
- * ============================================================================
- */
+// Provider calls and deterministic projections of the same workspace state.
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { detectLlmStatus } from "./db";
+import { detectLlmStatus, isDemo } from "./db";
 import { detectLocalRuntimeStatus, searchLiveRepoCode } from "./repo-reader";
 
 /** Promisified shell-free `execFile` used by `runRealLocalCliAgent` to block command injection. */
 const execFileAsync = promisify(execFile);
 import type {
   ADR,
+  AgentTask,
   DomainNode,
   ExecutionMode,
   GlobalContext,
@@ -69,59 +21,8 @@ import type {
   RuledOutItem,
 } from "./types";
 
-/** Schema of `data/recorded-run.json`, storing pre-captured real LLM handoff traces for offline replay. */
-interface RecordedRunFile {
-  metadata: {
-    schemaVersion: string;
-    capturedAt: string;
-    provider: string;
-    model: string;
-  };
-  handoffTraces: Record<
-    string,
-    {
-      traceId: string;
-      simulatedLatencyMs: number;
-      humanBrief: HandoffPackage["humanBrief"];
-      agentPayload: Omit<HandoffPackage["agentPayload"], "systemPromptMarkdown">;
-    }
-  >;
-}
-
-/** Hard network timeout (30s) applied via `AbortSignal.timeout` to every live LLM HTTP call. */
 const LIVE_FETCH_TIMEOUT_MS = 30_000;
-/** Process-level cache for `data/recorded-run.json` to avoid repeated synchronous disk reads. */
-let cachedRecordedRun: RecordedRunFile | null = null;
 
-/** Lazily loads and caches `data/recorded-run.json` for deterministic replay handoffs (falls back safely if absent in container deploys). */
-function loadRecordedRun(): RecordedRunFile {
-  if (cachedRecordedRun) return cachedRecordedRun;
-  const filePath = path.join(process.cwd(), "data", "recorded-run.json");
-  try {
-    if (fs.existsSync(filePath)) {
-      const raw = fs.readFileSync(filePath, "utf8");
-      cachedRecordedRun = JSON.parse(raw) as RecordedRunFile;
-      return cachedRecordedRun;
-    }
-  } catch {
-    // Fall through to empty trace registry when running without bundled replay fixtures.
-  }
-  cachedRecordedRun = {
-    metadata: {
-      schemaVersion: "3.0",
-      capturedAt: new Date().toISOString(),
-      provider: "local",
-      model: "deterministic",
-    },
-    handoffTraces: {},
-  };
-  return cachedRecordedRun;
-}
-
-/**
- * Adds a brief synthetic delay during offline replay so UI loading states feel realistic.
- * Bypassed immediately when `BATON_FAST_REPLAY=1` (used by automated test suites).
- */
 async function simulateReplayLatency(ms: number): Promise<void> {
   if (process.env.BATON_FAST_REPLAY === "1") return;
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -219,11 +120,10 @@ async function callLiveLlmJson<T>(
   userPrompt: string
 ): Promise<{ data: T; providerLabel: string }> {
   // @constraint: Enforce strict Structured JSON Outputs across OpenAI, Gemini, and Anthropic; never silently fake live mode when API keys are absent.
-  // @contract: All AI pipelines support dual LIVE API and RECORDED REAL RUN execution with explicit provenance labels.
   const status = detectLlmStatus();
   if (!status.configured || !status.provider || !status.model) {
     throw new Error(
-      "LIVE_API_NOT_CONFIGURED: No LLM API key found on server. Set OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY in .env.local, or switch the top bar toggle to RECORDED RUN."
+      "LIVE_API_NOT_CONFIGURED: No LLM API key found on server. Set OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY in .env.local, or choose Local Synthesis."
     );
   }
 
@@ -335,15 +235,30 @@ async function callLiveLlmJson<T>(
  * open peer inbox questions, verified Q&As, exposed contracts, active Living ADRs,
  * DO NOT REPEAT dead ends, and parallel peer pod contracts.
  */
+function assignmentLines(tasks: AgentTask[]) {
+  if (!tasks.length) return [];
+  return [
+    "## Assigned work",
+    ...tasks.flatMap(t => [
+      `- [${t.priority} / ${t.status}] ${t.title} (\`${t.id}\`, ${t.fromNodeId} → ${t.toNodeId})`,
+      `  - ${t.instructions}`,
+      ...(t.expectedContract ? [`  - Expected contract: ${t.expectedContract}`] : []),
+      ...(t.resultSummary ? [`  - Report (review before completing): ${t.resultSummary}`] : []),
+    ]),
+    "",
+  ];
+}
+
 export function buildLocalContextMarkdown(
   node: DomainNode,
   globalContext: GlobalContext,
   neighbors: DomainNode[],
-  relatedMessages: PeerMessage[] = []
+  relatedMessages: PeerMessage[] = [],
+  tasks: AgentTask[] = []
 ): string {
   const activeAdrs = node.adrs.filter((a) => a.status === "active");
   const openInbox = relatedMessages.filter(
-    (m) => m.toNodeId === node.id && m.status === "open"
+    (m) => m.toNodeId === node.id && m.kind === "question" && m.status === "open"
   );
   const recentAnswered = relatedMessages
     .filter((m) => m.status === "answered")
@@ -368,6 +283,8 @@ export function buildLocalContextMarkdown(
     ``,
   ];
 
+  lines.push(...assignmentLines(tasks));
+
   // Surface unresolved incoming peer questions near the top so the agent answers them promptly
   if (openInbox.length > 0) {
     lines.push(`## 🟣 OPEN QUESTIONS FROM PARALLEL PEER AGENTS`);
@@ -383,7 +300,7 @@ export function buildLocalContextMarkdown(
   }
 
   if (recentAnswered.length > 0) {
-    lines.push(`## Verified Peer Agent Q&A (Live Cross-Pod Info)`);
+    lines.push(`## Recent peer replies`);
     for (const m of recentAnswered) {
       lines.push(`- **${m.subject}** (${m.fromNodeId} → ${m.toNodeId}): ${m.reply}`);
     }
@@ -446,7 +363,8 @@ function formatAgentSystemPromptMarkdown(
   globalContext: GlobalContext,
   payload: Omit<HandoffPackage["agentPayload"], "systemPromptMarkdown">,
   neighbors: DomainNode[],
-  relatedMessages: PeerMessage[]
+  relatedMessages: PeerMessage[],
+  tasks: AgentTask[]
 ): string {
   const sections: string[] = [
     `# BATON AGENT HANDOFF PAYLOAD — ${node.name.toUpperCase()}`,
@@ -474,10 +392,11 @@ function formatAgentSystemPromptMarkdown(
     ``,
   ];
 
-  // Include up to 5 recent open or answered peer Q&As so the incoming agent inherits cross-pod context
-  const recentQa = relatedMessages
-    .filter((m) => m.status === "answered" || m.status === "open")
-    .slice(0, 5);
+  sections.push(...assignmentLines(tasks));
+  const recentQa = [
+    ...relatedMessages.filter(m => m.kind === "question" && m.status === "open" && m.toNodeId === node.id),
+    ...relatedMessages.filter(m => m.status === "answered").slice(0, 5),
+  ];
 
   if (recentQa.length > 0) {
     sections.push(`## 5. LIVE CROSS-AGENT Q&A CONTEXT`);
@@ -496,7 +415,7 @@ function formatAgentSystemPromptMarkdown(
     sections.push(`## ${recentQa.length > 0 ? "6" : "5"}. PARALLEL PEER CONTRACTS`);
     for (const n of neighbors) {
       sections.push(`- **${n.name}** (\`${n.id}\`, ${n.humanOwner} + ${n.activeAgent}): ${n.summary}`);
-      for (const c of n.exposedContracts.slice(0, 2)) {
+      for (const c of n.exposedContracts) {
         sections.push(`  - Contract: ${c}`);
       }
     }
@@ -794,134 +713,36 @@ export async function synthesizeOnboardSnapshot(
   };
 }
 
-/**
- * Compiles a Dual-Mode Handoff Package (`<30s` `humanBrief` + strict `agentPayload`)
- * for a specific `DomainNode`, incorporating live PM Global Rules, open/answered peer
- * Q&As, active Living ADRs, exposed contracts, and DO NOT REPEAT dead ends.
- *
- * - `"live"` mode: Invokes `callLiveLlmJson()` and formats `systemPromptMarkdown`.
- * - `"replay"` mode: Synthesizes deterministically from live SQLite state (referencing
- *   `data/recorded-run.json` traces when matching the baseline v4 snapshot).
- */
+/** Keep the two outputs grounded in one snapshot. A provider may summarize the
+ * goal, but can't change boundaries, instructions, outstanding work or rules. */
 export async function compileHandoffPackage(
   node: DomainNode,
   globalContext: GlobalContext,
   neighbors: DomainNode[],
   relatedMessages: PeerMessage[],
-  mode: ExecutionMode
+  mode: ExecutionMode,
+  tasks: AgentTask[] = []
 ): Promise<HandoffPackage> {
-  const activeAdrs = node.adrs.filter((a) => a.status === "active");
+  const activeAdrs = node.adrs.filter(a => a.status === "active");
   const openQuestions = relatedMessages.filter(
-    (m) => m.toNodeId === node.id && m.status === "open"
+    m => m.toNodeId === node.id && m.kind === "question" && m.status === "open"
   );
   const needsRuleSync = node.ackedContextVersion < globalContext.contextVersion;
-
-  // Path A: Live LLM handoff compilation
+  let currentGoal = node.currentTask || node.summary;
+  let traceLabel = `[LOCAL DETERMINISTIC SYNTHESIS] (PM Rules v${globalContext.contextVersion})`;
   if (mode === "live") {
-    const systemPrompt = `You are the Baton Dual-Mode Handoff Compiler. Compile live state (including PM Global Rules, peer agent Q&A threads, Living ADRs, and Ruled-Out Dead Ends) into BOTH a <30s Human Takeover Brief and a strict Agent Context Payload. Return strict JSON:
-{
-  "humanBrief": {
-    "currentGoal": "1 crisp sentence",
-    "whatIsLocked": ["2-4 locked contracts/decisions"],
-    "activeBlockers": ["any open peer questions or un-synced PM rules"],
-    "doNotRepeat": ["every ruled-out dead end"],
-    "immediateNextStep": "1 concrete next step"
-  },
-  "agentPayload": {
-    "ownedFileGlobs": ["file globs"],
-    "activeConstraints": ["global PM rules + local constraints"],
-    "forbiddenApproaches": ["ruled-out dead ends"],
-    "nextActionTask": "Precise coding instruction including calling baton_sync_context via MCP"
-  }
-}`;
-
-    const userPrompt = JSON.stringify(
-      { globalContext, node, neighbors, relatedMessages: relatedMessages.slice(0, 8) },
-      null,
-      2
+    const { data, providerLabel } = await callLiveLlmJson<{currentGoal?: unknown}>(
+      'Summarize the current task in light of the project goal in one sentence. Return JSON {"currentGoal":"..."}. Do not infer completion or add instructions.',
+      JSON.stringify({ currentTask: currentGoal, projectGoal: globalContext.globalGoal, summary: node.summary })
     );
-
-    const { data, providerLabel } = await callLiveLlmJson<
-      Record<string, unknown>
-    >(systemPrompt, userPrompt);
-
-    const rawHuman =
-      data.humanBrief && typeof data.humanBrief === "object"
-        ? (data.humanBrief as Record<string, unknown>)
-        : {};
-    const rawAgent =
-      data.agentPayload && typeof data.agentPayload === "object"
-        ? (data.agentPayload as Record<string, unknown>)
-        : {};
-
-    const humanBrief: HandoffPackage["humanBrief"] = {
-      currentGoal:
-        typeof rawHuman.currentGoal === "string" && rawHuman.currentGoal.trim()
-          ? rawHuman.currentGoal.trim()
-          : node.currentTask || node.summary,
-      whatIsLocked: asStringArray(
-        rawHuman.whatIsLocked,
-        activeAdrs.map((a) => `${a.title} (v${a.version}): ${a.decision}`)
-      ),
-      activeBlockers: asStringArray(rawHuman.activeBlockers),
-      doNotRepeat: asStringArray(
-        rawHuman.doNotRepeat,
-        node.ruledOut.map((r) => `Do NOT repeat "${r.approach}" — ${r.reasonRejected}`)
-      ),
-      immediateNextStep:
-        typeof rawHuman.immediateNextStep === "string" && rawHuman.immediateNextStep.trim()
-          ? rawHuman.immediateNextStep.trim()
-          : node.currentTask || `Continue work on ${node.name}.`,
-    };
-
-    const agentPayloadCore = {
-      ownedFileGlobs: asStringArray(
-        rawAgent.ownedFileGlobs,
-        node.ownedFiles.length > 0 ? node.ownedFiles : [`${node.id}/**`]
-      ),
-      activeConstraints: dedupeConstraints(
-        asStringArray(
-          rawAgent.activeConstraints,
-          globalContext.constraints.map(
-            (c) => `[${c.severity.toUpperCase()}] ${c.rule}`
-          )
-        )
-      ),
-      forbiddenApproaches: asStringArray(
-        rawAgent.forbiddenApproaches,
-        node.ruledOut.map((r) => `${r.approach} — ${r.reasonRejected}`)
-      ),
-      nextActionTask:
-        typeof rawAgent.nextActionTask === "string" && rawAgent.nextActionTask.trim()
-          ? rawAgent.nextActionTask.trim()
-          : humanBrief.immediateNextStep,
-    };
-
-    return {
-      nodeId: node.id,
-      generatedAt: new Date().toISOString(),
-      contextVersion: globalContext.contextVersion,
-      executionMode: "live",
-      replayed: false,
-      traceLabel: providerLabel,
-      humanBrief,
-      agentPayload: {
-        ...agentPayloadCore,
-        systemPromptMarkdown: formatAgentSystemPromptMarkdown(
-          node,
-          globalContext,
-          agentPayloadCore,
-          neighbors,
-          relatedMessages
-        ),
-      },
-    };
+    if (typeof data.currentGoal !== "string" || !data.currentGoal.trim()) {
+      throw new Error("Provider returned an empty goal. Retry or choose local synthesis.");
+    }
+    currentGoal = data.currentGoal.trim();
+    traceLabel = `Goal summarized by ${providerLabel} · workspace facts from SQLite`;
+  } else {
+    await simulateReplayLatency(380);
   }
-
-  // Path B: Recorded / Deterministic Offline Mode (always reflects latest live SQLite mutations)
-  const recorded = loadRecordedRun();
-  const trace = recorded.handoffTraces?.[node.id];
-  await simulateReplayLatency(380);
 
   // Build real-time blockers from rule-sync version lag and unresolved incoming peer questions
   const liveBlockers: string[] = [];
@@ -936,6 +757,9 @@ export async function compileHandoffPackage(
     );
   }
 
+  for (const task of tasks.filter(t => t.status === "blocked")) {
+    liveBlockers.push(`Blocked: ${task.title} — ${task.resultSummary || task.instructions}`);
+  }
   const activeConstraints = dedupeConstraints([
     ...globalContext.constraints.map(
       (c) => `[${c.severity.toUpperCase()}] ${c.rule}`
@@ -955,16 +779,15 @@ export async function compileHandoffPackage(
         )
       : ["No ruled-out dead ends yet — call `baton_log_dead_end` if an approach fails."];
 
-  const immediateNextStep =
-    openQuestions.length > 0
-      ? `Answer ${openQuestions[0].fromNodeId}'s open question ("${openQuestions[0].subject}") via \`baton_reply_peer\`, then continue: ${node.currentTask || node.summary}`
-      : node.currentTask
-        ? `Continue active pod task: ${node.currentTask} (aligned with PM Rules v${globalContext.contextVersion}).`
-        : trace?.humanBrief.immediateNextStep ||
-          `Continue scoped changes inside \`${node.ownedFiles[0] || node.name}\`.`;
+  const first = tasks.find(t => t.priority === "high") || tasks[0];
+  const immediateNextStep = openQuestions.length
+    ? `Answer ${openQuestions[0].fromNodeId}'s question “${openQuestions[0].subject}” (ID ${openQuestions[0].id}).`
+    : first
+      ? `${first.status === "blocked" ? "Resolve blocker for" : first.resultSummary ? "Review report for" : "Work on"} ${first.title} (${first.id}): ${first.instructions}`
+      : node.currentTask || `Continue scoped changes inside \`${node.ownedFiles[0] || node.name}\`.`;
 
   const humanBrief: HandoffPackage["humanBrief"] = {
-    currentGoal: node.currentTask || node.summary,
+    currentGoal,
     whatIsLocked:
       whatIsLocked.length > 0
         ? whatIsLocked
@@ -984,20 +807,15 @@ export async function compileHandoffPackage(
     nextActionTask: `Call \`baton_sync_context({ nodeId: "${node.id}" })\` via MCP first, then execute: ${immediateNextStep}`,
   };
 
-  // Label as replayed real trace only when the baseline v4 state matches the recorded trace conditions
-  const usedTrace = Boolean(
-    trace && globalContext.contextVersion === 4 && openQuestions.length === 0
-  );
-
   return {
     nodeId: node.id,
     generatedAt: new Date().toISOString(),
     contextVersion: globalContext.contextVersion,
-    executionMode: "replay",
-    replayed: true,
-    traceLabel: usedTrace && trace
-      ? `[REPLAYED REAL RUN] • ${trace.traceId} (${recorded.metadata.model})`
-      : `[LOCAL DETERMINISTIC SYNTHESIS] (Live Pod State • PM Rules v${globalContext.contextVersion})`,
+    executionMode: mode,
+    replayed: mode === "replay",
+    traceLabel,
+    openQuestions,
+    assignments: tasks,
     humanBrief,
     agentPayload: {
       ...agentPayloadCore,
@@ -1006,7 +824,8 @@ export async function compileHandoffPackage(
         globalContext,
         agentPayloadCore,
         neighbors,
-        relatedMessages
+        relatedMessages,
+        tasks
       ),
     },
   };
@@ -1031,9 +850,9 @@ export async function runRealLocalCliAgent(
 ): Promise<{ reply: string; traceLabel: string } | null> {
   const runtime = detectLocalRuntimeStatus();
   const agentLower = node.activeAgent.toLowerCase();
-  // Run inside the pod's connected local repository directory when present on disk
-  const cwd =
-    node.repoPath && fs.existsSync(node.repoPath) ? node.repoPath : process.cwd();
+  if (isDemo() || ["1", "true"].includes(process.env.BATON_CLOUD_MODE || "")) return null;
+  const cwd = node.repoPath;
+  if (!cwd || !fs.statSync(cwd, {throwIfNoEntry: false})?.isDirectory()) return null;
 
   let bin: string | null = null;
   let args: string[] = [];
@@ -1051,7 +870,7 @@ export async function runRealLocalCliAgent(
     .filter(Boolean)
     .join("\n\n");
 
-  // Select CLI matching the pod's activeAgent first, falling back to any installed local agent CLI
+  // Only invoke the selected tool inside its own connected repository.
   if (agentLower.includes("claude") && runtime.claudePath) {
     bin = runtime.claudePath;
     args = ["-p", composedPrompt, "--output-format", "text"];
@@ -1060,14 +879,10 @@ export async function runRealLocalCliAgent(
     bin = runtime.codexPath;
     args = ["exec", composedPrompt];
     label = "REAL LOCAL CLI • codex";
-  } else if (runtime.geminiPath) {
+  } else if (agentLower.includes("gemini") && runtime.geminiPath) {
     bin = runtime.geminiPath;
     args = ["-p", composedPrompt];
     label = "REAL LOCAL CLI • gemini";
-  } else if (runtime.claudePath) {
-    bin = runtime.claudePath;
-    args = ["-p", composedPrompt, "--output-format", "text"];
-    label = "REAL LOCAL CLI • claude";
   }
 
   if (!bin) return null;
@@ -1137,6 +952,7 @@ export async function generateGroundedAgentReply(
         traceLabel: cliResult.traceLabel,
       };
     }
+    throw new Error("Selected CLI could not run. Check the connected folder and agent installation.");
   }
 
   // Tier 2: Live LLM API grounded in liveDiskScan + SQLite pod context
@@ -1201,7 +1017,7 @@ Return strict JSON:
       ? ` Uncommitted changes: \`${liveDisk.gitStatusShort}\`.`
       : "";
     return {
-      reply: `Verified directly on disk in **${node.name}** (branch \`${liveDisk.branch}\`, ${liveDisk.fileCount} files scanned, synced to **PM Rules v${globalContext.contextVersion}**):\n• ${cited}${dirtyNote}`,
+      reply: `Matching lines on disk in **${node.name}** (branch \`${liveDisk.branch}\`, ${liveDisk.fileCount} files scanned, synced to **PM Rules v${globalContext.contextVersion}**):\n• ${cited}${dirtyNote}`,
       replayed: false,
       traceLabel: `LIVE DISK SCAN (${node.repoPath})`,
     };
@@ -1210,12 +1026,11 @@ Return strict JSON:
   // Tier 4: Deterministic live-state synthesis grounded directly in this pod's SQLite data
   const q = prompt.toLowerCase();
   const activeAdrs = node.adrs.filter((a) => a.status === "active");
-  const primaryFile = node.ownedFiles[0] || `${node.id}/src/index.ts`;
   const parts: string[] = [];
 
   if (q.includes("file") || q.includes("where") || q.includes("code") || q.includes("path")) {
     parts.push(
-      `Checked **${node.name}** owned files (${node.ownedFiles.slice(0, 3).map((f) => `\`${f}\``).join(", ") || `\`${primaryFile}\``}).`
+      `Listed files for **${node.name}** (${node.ownedFiles.slice(0, 3).map((f) => `\`${f}\``).join(", ") || "none recorded"}).`
     );
   }
 
@@ -1234,7 +1049,7 @@ Return strict JSON:
   ) {
     if (node.exposedContracts.length > 0) {
       parts.push(
-        `Confirmed from live **${node.name}** contracts (\`${primaryFile}\`): ${node.exposedContracts.map((c) => `\`${c}\``).join(" · ")}.`
+        `Published **${node.name}** contracts (metadata only): ${node.exposedContracts.map((c) => `\`${c}\``).join(" · ")}.`
       );
     } else if (activeAdrs[0]) {
       parts.push(
@@ -1267,14 +1082,14 @@ Return strict JSON:
       ? ` Branch \`${node.latestSnapshot.branch}\` (${node.latestSnapshot.intentComments.length} @intent annotations).`
       : "";
     parts.push(
-      `Synced **${node.name}** (${node.humanOwner} + ${shortAgent}) to **PM Rules v${globalContext.contextVersion}** — currently working on: ${node.currentTask || node.summary}.${contractNote}${adrNote}${branchNote}`
+      `Workspace record for **${node.name}** (${node.humanOwner} + ${shortAgent}) under **PM Rules v${globalContext.contextVersion}** — currently working on: ${node.currentTask || node.summary}.${contractNote}${adrNote}${branchNote}`
     );
   }
 
   return {
     reply: parts.join(" "),
     replayed: true,
-    traceLabel: `MCP Pod Synthesis (${node.id} • Rules v${globalContext.contextVersion})`,
+    traceLabel: `Local synthesis from pod metadata (${node.id} • Rules v${globalContext.contextVersion})`,
   };
 }
 
@@ -1364,7 +1179,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
         `Open the **Context & Handoff** tab to copy the full <30s Human Brief or strict Agent Context Payload.`,
       ].join("\n"),
       replayed: true,
-      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+      traceLabel: `Local workspace synthesis (v${globalContext.contextVersion})`,
     };
   }
 
@@ -1379,7 +1194,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
         ...ruleLines,
       ].join("\n"),
       replayed: true,
-      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+      traceLabel: `Local workspace synthesis (v${globalContext.contextVersion})`,
     };
   }
 
@@ -1388,7 +1203,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     const sourceNodes = matchedNode ? [matchedNode] : nodes;
     const contracts = sourceNodes
       .flatMap((n) =>
-        n.exposedContracts.slice(0, 2).map((c) => `• **${n.name}**: \`${c}\``)
+        n.exposedContracts.map((c) => `• **${n.name}**: \`${c}\``)
       )
       .slice(0, 5);
     return {
@@ -1397,7 +1212,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
           ? `Latest verified contracts published via MCP:\n${contracts.join("\n")}`
           : `No exposed contracts published yet. Local agents publish contracts automatically via \`baton_publish_update\`.`,
       replayed: true,
-      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+      traceLabel: `Local workspace synthesis (v${globalContext.contextVersion})`,
     };
   }
 
@@ -1417,7 +1232,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
           ? `Active **DO NOT REPEAT** dead-end memory across pods:\n${deadEnds.join("\n")}`
           : `No dead ends logged yet. Agents record rejected approaches via \`baton_log_dead_end\`.`,
       replayed: true,
-      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+      traceLabel: `Local workspace synthesis (v${globalContext.contextVersion})`,
     };
   }
 
@@ -1426,7 +1241,7 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
     return {
       reply: `**${matchedNode.name}** (${matchedNode.humanOwner} + ${matchedNode.activeAgent}, ACK v${matchedNode.ackedContextVersion}): currently on *${matchedNode.currentTask || matchedNode.summary}*. Exposed contracts: ${matchedNode.exposedContracts.map((c) => `\`${c}\``).join(" · ") || "none yet"}.`,
       replayed: true,
-      traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+      traceLabel: `Local workspace synthesis (v${globalContext.contextVersion})`,
     };
   }
 
@@ -1437,6 +1252,6 @@ Return strict JSON: { "reply": "Concise markdown answer" }`;
       .map((n) => `**${n.name}** (${n.activeAgent.replace(/\s*\(MCP\)$/i, "")})`)
       .join(", ")}. Mention any agent (@Claude Code, @Cursor, @Codex, @Antigravity) to route a live task into their MCP inbox.`,
     replayed: true,
-    traceLabel: `Baton Brain Live State (v${globalContext.contextVersion})`,
+    traceLabel: `Local workspace synthesis (v${globalContext.contextVersion})`,
   };
 }

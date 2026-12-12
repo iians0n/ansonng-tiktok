@@ -1,0 +1,11 @@
+{
+  "title": "doc.synced.v2 (sample producer contract)",
+  "type": "object",
+  "required": ["docId", "tenantRegion", "revisionNum", "idempotencyKey"],
+  "properties": {
+    "docId": { "type": "string" },
+    "tenantRegion": { "type": "string" },
+    "revisionNum": { "type": "integer" },
+    "idempotencyKey": { "type": "string" }
+  }
+}

@@ -1,6 +1,7 @@
 node_modules
 .next
-data
+data/*
+!data/doc.synced.v2.schema.json
 .git
 .gitignore
 .DS_Store

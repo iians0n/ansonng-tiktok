@@ -1,60 +1,4 @@
-/**
- * ============================================================================
- * FILE: src/app/api/repos/connect/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Direct local-disk repository onboarding endpoint used by the Baton Web UI.
- *   Supports two modes:
- *     1. `repoPath` mode: scans a real local folder on disk via
- *        `scanLocalRepository`, synthesizes pod contracts/ADRs/dead ends,
- *        writes `.mcp.json`, `.cursor/mcp.json`, `.baton/SKILL.md`,
- *        `.baton/CURRENT_CONTEXT.md`, `.baton/state.json`, `CLAUDE.md`,
- *        `AGENTS.md`, and `.cursor/rules/baton.mdc` directly into the repo,
- *        registers/merges the `DomainNode` with its bound `repoPath`, posts a
- *        connection announcement into `#space-core`, and logs an `onboard`
- *        activity event.
- *     2. `createDemo: true` mode: scaffolds two real git repositories under
- *        `/tmp/baton-demo/` (`session-vault` and `realtime-notifier`) with
- *        `@intent`/`@contract`/`@ruled-out` annotations and connects both.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `POST /api/repos/connect`:
- *     - Request JSON (single repo): `{ repoPath: string, owner?: string,
- *       activeAgent?: string }`
- *     - Request JSON (one-click demo): `{ createDemo: true }`
- *     - Response `200` (single repo): `{ node, installedFiles, connected: [{ node, repoPath, installedFiles }] }`
- *     - Response `200` (demo): `{ connected: [{ node, repoPath, installedFiles }, ...] }`
- *     - Response `400`: invalid JSON, missing `repoPath` (when `!createDemo`),
- *       or filesystem/scan error (e.g., nonexistent folder).
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adjusting the one-click `/tmp/baton-demo` sample repos, local folder
- *     connection merge rules, or `#space-core` announcement copy.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - File scanning heuristics, `@intent` comment regexes, or the contents of
- *     generated `.mcp.json` / `SKILL.md` / `CLAUDE.md` / `AGENTS.md` files —
- *     edit `src/lib/repo-reader.ts`.
- *   - Remote/CLI snapshot ingestion without server-side disk access — edit
- *     `src/app/api/onboard/route.ts`.
- *   - Critical invariants: keep the `-local` suffix collision guard for
- *     `"seeded"` nodes, always bind `repoPath: resolved` so `/api/repos/files`
- *     can serve live source files, and note that this route intentionally runs
- *     `synthesizeOnboardSnapshot` in `"replay"` mode for fast deterministic
- *     local folder onboarding.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `src/components/BatonApp.tsx`, `src/components/CliQuickstartModal.tsx`,
- *     and `tests/baton.test.mjs`.
- *   - Depends on `src/lib/repo-reader.ts` (`scanLocalRepository`,
- *     `wireLocalRepoMcpAndSkill`), `src/lib/llm.ts`
- *     (`synthesizeOnboardSnapshot`, `buildLocalContextMarkdown`), and
- *     `src/lib/db.ts`.
- * ============================================================================
- */
-
 import crypto from "node:crypto";
-import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
@@ -62,7 +6,9 @@ import {
   addActivityEvent,
   getDomainNode,
   getGlobalContext,
+  listAgentTasks,
   listDomainNodes,
+  listOpenQuestions,
   listPeerMessages,
   runInTransaction,
   saveChatMessage,
@@ -71,8 +17,11 @@ import {
 import { buildLocalContextMarkdown, synthesizeOnboardSnapshot } from "@/lib/llm";
 import {
   scanLocalRepository,
+  planLocalRepoFiles,
   wireLocalRepoMcpAndSkill,
 } from "@/lib/repo-reader";
+import { getDemoRoot } from "@/lib/demo-root";
+import { resolveRepoIdentity } from "@/lib/repo-identity";
 import type { ADR, DomainNode, RuledOutItem } from "@/lib/types";
 
 // Disable caching so every folder connect scans live local filesystem state.
@@ -88,7 +37,7 @@ function slugifyRepoName(name: string): string {
 }
 
 /**
- * Idempotently scaffolds two real local git repositories in `/tmp/baton-demo`
+ * Idempotently scaffolds two sample repositories under the isolated demo root
  * (`session-vault` + `realtime-notifier`) complete with `@intent`, `@contract`,
  * and `@ruled-out` source annotations so users/tests can exercise live disk
  * scanning, file browsing, and multi-agent MCP workflows in one click.
@@ -98,7 +47,7 @@ function createTwoRealDemoRepos(): {
   owner: string;
   activeAgent: string;
 }[] {
-  const demoRoot = "/tmp/baton-demo";
+  const demoRoot = getDemoRoot();
   const repo1 = path.join(demoRoot, "session-vault");
   const repo2 = path.join(demoRoot, "realtime-notifier");
 
@@ -106,7 +55,7 @@ function createTwoRealDemoRepos(): {
   fs.mkdirSync(path.join(repo2, "src", "dispatch"), { recursive: true });
 
   // Demo Repo 1: `@atlas/session-vault` (Anson Ng + Claude Code)
-  fs.writeFileSync(
+  if (!fs.existsSync(path.join(repo1, "package.json"))) fs.writeFileSync(
     path.join(repo1, "package.json"),
     JSON.stringify(
       {
@@ -119,11 +68,11 @@ function createTwoRealDemoRepos(): {
       2
     ) + "\n"
   );
-  fs.writeFileSync(
+  if (!fs.existsSync(path.join(repo1, "README.md"))) fs.writeFileSync(
     path.join(repo1, "README.md"),
     "# Session Vault\nOwned by Anson Ng + Claude Code. Exposes verified regional session residency lookups.\n"
   );
-  fs.writeFileSync(
+  if (!fs.existsSync(path.join(repo1, "src", "sessions", "store.ts"))) fs.writeFileSync(
     path.join(repo1, "src", "sessions", "store.ts"),
     [
       "// @intent: Persist user session metadata keyed by tenant_region for EU/US data residency compliance.",
@@ -135,16 +84,9 @@ function createTwoRealDemoRepos(): {
       "",
     ].join("\n")
   );
-  // Initialize a real git repo + commit on first creation so branch/commit metadata populates naturally.
-  if (!fs.existsSync(path.join(repo1, ".git"))) {
-    execSync(
-      'git init -b feat/session-region -q && git config user.name "Anson Ng" && git config user.email "anson@iians0n.dev" && git add -A && git commit -q -m "feat(sessions): expose tenant_region on session lookup"',
-      { cwd: repo1 }
-    );
-  }
 
   // Demo Repo 2: `@atlas/realtime-notifier` (Test User 1 + Codex)
-  fs.writeFileSync(
+  if (!fs.existsSync(path.join(repo2, "package.json"))) fs.writeFileSync(
     path.join(repo2, "package.json"),
     JSON.stringify(
       {
@@ -157,11 +99,11 @@ function createTwoRealDemoRepos(): {
       2
     ) + "\n"
   );
-  fs.writeFileSync(
+  if (!fs.existsSync(path.join(repo2, "README.md"))) fs.writeFileSync(
     path.join(repo2, "README.md"),
     "# Realtime Notifier\nOwned by Test User 1 + Codex. Delivers async regional notifications over WebSocket & push.\n"
   );
-  fs.writeFileSync(
+  if (!fs.existsSync(path.join(repo2, "src", "dispatch", "notify.ts"))) fs.writeFileSync(
     path.join(repo2, "src", "dispatch", "notify.ts"),
     [
       "// @intent: Fan out asynchronous document sync notifications over WebSocket & push without blocking editors.",
@@ -173,12 +115,6 @@ function createTwoRealDemoRepos(): {
       "",
     ].join("\n")
   );
-  if (!fs.existsSync(path.join(repo2, ".git"))) {
-    execSync(
-      'git init -b feat/eu-notices -q && git config user.name "Test User 1" && git config user.email "testuser1@iians0n.dev" && git add -A && git commit -q -m "feat(notifier): wire async notice fanout to session-vault"',
-      { cwd: repo2 }
-    );
-  }
 
   return [
     { repoPath: repo1, owner: "Anson Ng", activeAgent: "Claude Code (MCP)" },
@@ -195,7 +131,7 @@ function createTwoRealDemoRepos(): {
  */
 async function connectSingleLocalRepo(
   repoPath: string,
-  opts: { owner?: string; activeAgent?: string; serverUrl: string }
+  opts: { owner?: string; activeAgent?: string; serverUrl: string; rescanOnly?: boolean }
 ): Promise<{ node: DomainNode; installedFiles: string[] }> {
   const resolved = path.resolve(repoPath);
   const snapshot = scanLocalRepository(resolved, {
@@ -208,11 +144,12 @@ async function connectSingleLocalRepo(
   const existingNodes = listDomainNodes();
 
   // Collision guard: append `-local` if a seeded pod already occupies this slug.
-  let nodeId = slugifyRepoName(snapshot.repoName);
-  let existingSelf = getDomainNode(nodeId);
-  if (existingSelf && existingSelf.dataSource === "seeded") {
-    nodeId = `${nodeId}-local`;
-    existingSelf = getDomainNode(nodeId);
+  const identity = resolveRepoIdentity(snapshot.repoName, resolved, existingNodes);
+  let nodeId = identity.id;
+  let existingSelf: DomainNode | undefined = identity.existing || getDomainNode(nodeId) || undefined;
+  if (existingSelf?.dataSource === "seeded") {
+    nodeId = `${slugifyRepoName(snapshot.repoName)}-local`;
+    existingSelf = getDomainNode(nodeId) || undefined;
   }
 
   const otherNodes = existingNodes.filter((n) => n.id !== nodeId);
@@ -299,21 +236,26 @@ async function connectSingleLocalRepo(
   };
 
   // Render `.baton/CURRENT_CONTEXT.md` and install MCP configs + agent skill files on disk.
-  const relatedMessages = listPeerMessages(60).filter(
+  const recentRelatedMessages = listPeerMessages(60).filter(
     (m) =>
       m.toNodeId === node.id ||
       m.fromNodeId === node.id ||
       m.toNodeId === "all"
   );
+  const relatedMessages = Array.from(new Map(
+    [...recentRelatedMessages, ...listOpenQuestions(node.id)].map((message) => [message.id, message])
+  ).values());
+  const assignments = listAgentTasks(-1, { toNodeId: node.id, activeOnly: true });
   const localContextMarkdown = buildLocalContextMarkdown(
     node,
     globalContext,
     otherNodes,
-    relatedMessages
+    relatedMessages,
+    assignments
   );
 
   // Side-effect on local disk: writes `.mcp.json`, `.cursor/mcp.json`, `.baton/*`, `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/baton.mdc`.
-  const installedFiles = wireLocalRepoMcpAndSkill(resolved, {
+  const installedFiles = opts.rescanOnly ? [] : wireLocalRepoMcpAndSkill(resolved, {
     nodeId: node.id,
     nodeName: node.name,
     humanOwner: node.humanOwner,
@@ -345,7 +287,7 @@ async function connectSingleLocalRepo(
               ? "antigravity"
               : undefined,
       nodeId: node.id,
-      body: `${existingSelf ? "Rescanned" : "Connected real local repo"} **${node.name}** (\`${resolved}\`, branch \`${snapshot.branch}\`) — wrote \`.mcp.json\` & Baton Skill, extracted ${exposedContracts.length} contract(s), synced to **PM Rules v${globalContext.contextVersion}**.`,
+      body: `${existingSelf ? "Rescanned" : "Connected real local repo"} **${node.name}** (\`${resolved}\`, branch \`${snapshot.branch}\`) — ${opts.rescanOnly ? "repository files unchanged" : "installed Baton context and MCP settings"}, extracted ${exposedContracts.length} contract(s), synced to **PM Rules v${globalContext.contextVersion}**.`,
       mentions: [],
       mcpTool: "baton_init",
       createdAt: now,
@@ -354,7 +296,7 @@ async function connectSingleLocalRepo(
       id: `evt-${crypto.randomBytes(4).toString("hex")}`,
       type: "onboard",
       title: `${node.name} connected from local disk (${resolved})`,
-      detail: `Wrote ${installedFiles.join(", ")} and synced Rules v${globalContext.contextVersion}. (${traceLabel})`,
+      detail: `${opts.rescanOnly ? "Repository files unchanged; rescanned metadata." : `Wrote ${installedFiles.join(", ")}.`} Synced Rules v${globalContext.contextVersion}. (${traceLabel})`,
       nodeIds: [node.id],
       actor: `${node.humanOwner} (Local Folder Connect)`,
       executionMode: "replay",
@@ -379,6 +321,8 @@ export async function POST(req: NextRequest) {
       owner?: unknown;
       activeAgent?: unknown;
       createDemo?: unknown;
+      preview?: unknown;
+      rescanOnly?: unknown;
     };
     try {
       body = (await req.json()) as typeof body;
@@ -394,8 +338,19 @@ export async function POST(req: NextRequest) {
       req.headers.get("origin") ||
       `http://${req.headers.get("host") || "localhost:3000"}`;
 
-    // 2a. Demo branch: create & connect the two `/tmp/baton-demo` sample git repos.
-    if (body?.createDemo) {
+    if ((process.env.BATON_DEMO_MODE === "1" || process.env.BATON_DEMO_MODE === "true") &&
+        (body?.createDemo || body?.repoPath)) {
+      return NextResponse.json(
+        { error: "Repository scanning is unavailable in the isolated reviewer demo." },
+        { status: 403 }
+      );
+    }
+
+    // 2a. Demo branch: create and connect sample repositories in the isolated demo root.
+    if (body?.createDemo && (body.preview || body.rescanOnly)) {
+      return NextResponse.json({error:"Preview and rescan require an existing folder."}, {status:400});
+    }
+    if (body?.createDemo === true) {
       const demos = createTwoRealDemoRepos();
       const connected = [];
       for (const d of demos) {
@@ -443,7 +398,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const res = await connectSingleLocalRepo(body.repoPath.trim(), {
+    const repoPath = path.resolve(body.repoPath.trim());
+    if (body.preview === true) {
+      scanLocalRepository(repoPath, {
+        owner: typeof body.owner === "string" ? body.owner : undefined,
+        activeAgent: typeof body.activeAgent === "string" ? body.activeAgent : undefined,
+      });
+      const files = body.rescanOnly === true ? [] : planLocalRepoFiles(repoPath);
+      return NextResponse.json({ preview: true, repoPath, files });
+    }
+
+    if (body.rescanOnly === true) {
+      const { node, installedFiles } = await connectSingleLocalRepo(repoPath, {
+        owner: typeof body.owner === "string" ? body.owner : undefined,
+        activeAgent: typeof body.activeAgent === "string" ? body.activeAgent : undefined,
+        serverUrl: origin,
+        rescanOnly: true,
+      });
+      return NextResponse.json({ node, installedFiles });
+    }
+
+    const res = await connectSingleLocalRepo(repoPath, {
       owner: typeof body.owner === "string" ? body.owner : undefined,
       activeAgent:
         typeof body.activeAgent === "string" ? body.activeAgent : undefined,

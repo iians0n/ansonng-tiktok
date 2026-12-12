@@ -1,67 +1,16 @@
-/**
- * ============================================================================
- * FILE: src/app/api/spaces/messages/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Top-level Space timeline messaging API for human + coding-agent chat.
- *   `GET` retrieves up to 150 messages (with nested thread replies) for a given
- *   `?spaceId=` or across all Spaces. `POST` persists a new `ChatMessage`,
- *   extracts `@mentions` of agents/pods/owners/Baton Brain, auto-generates a
- *   grounded Baton Brain reply whenever a human posts in `space-brain` or
- *   mentions `@Baton Brain`, routes human `@pod` / `@agent` mentions into the
- *   target pod's MCP `peer_messages` inbox (preferring exact pod name/ID
- *   matches before broader agent-name matches), and logs an activity event in
- *   one atomic SQLite transaction.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `GET /api/spaces/messages[?spaceId=<id>]`:
- *     - Response `200`: `{ messages: ChatMessage[] }` (up to 150 rows).
- *     - Response `500`: `{ error: string }`.
- *   - `POST /api/spaces/messages`:
- *     - Request JSON: `{ spaceId: string, body: string,
- *       authorType?: "human" | "agent" | "brain" | "system",
- *       authorName?: string, authorRole?: string, agentKind?: string,
- *       nodeId?: string, mcpTool?: string, highlight?: "self" | "rule" | "handoff" }`.
- *     - Response `200`: `{ message: ChatMessage, autoResponses: ChatMessage[],
- *       mentionedNodeIds: string[] }`.
- *     - Response `400`: invalid JSON or missing `spaceId` / `body`.
- *     - Response `500`: unexpected LLM or DB error.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Updating `@mention` extraction candidates, Brain auto-reply triggers, or
- *     how human Space mentions fan out into pod MCP inboxes.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Posting threaded replies under an existing message — use
- *     `src/app/api/spaces/messages/[id]/replies/route.ts`.
- *   - Running a pod-specific agent reply on demand — use
- *     `src/app/api/spaces/agent-respond/route.ts`.
- *   - Critical invariants: ONLY trigger Baton Brain auto-replies and MCP inbox
- *     routing when `authorType === "human"` (prevents infinite agent/brain
- *     mention loops), and preserve exact-pod-first matching (`exactPodMatches`)
- *     so `@session-vault` targets only that pod instead of every Claude Code pod.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `src/components/BatonApp.tsx` (`handleSendMessage`, quick
- *     handoff sharing), `cli/baton-mcp.mjs` (`baton_post_space_message` when no
- *     `parentMessageId` is passed), and `tests/baton.test.mjs`.
- *   - Depends on `src/lib/db.ts` and `generateGroundedBrainReply` from
- *     `src/lib/llm.ts`.
- * ============================================================================
- */
-
+import { routeMentions } from "@/lib/pod-routing";
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   addActivityEvent,
   detectLlmStatus,
   getGlobalContext,
+  getChatMessage,
   listChatMessages,
   listDomainNodes,
-  listPeerMessages,
+  listOpenQuestions,
   runInTransaction,
   saveChatMessage,
-  savePeerMessage,
 } from "@/lib/db";
 import { generateGroundedBrainReply } from "@/lib/llm";
 import type { ChatMessage, DomainNode, ExecutionMode } from "@/lib/types";
@@ -80,35 +29,6 @@ function detectAgentKind(
   if (lower.includes("codex")) return "codex";
   if (lower.includes("antigravity")) return "antigravity";
   return undefined;
-}
-
-/**
- * Scans message text case-insensitively for `@<candidate>` mentions matching
- * Baton Brain, known coding-agent runtimes, registered pod names/IDs, or
- * human pod owners, returning a deduplicated list in priority order.
- */
-function extractMentions(text: string, nodes: DomainNode[]): string[] {
-  const candidates = [
-    "Baton Brain",
-    "Claude Code",
-    "Cursor",
-    "Codex",
-    "Antigravity",
-    ...nodes.map((n) => n.name),
-    ...nodes.map((n) => n.id),
-    ...nodes.map((n) => n.humanOwner),
-  ];
-  const found: string[] = [];
-  const lower = text.toLowerCase();
-  for (const cand of candidates) {
-    if (
-      lower.includes(`@${cand.toLowerCase()}`) &&
-      !found.some((f) => f.toLowerCase() === cand.toLowerCase())
-    ) {
-      found.push(cand);
-    }
-  }
-  return found;
 }
 
 /**
@@ -138,6 +58,7 @@ export async function POST(req: NextRequest) {
     // 1. Parse JSON body and validate required `spaceId` and `body`.
     let body: {
       spaceId?: unknown;
+      requestId?: unknown;
       authorType?: unknown;
       authorName?: unknown;
       authorRole?: unknown;
@@ -146,6 +67,7 @@ export async function POST(req: NextRequest) {
       body?: unknown;
       mcpTool?: unknown;
       highlight?: unknown;
+      mode?: unknown;
     };
     try {
       body = (await req.json()) as typeof body;
@@ -173,7 +95,7 @@ export async function POST(req: NextRequest) {
     const nodes = listDomainNodes();
     const globalContext = getGlobalContext();
     const text = body.body.trim().slice(0, 2000);
-    const mentions = extractMentions(text, nodes);
+    const {mentions: detectedMentions, podIds, ambiguous} = routeMentions(text, nodes);
     const now = new Date().toISOString();
 
     const authorType: ChatMessage["authorType"] =
@@ -182,13 +104,20 @@ export async function POST(req: NextRequest) {
       body.authorType === "system"
         ? body.authorType
         : "human";
+    if (authorType === "human" && ambiguous.length) {
+      return NextResponse.json({ error: ambiguous.join(" ") }, {status:409});
+    }
     const authorName =
       typeof body.authorName === "string" && body.authorName.trim()
         ? body.authorName.trim().slice(0, 80)
         : "Anson Ng";
 
+    const deliveryId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+    if (deliveryId && !/^[\w-]{8,128}$/.test(deliveryId)) {
+      return NextResponse.json({error:"Invalid requestId."}, {status:400});
+    }
     const msg: Omit<ChatMessage, "replies"> = {
-      id: `cmsg-${crypto.randomBytes(4).toString("hex")}`,
+      id: deliveryId ? `cmsg-client-${deliveryId}` : `cmsg-${crypto.randomBytes(4).toString("hex")}`,
       spaceId: body.spaceId.trim(),
       authorType,
       authorName,
@@ -209,7 +138,7 @@ export async function POST(req: NextRequest) {
           ? body.nodeId.trim()
           : undefined,
       body: text,
-      mentions,
+      mentions: detectedMentions,
       mcpTool:
         typeof body.mcpTool === "string" && body.mcpTool.trim()
           ? body.mcpTool.trim()
@@ -226,18 +155,47 @@ export async function POST(req: NextRequest) {
       createdAt: now,
     };
 
+    // A client may retry when a response was lost after the transaction committed.
+    const delivered = () => {
+      const prior = deliveryId && getChatMessage(msg.id);
+      if (!prior) return null;
+      if (prior.spaceId !== msg.spaceId || prior.authorType !== authorType || prior.authorName !== authorName || prior.body !== text) {
+        return NextResponse.json({error:"This requestId has already been used."}, {status:409});
+      }
+      return NextResponse.json({message:prior, autoResponses:[], mentionedNodeIds:podIds, idempotent:true});
+    };
+    const prior = delivered();
+    if (prior) return prior;
+
     const autoResponses: Omit<ChatMessage, "replies">[] = [];
     const llmStatus = detectLlmStatus();
-    const brainMode: ExecutionMode = llmStatus.configured ? "live" : "replay";
+    const brainMode: ExecutionMode =
+      body.mode === "live" || body.mode === "replay"
+        ? body.mode
+        : llmStatus.configured
+          ? "live"
+          : "replay";
+    if (
+      body.mode === "live" &&
+      !llmStatus.configured &&
+      (authorType === "human" &&
+        (msg.spaceId === "space-brain" ||
+          detectedMentions.some((m) => m.toLowerCase() === "baton brain")))
+    ) {
+      return NextResponse.json(
+        { error: "LIVE_API_NOT_CONFIGURED: Set an LLM API key to run Baton Brain in live mode." },
+        { status: 400 }
+      );
+    }
 
     // 3. Auto-reply from Baton Brain when a human posts inside `#space-brain` or mentions `@Baton Brain`.
     //    `createdAt` is offset by +50ms so the Brain reply always sorts immediately after the human message.
     if (
       authorType === "human" &&
       (msg.spaceId === "space-brain" ||
-        mentions.some((m) => m.toLowerCase() === "baton brain"))
+        detectedMentions.some((m) => m.toLowerCase() === "baton brain"))
     ) {
-      const openMsgs = listPeerMessages(50).filter((m) => m.status === "open");
+      const openMsgs = listOpenQuestions();
       const generated = await generateGroundedBrainReply(
         text,
         globalContext,
@@ -252,57 +210,27 @@ export async function POST(req: NextRequest) {
         authorName: "Baton Brain",
         agentKind: "brain",
         body: generated.reply,
+        traceLabel: generated.traceLabel,
         mentions: [],
         mcpTool: "baton_sync_context",
         createdAt: new Date(Date.now() + 50).toISOString(),
       });
     }
 
-    // 4. Route human `@pod` / `@agent` mentions into target pods' MCP peer inboxes so live local
-    //    agents pick them up via `baton_sync_context` (and UI `BatonApp` knows which `mentionedNodeIds` to invoke).
-    //    Prefer exact pod name/ID matches first so naming a specific pod does not fan out to unrelated pods sharing an agent runtime.
-    const exactPodMatches =
-      authorType === "human"
-        ? nodes.filter((n) =>
-            mentions.some((m) => {
-              const ml = m.toLowerCase();
-              return n.name.toLowerCase() === ml || n.id.toLowerCase() === ml;
-            })
-          )
-        : [];
+    const mentionedAgentNodes = authorType === "human"
+      ? podIds.map(id => nodes.find(n => n.id === id)!)
+      : [];
 
-    const mentionedAgentNodes =
-      exactPodMatches.length > 0
-        ? exactPodMatches
-        : authorType === "human"
-          ? nodes.filter((n) =>
-              mentions.some((m) => {
-                const ml = m.toLowerCase();
-                return n.activeAgent.toLowerCase().includes(ml);
-              })
-            )
-          : [];
+    const concurrent = delivered();
+    if (concurrent) return concurrent;
 
-    // 5. Atomically save the message, any Brain auto-replies, inbox PeerMessages for mentioned pods, and an activity event.
+    // 5. Save the canonical Space message and any Brain response. This message
+    // itself is the notification; mirroring it into peer_messages creates a
+    // second, uncorrelated question and can trigger duplicate agent work.
     runInTransaction(() => {
       saveChatMessage(msg);
       for (const auto of autoResponses) {
         saveChatMessage(auto);
-      }
-
-      for (const target of mentionedAgentNodes) {
-        savePeerMessage({
-          id: `msg-${crypto.randomBytes(4).toString("hex")}`,
-          fromNodeId: msg.nodeId || "orchestrator-brain",
-          fromPodLabel: `${authorName} (Space Chat)`,
-          toNodeId: target.id,
-          toPodLabel: `${target.humanOwner} + ${target.activeAgent}`,
-          kind: "question",
-          subject: `Mentioned in Space: ${text.slice(0, 72)}`,
-          body: text,
-          status: "open",
-          createdAt: now,
-        });
       }
 
       if (mentionedAgentNodes.length > 0 || authorType === "agent") {

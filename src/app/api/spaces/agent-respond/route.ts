@@ -1,71 +1,18 @@
-/**
- * ============================================================================
- * FILE: src/app/api/spaces/agent-respond/route.ts
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Pod-grounded live agent response runner for Spaces & Threads. Resolves a
- *   target pod (`nodeId` -> agent mentioned in `parentMessageId` -> parent's
- *   `nodeId` -> first connected pod), invokes `generateGroundedAgentReply`
- *   (backed by a local CLI agent when `useLocalCli: true`, a configured Live
- *   LLM, or deterministic live-SQLite/disk synthesis), then atomically:
- *     - merges any newly surfaced `exposedContract`, sets `status: "active"`,
- *       auto-ACKs `GlobalContext.contextVersion`, and updates `lastMcpSyncAt`;
- *     - marks the latest open `PeerMessage` addressed to that pod `"answered"`
- *       so its MCP inbox stays clean;
- *     - saves the reply either as a `ChatReply` in `parentMsg`'s thread or as
- *       a top-level `ChatMessage` in `spaceId` (default `"space-core"`);
- *     - appends a `peer_reply` activity event.
- *
- * HTTP CONTRACT / EXPORTS:
- *   - `POST /api/spaces/agent-respond`:
- *     - Request JSON: `{ nodeId?: string, parentMessageId?: string,
- *       spaceId?: string, prompt?: string, mode?: "live" | "replay",
- *       useLocalCli?: boolean }`.
- *     - Response `200`: `{ node, reply, messageId, text, traceLabel, replayed }`.
- *     - Response `400`: invalid JSON or `"live"` requested when no LLM API key
- *       is configured (`LIVE_API_NOT_CONFIGURED`).
- *     - Response `404`: workspace has zero connected pods (`allNodes.length === 0`).
- *     - Response `500`: unexpected synthesis or DB failure.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Changing target-pod fallback resolution order, prompt construction from
- *     thread history, or which side-effects fire when a pod answers in Space.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Live LLM prompts, local CLI (`claude`/`codex`/`gemini`) invocation, or
- *     on-disk code search grounding — edit `generateGroundedAgentReply` in
- *     `src/lib/llm.ts` and `searchLiveRepoCode` in `src/lib/repo-reader.ts`.
- *   - Persisting raw human/agent Space posts without synthesis — use
- *     `src/app/api/spaces/messages/route.ts` or
- *     `src/app/api/spaces/messages/[id]/replies/route.ts`.
- *   - Critical invariants: ALWAYS auto-ACK `ackedContextVersion` and resolve
- *     the matching open `PeerMessage` inside the same transaction so the UI
- *     and `baton_sync_context` never show stale unread alerts after an agent
- *     has already answered.
- *
- * CALLED BY / DEPENDENCIES:
- *   - Called by `src/components/BatonApp.tsx` (auto-reply on `@mention` and
- *     "Ask Agent to Respond" button) and `cli/baton.mjs` (`runConnect` daemon
- *     answering inbox questions and Space mentions).
- *   - Depends on `src/lib/db.ts` and `generateGroundedAgentReply` from
- *     `src/lib/llm.ts`.
- * ============================================================================
- */
-
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   addActivityEvent,
   detectLlmStatus,
   getChatMessage,
+  getAgentTask,
   getDomainNode,
+  getPeerMessage,
   getGlobalContext,
   listDomainNodes,
-  listPeerMessages,
   runInTransaction,
   saveChatMessage,
+  savePeerDraft,
   saveChatReply,
-  savePeerMessage,
   upsertDomainNode,
 } from "@/lib/db";
 import { runAutonomousAgentTurn } from "@/lib/agent-runtime";
@@ -73,6 +20,7 @@ import type { ChatReply, DomainNode, ExecutionMode, ToolTraceEntry } from "@/lib
 
 // Never cache live agent synthesis calls.
 export const dynamic = "force-dynamic";
+const runningReplies = new Set<string>();
 
 /** Maps a pod's `activeAgent` display string to its UI icon/badge `agentKind`. */
 function detectAgentKind(
@@ -93,6 +41,7 @@ function detectAgentKind(
  * open MCP inbox items, and persists the agent reply straight into SQLite.
  */
 export async function POST(req: NextRequest) {
+  let claimed: string | undefined;
   try {
     // 1. Parse request JSON payload.
     let body: {
@@ -103,6 +52,8 @@ export async function POST(req: NextRequest) {
       mode?: unknown;
       useLocalCli?: unknown;
       skipPeerRelay?: unknown;
+      taskId?: unknown;
+      questionId?: unknown;
     };
     try {
       body = (await req.json()) as typeof body;
@@ -113,7 +64,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Guard: require at least one registered pod before attempting agent synthesis.
+    // 2. Resolve the caller's explicit pod. Guessing a target can cause work to
+    // be written to the wrong repository, especially when agent labels repeat.
     const allNodes = listDomainNodes();
     if (allNodes.length === 0) {
       return NextResponse.json(
@@ -122,28 +74,60 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (typeof body?.nodeId !== "string" || !body.nodeId.trim()) {
+      return NextResponse.json({ error: "nodeId is required." }, { status: 400 });
+    }
+    const targetNode = getDomainNode(body.nodeId.trim());
+    if (!targetNode) {
+      return NextResponse.json({ error: `Pod '${body.nodeId}' not found.` }, { status: 404 });
+    }
+
     // Optional parent Space message when responding inside an existing thread.
     const parentMsg =
       typeof body.parentMessageId === "string" && body.parentMessageId.trim()
         ? getChatMessage(body.parentMessageId.trim())
         : null;
 
-    // 3. Resolve target pod: explicit nodeId -> mentioned agent in parent message -> parent's nodeId -> first pod
-    let targetNode: DomainNode | null = null;
-    if (typeof body.nodeId === "string" && body.nodeId.trim()) {
-      targetNode = getDomainNode(body.nodeId.trim());
+    if (typeof body.parentMessageId === "string" && body.parentMessageId.trim() && !parentMsg) {
+      return NextResponse.json({ error: `Message '${body.parentMessageId}' not found.` }, { status: 404 });
     }
-    if (!targetNode && parentMsg) {
-      targetNode =
-        allNodes.find((n) =>
-          parentMsg.mentions.some((m) =>
-            n.activeAgent.toLowerCase().includes(m.toLowerCase())
-          )
-        ) ||
-        (parentMsg.nodeId ? getDomainNode(parentMsg.nodeId) : null);
+    if ([body.taskId, body.questionId, body.parentMessageId].some(id => id !== undefined && (typeof id !== "string" || !id.trim()))) {
+      return NextResponse.json({error:"Supply a non-empty string for each explicit ID."}, {status:400});
     }
-    if (!targetNode) {
-      targetNode = allNodes[0];
+    const taskId = typeof body.taskId === "string" ? body.taskId.trim() : "";
+    const questionId = typeof body.questionId === "string" ? body.questionId.trim() : "";
+    const incomingTask = taskId ? getAgentTask(taskId) : null;
+    const incomingQuestion = questionId ? getPeerMessage(questionId) : null;
+    if (taskId && questionId) {
+      return NextResponse.json({ error: "Pass taskId or questionId, not both." }, { status: 400 });
+    }
+    if (taskId) {
+      if (!incomingTask) return NextResponse.json({ error: `Task '${taskId}' not found.` }, { status: 404 });
+      if (incomingTask.toNodeId !== targetNode.id) return NextResponse.json({ error: `Task '${taskId}' is assigned to '${incomingTask.toNodeId}'.` }, { status: 409 });
+      if (incomingTask.status === "completed") return NextResponse.json({ error: `Task '${taskId}' is already completed.` }, { status: 409 });
+    }
+    if (questionId) {
+      if (!incomingQuestion) return NextResponse.json({ error: `Question '${questionId}' not found.` }, { status: 404 });
+      if (incomingQuestion.toNodeId !== targetNode.id || incomingQuestion.status !== "open" || incomingQuestion.kind !== "question") return NextResponse.json({ error: `Question '${questionId}' is not open for '${targetNode.id}'.` }, { status: 409 });
+    }
+
+    // A delayed bridge or a retry can reach the same thread after the UI.
+    // Each human follow-up opens a new turn for that pod.
+    if (parentMsg && !questionId && !taskId) {
+      const latestHuman = [...parentMsg.replies].reverse().find(r => r.authorType === "human");
+      const start = latestHuman ? parentMsg.replies.indexOf(latestHuman) + 1 : 0;
+      const prior = parentMsg.replies.slice(start).find(r => r.nodeId === targetNode.id && r.authorType === "agent");
+      if (prior) {
+        return NextResponse.json({
+          node: targetNode, reply: prior, messageId: null, text:prior.body,
+          toolCalls:prior.toolCalls || [], delegatedTasks:[], peerFollowUps:[],
+          traceLabel:prior.traceLabel, idempotent:true,
+        });
+      }
+      const key = JSON.stringify([parentMsg.id, latestHuman?.id, targetNode.id]);
+      if (runningReplies.has(key)) return NextResponse.json({error:"A response for this thread is already running."}, {status:409});
+      runningReplies.add(key);
+      claimed = key;
     }
 
     // 4. Select execution mode (explicit override or auto-detect based on configured LLM API key).
@@ -176,13 +160,17 @@ export async function POST(req: NextRequest) {
 
     // Build prompt text from explicit `prompt`, else parent message + latest thread reply, else a status summary prompt.
     const promptText =
-      typeof body.prompt === "string" && body.prompt.trim()
-        ? body.prompt.trim()
-        : parentMsg
-          ? parentMsg.replies.length > 0
-            ? `${parentMsg.body}\nLatest thread reply: ${parentMsg.replies[parentMsg.replies.length - 1].body}`
-            : parentMsg.body
-          : `Summarize current status and exposed contracts for ${targetNode.name}.`;
+      taskId
+        ? `Prepare an unverified report for delegated task ${incomingTask!.title} (${taskId}). Instructions: ${incomingTask!.instructions}. Expected contract: ${incomingTask!.expectedContract || "none specified"}. Do not claim code changes or verification without evidence.${typeof body.prompt === "string" && body.prompt.trim() ? ` Additional direction: ${body.prompt.trim()}` : ""}`
+        : questionId
+          ? `${incomingQuestion!.subject}\n${incomingQuestion!.body}${typeof body.prompt === "string" && body.prompt.trim() ? `\nAdditional direction: ${body.prompt.trim()}` : ""}`
+          : typeof body.prompt === "string" && body.prompt.trim()
+            ? body.prompt.trim()
+            : parentMsg
+              ? parentMsg.replies.length > 0
+                ? `${parentMsg.body}\nLatest thread reply: ${parentMsg.replies[parentMsg.replies.length - 1].body}`
+                : parentMsg.body
+              : `Summarize current status and exposed contracts for ${targetNode.name}.`;
 
     // Flatten parent + replies into lightweight conversational history for the grounded reply generator.
     const history = parentMsg
@@ -203,7 +191,9 @@ export async function POST(req: NextRequest) {
       history,
       spaceId,
       mode,
-      useLocalCli: Boolean(body.useLocalCli),
+      useLocalCli: body.useLocalCli === true,
+      incomingTaskId: taskId || undefined,
+      incomingQuestionId: questionId || undefined,
     });
 
     const latestTarget = getDomainNode(targetNode.id) || targetNode;
@@ -222,25 +212,19 @@ export async function POST(req: NextRequest) {
       updatedContracts.unshift(turn.exposedContract);
     }
 
-    // Auto-ACK latest PM rules, mark pod `"active"`, and promote `"seeded"` pods to `"mcp_live"`.
+    // Keep connection and work status intact; a status inquiry is not evidence
+    // that a pod is active or backed by a live repository.
     const updatedNode: DomainNode = {
       ...latestTarget,
-      status: "active",
       exposedContracts: updatedContracts.slice(0, 12),
       ackedContextVersion: globalContext.contextVersion,
       lastMcpSyncAt: now,
-      dataSource:
-        latestTarget.dataSource === "seeded" ? "mcp_live" : latestTarget.dataSource,
       updatedAt: now,
     };
 
-    // Resolve any open peer_messages targeting this pod so inbox stays in sync
-    const openForPod = listPeerMessages(50).filter(
-      (m) => m.toNodeId === latestTarget.id && m.status === "open"
-    );
-
-    const primaryMcpTool =
-      turn.delegatedTasks.length > 0
+    const primaryMcpTool = taskId || questionId
+      ? undefined
+      : turn.delegatedTasks.length > 0
         ? "baton_delegate_task"
         : turn.peerQuestions.length > 0
           ? "baton_ask_peer"
@@ -251,20 +235,11 @@ export async function POST(req: NextRequest) {
     let savedReply: ChatReply | null = null;
     let savedMessageId: string | null = null;
 
-    // 6. Atomically upsert pod, resolve its latest open inbox item, save thread reply or Space post (with MCP tool trace), and log activity.
+    // 6. Persist the response in conversation. Peer-question answers remain
+    // drafts until a person sends an explicit reply through the peer API.
     runInTransaction(() => {
+      if (questionId) savePeerDraft(questionId, updatedNode.id, turn.reply, turn.traceLabel);
       upsertDomainNode(updatedNode);
-
-      if (openForPod.length > 0) {
-        const latestOpen = openForPod[0];
-        savePeerMessage({
-          ...latestOpen,
-          reply: turn.reply,
-          repliedBy: `${shortAgent} • ${latestTarget.name}`,
-          repliedAt: now,
-          status: "answered",
-        });
-      }
 
       if (parentMsg) {
         savedReply = {
@@ -278,6 +253,7 @@ export async function POST(req: NextRequest) {
           body: turn.reply,
           mcpTool: primaryMcpTool,
           toolCalls: turn.toolCalls,
+          traceLabel: turn.traceLabel,
           createdAt: now,
         };
         saveChatReply(savedReply);
@@ -295,6 +271,7 @@ export async function POST(req: NextRequest) {
           mentions: [],
           mcpTool: primaryMcpTool,
           toolCalls: turn.toolCalls,
+          traceLabel: turn.traceLabel,
           highlight: turn.delegatedTasks.length > 0 ? "task" : undefined,
           createdAt: now,
         });
@@ -302,8 +279,10 @@ export async function POST(req: NextRequest) {
 
       addActivityEvent({
         id: `evt-${crypto.randomBytes(4).toString("hex")}`,
-        type: "peer_reply",
-        title: `${shortAgent} (${latestTarget.name}) ran ${turn.toolCalls.length} MCP tool(s)`,
+        type: questionId ? "agent_update" : "peer_reply",
+        title: questionId
+          ? `${shortAgent} prepared a suggested reply for ${latestTarget.name}`
+          : `${shortAgent} (${latestTarget.name}) ran ${turn.toolCalls.length} MCP tool(s)`,
         detail: `${turn.reply.slice(0, 190)} (${turn.traceLabel})`,
         nodeIds: [latestTarget.id],
         actor: `${shortAgent} (${latestTarget.humanOwner})`,
@@ -324,7 +303,7 @@ export async function POST(req: NextRequest) {
       taskId?: string;
     }[] = [];
 
-    if (!body.skipPeerRelay && turn.peerPodsToWake.length > 0) {
+    if (!taskId && !questionId && !body.skipPeerRelay && turn.peerPodsToWake.length > 0) {
       for (const wake of turn.peerPodsToWake.slice(0, 2)) {
         const peerNode = getDomainNode(wake.nodeId);
         if (!peerNode) continue;
@@ -339,30 +318,19 @@ export async function POST(req: NextRequest) {
           ],
           spaceId,
           mode,
-          useLocalCli: Boolean(body.useLocalCli),
+          useLocalCli: body.useLocalCli === true,
           incomingTaskId: wake.taskId,
+          incomingQuestionId: wake.questionId,
         });
 
         const freshPeer = getDomainNode(peerNode.id) || peerNode;
         const peerShort = freshPeer.activeAgent.replace(/\s*\(MCP\)$/i, "");
         const peerKind = detectAgentKind(peerShort);
         const peerNow = new Date().toISOString();
-        const peerTool = wake.reason === "task" ? "baton_complete_task" : "baton_reply_peer";
+        const peerTool = wake.reason === "task" ? "baton_complete_task" : undefined;
 
         runInTransaction(() => {
-          if (wake.questionId) {
-            const q = listPeerMessages(50).find((m) => m.id === wake.questionId);
-            if (q && q.status === "open") {
-              savePeerMessage({
-                ...q,
-                reply: peerTurn.reply,
-                repliedBy: `${peerShort} • ${freshPeer.name}`,
-                repliedAt: peerNow,
-                status: "answered",
-              });
-            }
-          }
-
+          if (wake.questionId) savePeerDraft(wake.questionId, freshPeer.id, peerTurn.reply, peerTurn.traceLabel);
           if (parentMsg) {
             saveChatReply({
               id: `crep-${crypto.randomBytes(4).toString("hex")}`,
@@ -375,6 +343,7 @@ export async function POST(req: NextRequest) {
               body: peerTurn.reply,
               mcpTool: peerTool,
               toolCalls: peerTurn.toolCalls,
+              traceLabel: peerTurn.traceLabel,
               createdAt: peerNow,
             });
           } else {
@@ -390,6 +359,7 @@ export async function POST(req: NextRequest) {
               mentions: [shortAgent],
               mcpTool: peerTool,
               toolCalls: peerTurn.toolCalls,
+              traceLabel: peerTurn.traceLabel,
               highlight: wake.reason === "task" ? "task" : undefined,
               createdAt: peerNow,
             });
@@ -424,5 +394,7 @@ export async function POST(req: NextRequest) {
       err instanceof Error ? err.message : "Failed to run agent response";
     const status = message.startsWith("LIVE_API_NOT_CONFIGURED") ? 400 : 500;
     return NextResponse.json({ error: message }, { status });
+  } finally {
+    if (claimed) runningReplies.delete(claimed);
   }
 }

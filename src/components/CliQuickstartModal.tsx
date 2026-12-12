@@ -1,45 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/CliQuickstartModal.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Two-tab onboarding modal for connecting real local repositories and local
- *   coding agents to Baton over MCP. Supports (1) 1-click creation/connection
- *   of 2 parallel local demo git repos or any existing absolute folder path on
- *   disk, and (2) terminal reference commands (`baton init`, `baton connect`),
- *   the 8 MCP tools list, and copyable `.mcp.json` configuration.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - open / onClose: Controls modal visibility and backdrop/close dismissal.
- *   - runtimeStatus: Displays availability badges for installed local CLIs
- *     (`claude`, `codex`, `gemini`) detected by the server.
- *   - onReposConnected: Notifies `BatonApp` after repos are wired on disk so
- *     workspace state refreshes and optionally opens the Context & Handoff tab.
- *   - handleCreateDemoRepos / handleConnectFolder: Call `POST /api/repos/connect`
- *     to scaffold demo repos or scan an existing local directory + write MCP files.
- *   - copyText + timerRef: Clipboard helper with 1800ms visual confirmation and
- *     unmount cleanup.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Updating the local repository onboarding flow, agent dropdown options,
- *     CLI quickstart snippets, or the displayed 8-tool MCP capability grid.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing actual filesystem scanning, `.mcp.json` / `CLAUDE.md` file
- *     generation, or demo repo scaffolding (those live in `POST /api/repos/connect`
- *     and `src/lib/*`).
- *   - Maintain the light-mode dialog styling (`bg-white`, `#F7F7F8` surfaces,
- *     `#18181B` dark code pills).
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/components/BatonApp.tsx` (opened from `SpacesSidebar`,
- *     `MembersPane`, and `ContextHandoffTab`).
- *   - Calls: `POST /api/repos/connect`.
- * ============================================================================
- */
-
 import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -54,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { DomainNode, LocalRuntimeStatus } from "@/lib/types";
+import toolCatalog from "../../cli/tools.json";
 
 /** Response entry returned by `POST /api/repos/connect` for each wired local repo. */
 interface ConnectedRepoResult {
@@ -88,56 +49,9 @@ interface CliQuickstartModalProps {
   ) => Promise<void>;
 }
 
-/** Static reference catalog of the 8 stdio MCP tools exposed by `baton mcp`. */
-const MCP_TOOLS = [
-  {
-    name: "baton_sync_context",
-    desc: "Auto-called first: pulls & ACKs PM Rules vN, Space mentions, and open peer questions.",
-  },
-  {
-    name: "baton_publish_update",
-    desc: "Auto-updates the Brain and posts live contract/ADR updates into the Space.",
-  },
-  {
-    name: "baton_post_space_message",
-    desc: "Lets local agents reply directly in Space conversations and threads.",
-  },
-  {
-    name: "baton_ask_peer",
-    desc: "Asks another human+agent pod a live schema or contract question.",
-  },
-  {
-    name: "baton_reply_peer",
-    desc: "Answers a parallel pod from real local code truth and publishes the contract.",
-  },
-  {
-    name: "baton_list_pods",
-    desc: "Discovers all connected pods, active tasks, and exposed contracts.",
-  },
-  {
-    name: "baton_log_dead_end",
-    desc: "Saves rejected approaches permanently into DO NOT REPEAT memory.",
-  },
-  {
-    name: "baton_get_handoff",
-    desc: "Compiles <30s Human Brief + strict Agent Context Payload.",
-  },
-];
+/** Keep tool documentation synchronized with the CLI catalog. */
+const MCP_TOOLS = toolCatalog as { name: string; description: string }[];
 
-/** Copyable `.mcp.json` configuration snippet pointing agents at local Baton. */
-const MCP_CONFIG_SNIPPET = `{
-  "mcpServers": {
-    "baton": {
-      "command": "baton",
-      "args": ["mcp", "--url", "http://localhost:3000"]
-    }
-  }
-}`;
-
-/**
- * Interactive onboarding dialog for connecting real local folders on disk or
- * copying CLI/MCP setup commands.
- */
 export function CliQuickstartModal({
   open,
   onClose,
@@ -158,6 +72,8 @@ export function CliQuickstartModal({
   const [connectingFolder, setConnectingFolder] = useState(false);
   /** Inline error message surfaced when `/api/repos/connect` fails. */
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [previewPlan, setPreviewPlan] = useState<{ repoPath: string; owner: string; activeAgent: string; files: string[] } | null>(null);
+  const [serverOrigin, setServerOrigin] = useState("");
   /** Most recently connected repositories shown in the green confirmation card. */
   const [connectedResults, setConnectedResults] = useState<
     ConnectedRepoResult[]
@@ -166,6 +82,10 @@ export function CliQuickstartModal({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   /** Timeout handle used to reset `copiedKey` after 1.8 seconds. */
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { if (typeof window !== "undefined") setServerOrigin(window.location.origin); }, []);
+  const initCommand = `npm run baton -- init /abs/path --url ${serverOrigin || "<origin>"} --dry-run`;
+  const planCommand = `npm run baton -- init /abs/path --url ${serverOrigin || "<origin>"} --plan`;
 
   // Clear any pending copy-confirmation timeout when the modal unmounts.
   useEffect(() => {
@@ -191,9 +111,10 @@ export function CliQuickstartModal({
 
   /**
    * Triggers `POST /api/repos/connect` with `{ createDemo: true }` to scaffold
-   * two real local TypeScript git repos under `/tmp/baton-demo/` and wire MCP.
+   * two local sample repositories under Baton’s isolated temporary demo root.
    */
   const handleCreateDemoRepos = async () => {
+    if (!window.confirm("Create two sample repositories under Baton’s isolated demo directory and write MCP/agent files there? Your existing project folders are not used.")) return;
     setErrorMsg(null);
     setConnectingDemo(true);
     try {
@@ -227,16 +148,25 @@ export function CliQuickstartModal({
     e.preventDefault();
     if (!repoPath.trim()) return;
     setErrorMsg(null);
+    const normalizedPath = repoPath.trim();
+    const planMatches = previewPlan?.repoPath === normalizedPath && previewPlan.owner === owner.trim() && previewPlan.activeAgent === activeAgent;
+    if (!planMatches) {
+      setConnectingFolder(true);
+      try {
+        const previewRes = await fetch("/api/repos/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoPath: normalizedPath, owner: owner.trim() || undefined, activeAgent, preview: true }) });
+        const previewData = await previewRes.json();
+        if (!previewRes.ok) { setErrorMsg(previewData.error || "Could not preview this folder."); return; }
+        setPreviewPlan({ repoPath: normalizedPath, owner: owner.trim(), activeAgent, files: Array.isArray(previewData.files) ? previewData.files : [] });
+        return;
+      } catch (err) { setErrorMsg(err instanceof Error ? err.message : "Network error previewing folder."); return; }
+      finally { setConnectingFolder(false); }
+    }
     setConnectingFolder(true);
     try {
       const res = await fetch("/api/repos/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          repoPath: repoPath.trim(),
-          owner: owner.trim() || undefined,
-          activeAgent,
-        }),
+        body: JSON.stringify({ repoPath: normalizedPath, owner: owner.trim() || undefined, activeAgent }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -246,6 +176,7 @@ export function CliQuickstartModal({
       const results = (data.connected || []) as ConnectedRepoResult[];
       setConnectedResults(results);
       setRepoPath("");
+      setPreviewPlan(null);
       await onReposConnected(results.map((r) => r.node));
     } catch (err) {
       setErrorMsg(
@@ -362,29 +293,11 @@ export function CliQuickstartModal({
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
                       <FolderGit2 className="w-4 h-4" />
                       <span>
-                        Instant Live Proof — Create &amp; Connect 2 Real Git
-                        Repos
+                        Create &amp; connect isolated sample repositories
                       </span>
                     </div>
                     <p className="text-xs text-[#1E3A8A]/80 leading-relaxed">
-                      Creates two real local TypeScript repositories on disk (
-                      <code className="font-mono text-[#1E40AF]">
-                        /tmp/baton-demo/session-vault
-                      </code>{" "}
-                      &amp;{" "}
-                      <code className="font-mono text-[#1E40AF]">
-                        realtime-notifier
-                      </code>
-                      ), writes{" "}
-                      <code className="font-mono text-[#1E40AF]">
-                        .mcp.json
-                      </code>{" "}
-                      +{" "}
-                      <code className="font-mono text-[#1E40AF]">
-                        CLAUDE.md
-                      </code>
-                      , and connects both live so you can inspect files and ask
-                      their agents about real code immediately.
+                      Creates two sample TypeScript repositories in Baton’s temporary isolated demo directory, writes MCP and agent files there, and registers the pods in this workspace. Your chosen project folders are not used.
                     </p>
                   </div>
                 </div>
@@ -402,7 +315,7 @@ export function CliQuickstartModal({
                   <span>
                     {connectingDemo
                       ? "Creating & wiring repos on disk…"
-                      : "Create & Connect 2 Real Parallel Demo Repos"}
+                      : "Create isolated sample repos"}
                   </span>
                 </button>
               </div>
@@ -419,14 +332,15 @@ export function CliQuickstartModal({
 
                 <div className="space-y-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-[#52525B] mb-1">
+                    <label htmlFor="repo-path" className="block text-[11px] font-medium text-[#52525B] mb-1">
                       Absolute Folder Path
                     </label>
                     <input
+                      id="repo-path"
                       type="text"
                       required
                       value={repoPath}
-                      onChange={(e) => setRepoPath(e.target.value)}
+                      onChange={(e) => { setRepoPath(e.target.value); setPreviewPlan(null); }}
                       placeholder="/Users/you/projects/notes-api"
                       className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs font-mono text-[#111114] focus:outline-none focus:border-[#2563EB]"
                     />
@@ -440,18 +354,20 @@ export function CliQuickstartModal({
                       <input
                         type="text"
                         value={owner}
-                        onChange={(e) => setOwner(e.target.value)}
+                        onChange={(e) => { setOwner(e.target.value); setPreviewPlan(null); }}
                         placeholder="Anson Ng"
                         className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-[#52525B] mb-1">
+                      <label htmlFor="paired-agent" className="block text-[11px] font-medium text-[#52525B] mb-1">
                         Paired Local Coding Agent
                       </label>
                       <select
+                        id="paired-agent"
+                        aria-label="Paired local coding agent"
                         value={activeAgent}
-                        onChange={(e) => setActiveAgent(e.target.value)}
+                        onChange={(e) => { setActiveAgent(e.target.value); setPreviewPlan(null); }}
                         className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
                       >
                         <option value="Claude Code">Claude Code</option>
@@ -478,13 +394,21 @@ export function CliQuickstartModal({
                   )}
                   <span>
                     {connectingFolder
-                      ? "Scanning & wiring MCP…"
-                      : "Scan Folder, Wire MCP & Connect"}
+                      ? (previewPlan ? "Connecting…" : "Previewing folder…")
+                      : (previewPlan ? "Confirm connect & write files" : "Preview planned files")}
                   </span>
                 </button>
               </form>
 
               {/* Inline API Error Banner */}
+              {previewPlan && (
+                <section aria-label="Planned local changes" className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-3 space-y-2">
+                  <div className="text-xs font-semibold text-[#1D4ED8]">Preview · {previewPlan.repoPath}</div>
+                  <p className="text-[11px] text-[#1E3A8A]">This read-only preview lists planned Baton files. Nothing has been written and the pod is not registered.</p>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 text-[10.5px] font-mono text-[#1E3A8A]">{previewPlan.files.map((file) => <li key={file}>• {file}</li>)}</ul>
+                  <div className="space-y-1 text-[10.5px] text-[#1E3A8A]"><p><code>--plan</code> lists files the CLI intends to write. <code>--dry-run</code> prints the repository snapshot only; it makes no server request or file changes.</p><p className="font-mono break-all">{planCommand}</p><p className="font-mono break-all">{initCommand}</p></div>
+                </section>
+              )}
               {errorMsg && (
                 <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2.5 text-xs text-[#9F1239]">
                   {errorMsg}
@@ -497,7 +421,7 @@ export function CliQuickstartModal({
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-[#047857]">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
-                      Connected {connectedResults.length} real{" "}
+                      Connected {connectedResults.length}{" "}
                       {connectedResults.length === 1
                         ? "repository"
                         : "repositories"}{" "}
@@ -556,79 +480,38 @@ export function CliQuickstartModal({
             </>
           ) : (
             <>
-              {/* Tab 2 Step 1: One-command CLI setup */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
-                  <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>1. One-time MCP + Skill wiring inside any repo</span>
+              <p className="text-sm text-zinc-700">
+                Run these from the Baton checkout after npm ci. Replace /abs/path with a disposable repository.
+                The first two commands only read files. Review both outputs before installation.
+              </p>
+              {[
+                ["Inspect the snapshot", initCommand],
+                ["Preview managed paths", planCommand],
+                ["Register the pod and install files", initCommand.replace("--dry-run", "--mode replay")],
+                ["Optional · process one inbox cycle", `npm run baton -- connect /abs/path --url ${serverOrigin} --once`],
+                ["Print the MCP client configuration", `node cli/baton.mjs mcp-config --url ${serverOrigin}`],
+              ].map(([label, command], index) => (
+                <div key={label} className="space-y-2">
+                  <h3 className="text-xs font-semibold text-zinc-900">{index + 1}. {label}</h3>
+                  <div className="flex items-center gap-3 rounded-lg bg-zinc-900 p-3 text-white">
+                    <code className="flex-1 break-all text-xs">{command}</code>
+                    <button type="button" aria-label={`Copy ${label}`} onClick={() => copyText(label,command)}>
+                      {copiedKey === label ? <Check size={16}/> : <Copy size={16}/>}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 font-mono text-xs text-white">
-                  <span className="truncate">
-                    baton init . --agent &quot;Claude Code&quot;
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText("init", 'baton init . --agent "Claude Code"')
-                    }
-                    aria-label="Copy baton init command"
-                    className="shrink-0 p-1 rounded hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
-                  >
-                    {copiedKey === "init" ? (
-                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
+              ))}
+              <p className="text-xs leading-5 text-zinc-600">
+                Setup can add MCP settings, native hooks and instructions. Add --no-agent-files to write only .baton files.
+                One inbox cycle can acknowledge rules, reply in threads and prepare drafts or reports for review.
+                Supply BATON_TOKEN privately in the client environment when the server requires a passcode.
+              </p>
 
-              {/* Tab 2 Step 2: Live Local Bridge Daemon */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#059669]" />
-                  <span>
-                    2. Optional: Live local daemon bridge (auto-syncs rules &amp;
-                    replies from disk)
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 font-mono text-xs text-white">
-                  <span className="truncate">baton connect . --live-cli</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText("connect", "baton connect . --live-cli")
-                    }
-                    aria-label="Copy baton connect command"
-                    className="shrink-0 p-1 rounded hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
-                  >
-                    {copiedKey === "connect" ? (
-                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-                <p className="text-xs text-[#6E6E77] leading-relaxed">
-                  Keeps <code className="font-mono text-[#111114]">CLAUDE.md</code>,{" "}
-                  <code className="font-mono text-[#111114]">AGENTS.md</code>, and{" "}
-                  <code className="font-mono text-[#111114]">
-                    .cursor/rules/baton.mdc
-                  </code>{" "}
-                  auto-updated whenever PM rules bump, and answers{" "}
-                  <code className="font-mono text-[#111114]">@mentions</code>{" "}
-                  directly from local files or your installed{" "}
-                  <code className="font-mono text-[#111114]">claude</code> /{" "}
-                  <code className="font-mono text-[#111114]">codex</code> /{" "}
-                  <code className="font-mono text-[#111114]">gemini</code> CLI.
-                </p>
-              </div>
-
-              {/* Tab 2 Step 3: 8 Autonomous MCP Tools Reference Grid */}
+              {/* Tab 2 Step 3: Catalog-backed MCP Tools Reference Grid */}
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111114]">
                   <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
-                  <span>3. 8 Autonomous MCP tools exposed to your coding agent</span>
+                  <span>{MCP_TOOLS.length} MCP tools exposed to your coding agent</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {MCP_TOOLS.map((tool) => (
@@ -640,41 +523,13 @@ export function CliQuickstartModal({
                         {tool.name}
                       </div>
                       <p className="text-[11px] text-[#52525B] leading-relaxed">
-                        {tool.desc}
+                        {tool.description}
                       </p>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Tab 2 Step 4: Auto-generated .mcp.json Snippet */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[#52525B]">
-                    Auto-generated .mcp.json
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => copyText("json", MCP_CONFIG_SNIPPET)}
-                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#2563EB] hover:underline cursor-pointer"
-                  >
-                    {copiedKey === "json" ? (
-                      <>
-                        <Check className="w-3 h-3" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Copy JSON</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                <pre className="rounded-xl bg-[#F7F7F8] border border-black/[0.08] p-3 text-[11px] font-mono text-[#18181B] overflow-x-auto">
-                  {MCP_CONFIG_SNIPPET}
-                </pre>
-              </div>
             </>
           )}
         </div>

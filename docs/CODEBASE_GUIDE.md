@@ -1,127 +1,55 @@
-# Baton codebase guide
+# 5 · Where the behavior lives
 
-Start with the [architecture diagrams](ARCHITECTURE.md) for the runtime flows. This index is for looking up a file while debugging, reading the repo, or explaining it live. Generated files such as `.next/`, `node_modules/` and the SQLite database are not source files.
+[All guides](README.md) · [Previous · request trace](TRACE.md) → **Source map** → [Verification](TESTING_GUIDE.md)
 
-## Where to start reading
+## Read one feature first
 
-For the [sample handoff](../README.md#quick-start), search [`seed.ts`](../src/lib/seed.ts) for `msg-seed-2`. That is the question. [The route](../src/app/api/handoff/route.ts) selects messages involving `sync-engine`, and [`compileHandoffPackage`](../src/lib/llm.ts) promotes the first open incoming question to `immediateNextStep` in local synthesis. [The context tab](../src/components/chat/ContextHandoffTab.tsx) displays the brief and downloads the Markdown. The publisher path in that Markdown belongs to the sample, not this source tree.
+Start with **“Where did the open question go?”** Keep [the sample trace](TRACE.md) beside you. Open these files in order.
 
-| If you need to explain… | Read in this order |
-| --- | --- |
-| What happens when someone posts a message | `BatonApp.tsx` → `api/spaces/messages/route.ts` → `api/spaces/agent-respond/route.ts` → `agent-runtime.ts` → `db.ts` |
-| How a laptop gets the current rules | `cli/baton.mjs` or `cli/baton-mcp.mjs` → `api/mcp/sync/route.ts` → `db.ts` → `buildLocalContextMarkdown` in `llm.ts` |
-| How someone takes over a task | `ContextHandoffTab.tsx` → `api/handoff/route.ts` → `compileHandoffPackage` in `llm.ts` → `db.ts` |
-| Where the topology comes from | `db.ts` → `mermaid.ts` → `api/state/route.ts` → `DynamicGraphView.tsx` / `MermaidView.tsx` |
+1. [types.ts](../src/lib/types.ts) defines `DomainNode`, `PeerMessage`, `AgentTask`, `HandoffPackage` and `WorkspaceStateResponse`. Notice that chat messages and peer questions have different IDs.
+2. [seed.ts](../src/lib/seed.ts) creates the five example pods. Find `msg-seed-2` and `sync-engine`. Compare the question with [the sample event schema](../data/doc.synced.v2.schema.json).
+3. [BatonApp.tsx](../src/components/BatonApp.tsx) coordinates the active Space, selected pod, launch URL, polling, requests and refreshes. Find `handleReplyPeerQuestion`.
+4. [ContextHandoffTab.tsx](../src/components/chat/ContextHandoffTab.tsx) renders the question card, assignment reports, file preview, brief and export. The reply draft is indexed by question ID.
+5. [The direct reply route](../src/app/api/messages/%5Bid%5D/reply/route.ts) changes the peer message. [db.ts](../src/lib/db.ts) contains the actual SQL and transaction boundary.
+6. [The handoff route](../src/app/api/handoff/route.ts) reads [handoff-inputs.ts](../src/lib/handoff-inputs.ts) and calls `compileHandoffPackage` in [llm.ts](../src/lib/llm.ts). Follow the open-question filter, task ordering, human brief and Markdown formatter.
+7. [handoff.test.mjs](../tests/handoff.test.mjs) checks the HTTP behavior. [browser.e2e.mjs](../tests/browser.e2e.mjs) follows the visible actions and inspects the actual download.
 
-## Core logic and terminal entry points
+## Application map
 
-| File | Responsibility |
-| --- | --- |
-| [`src/lib/types.ts`](../src/lib/types.ts) | Shared data contracts: pods, PM rules, channels, peer messages, tasks, trace entries and handoff payloads. |
-| [`src/lib/db.ts`](../src/lib/db.ts) | SQLite schema, migrations, hydration, transactions, cached handoffs and the assembled workspace snapshot. |
-| [`src/lib/seed.ts`](../src/lib/seed.ts) | Empty workspace defaults and the optional Atlas Open Notes sample data. |
-| [`src/lib/agent-runtime.ts`](../src/lib/agent-runtime.ts) | Runs one pod turn with eight in-process tool specifications, records traces and returns optional peer work. See [tool paths](ARCHITECTURE.md#which-tools-run-where). |
-| [`src/lib/llm.ts`](../src/lib/llm.ts) | Compiles handoffs and onboarding context, builds local context Markdown and generates grounded replies via replay, providers or the local CLI runner. |
-| [`src/lib/repo-reader.ts`](../src/lib/repo-reader.ts) | Detects local CLIs, resolves contained repo paths, searches bounded local code and wires repo-local agent configuration. |
-| [`src/lib/mermaid.ts`](../src/lib/mermaid.ts) | Derives graph edges and generates escaped Mermaid labels and diagram source. |
-| [`src/lib/auth.ts`](../src/lib/auth.ts) | Shared access-token checks, session-cookie values and safe return paths. |
-| [`src/middleware.ts`](../src/middleware.ts) | Applies workspace auth to the dashboard and API; routes browser sign-in and leaves health/login/logout reachable. |
-| [`cli/baton.mjs`](../cli/baton.mjs) | Command parsing, bounded repo snapshot, onboarding, polling, hook installation/refresh, and CLI status/handoff utilities. |
-| [`cli/baton-mcp.mjs`](../cli/baton-mcp.mjs) | Stdio JSON-RPC server with ten Baton tools. It translates tool calls into HTTP requests; it does not own a separate database. |
+| Area | Entry point | Responsibilities |
+| --- | --- | --- |
+| Navigation | [Home](../src/app/page.tsx), [dashboard](../src/app/dashboard/page.tsx), [docs](../src/app/docs/page.tsx), [unlock](../src/app/unlock/page.tsx) | Public pages and dashboard entry. Legacy `/?node=…` redirects to the dashboard. |
+| Access | [middleware](../src/middleware.ts), [auth helpers](../src/lib/auth.ts) | Protect the dashboard and API when a passcode is configured. Public liveness and sign-in are exceptions. |
+| App frame | [layout](../src/app/layout.tsx), [CSS](../src/app/globals.css), [error boundary](../src/components/ErrorBoundary.tsx) | Global presentation and render failure recovery. |
+| Getting started | [LandingPage](../src/components/LandingPage.tsx), [DocsPage](../src/components/DocsPage.tsx), [CliQuickstartModal](../src/components/CliQuickstartModal.tsx) | Product overview, in-app walkthrough, connection preview and client setup. |
+| Messages | [SpaceChatView](../src/components/chat/SpaceChatView.tsx), [ThreadPane](../src/components/chat/ThreadPane.tsx), [AgentAvatar](../src/components/chat/AgentAvatar.tsx) | Drafts, mention menu, replies, identity and rendered chat content. |
+| Navigation panes | [SpacesSidebar](../src/components/chat/SpacesSidebar.tsx), [MembersPane](../src/components/chat/MembersPane.tsx) | Change channels, select people and insert unique destinations. |
+| Decision support | [Rules modal](../src/components/PmAdminRulesModal.tsx), [handoff slot type](../src/components/handoff-types.ts) | Edit constraints and represent loading, success or failure of a handoff. |
+| Dependency view | [DynamicGraphView](../src/components/graph/DynamicGraphView.tsx), [graph renderers](../src/components/graph), [MermaidView](../src/components/MermaidView.tsx), [graph derivation](../src/lib/mermaid.ts) | A visual projection of dependencies and message relationships. Graph edges are derived. |
+| HTTP | [Route tree](../src/app/api), [endpoint catalog](API.md) | Parse requests, check IDs, call services and write related records atomically where possible. |
+| Routing and actions | [pod-routing.ts](../src/lib/pod-routing.ts), [agent-runtime.ts](../src/lib/agent-runtime.ts) | Resolve mentions to ordered IDs. Run bounded agent turns, tool handlers, drafts and reports. |
+| Repository integration | [repo-reader.ts](../src/lib/repo-reader.ts), [repo-identity.ts](../src/lib/repo-identity.ts), [demo-root.ts](../src/lib/demo-root.ts) | Read a visible checkout, derive identity, constrain example-folder access and plan managed files. |
+| Local clients | [baton.mjs](../cli/baton.mjs), [MCP adapter](../cli/baton-mcp.mjs), [tool schemas](../cli/tools.json) | Scan, sync, install, poll and translate stdio calls to HTTP. See [CLI details](CLI.md). |
+| Launchers | [demo entry](../scripts/demo.mjs), [workspace helper](../scripts/workspace.mjs), [server](../scripts/serve.mjs) | Start a production app on a private port with an independent DB and environment. |
 
-## HTTP routes
+## Change a feature without losing its meaning
 
-| File under `src/app/api/` | Responsibility |
-| --- | --- |
-| [`state/route.ts`](../src/app/api/state/route.ts) | `GET`: returns hydrated workspace state for the dashboard. |
-| [`health/route.ts`](../src/app/api/health/route.ts) | `GET`: lightweight service health response for hosting. |
-| [`reset/route.ts`](../src/app/api/reset/route.ts) | `POST`: replaces current workspace state with the empty or sample profile. |
-| [`auth/login/route.ts`](../src/app/api/auth/login/route.ts) | `POST`: checks the workspace passcode and sets the browser session cookie. |
-| [`auth/logout/route.ts`](../src/app/api/auth/logout/route.ts) | `POST`: clears the browser session cookie. |
-| [`onboard/route.ts`](../src/app/api/onboard/route.ts) | `POST`: validates a CLI snapshot, creates or updates its pod and announces onboarding. |
-| [`repos/connect/route.ts`](../src/app/api/repos/connect/route.ts) | `POST`: binds a server-accessible folder or provisions sample repos from the dashboard. |
-| [`repos/files/route.ts`](../src/app/api/repos/files/route.ts) | `GET`: lists or reads files under a connected repo, with path containment checks. |
-| [`context/[nodeId]/route.ts`](../src/app/api/context/%5BnodeId%5D/route.ts) | `GET`: reads a pod's context, relevant peers, inbox and rendered Markdown. |
-| [`handoff/route.ts`](../src/app/api/handoff/route.ts) | `POST`: reuses or compiles a two-part handoff, caches it and logs activity. |
-| [`admin/rules/route.ts`](../src/app/api/admin/rules/route.ts) | `POST`: changes a rule, increments its version and records the broadcast. |
-| [`mcp/sync/route.ts`](../src/app/api/mcp/sync/route.ts) | `POST`: acknowledges current rules and returns updated local context, mentions, peer questions and tasks. |
-| [`mcp/publish/route.ts`](../src/app/api/mcp/publish/route.ts) | `POST`: updates the pod's task, published interface or decision and surfaces the update. |
-| [`messages/route.ts`](../src/app/api/messages/route.ts) | `GET/POST`: reads or sends cross-pod peer relay messages; separate from channel thread replies. |
-| [`messages/[id]/reply/route.ts`](../src/app/api/messages/%5Bid%5D/reply/route.ts) | `POST`: answers a peer relay question and can publish a contract. |
-| [`node/ruled-out/route.ts`](../src/app/api/node/ruled-out/route.ts) | `POST`: records a rejected approach and its reason. |
-| [`spaces/route.ts`](../src/app/api/spaces/route.ts) | `GET/POST`: lists or creates channels. |
-| [`spaces/messages/route.ts`](../src/app/api/spaces/messages/route.ts) | `GET/POST`: loads or writes channel messages; matches mentions and handles Baton Brain routing. |
-| [`spaces/messages/[id]/replies/route.ts`](../src/app/api/spaces/messages/%5Bid%5D/replies/route.ts) | `POST`: appends a reply to a persisted channel thread. |
-| [`spaces/agent-respond/route.ts`](../src/app/api/spaces/agent-respond/route.ts) | `POST`: runs the selected pod and bounded peer follow-up, saves replies and returns trace metadata. |
-| [`tasks/route.ts`](../src/app/api/tasks/route.ts) | `GET/POST`: queries or delegates agent tasks. |
-| [`tasks/[id]/update/route.ts`](../src/app/api/tasks/%5Bid%5D/update/route.ts) | `POST`: updates task state/result and surfaces the update in the associated channel. |
+### Add a handoff field
 
-## Browser entry points and components
+First decide where the original fact lives. Put a new fact on an appropriate domain type and store it in [db.ts](../src/lib/db.ts). Add an additive migration when existing DBs need a column. Include a representative value in the sample. Read the fact in `getHandoffInputs`. If it lives outside the current input tables, include its mutations in the revision strategy. Project it into the correct output and UI. Check both an initial compile and an unforced compile after editing it.
 
-| File | Responsibility |
-| --- | --- |
-| [`src/app/layout.tsx`](../src/app/layout.tsx) | Shared HTML shell, metadata and global UI setup. |
-| [`src/app/globals.css`](../src/app/globals.css) | Shared styles, tokens, composer surfaces and animations. |
-| [`src/app/page.tsx`](../src/app/page.tsx) | Landing entry and legacy node-link redirect. |
-| [`src/app/dashboard/page.tsx`](../src/app/dashboard/page.tsx) | Mounts the workspace with an error boundary. |
-| [`src/app/docs/page.tsx`](../src/app/docs/page.tsx) | Mounts the in-app documentation page. |
-| [`src/app/unlock/page.tsx`](../src/app/unlock/page.tsx) | Passcode entry and browser login flow. |
-| [`src/components/BatonApp.tsx`](../src/components/BatonApp.tsx) | Workspace controller: state polling, selection, API requests, auto-replies and modal state. |
-| [`src/components/LandingPage.tsx`](../src/components/LandingPage.tsx) | Public product overview and dashboard link. |
-| [`src/components/DocsPage.tsx`](../src/components/DocsPage.tsx) | In-app documentation content and navigation, separate from GitHub Markdown. |
-| [`src/components/CliQuickstartModal.tsx`](../src/components/CliQuickstartModal.tsx) | Onboarding UI for folder binding, CLI commands and MCP setup. |
-| [`src/components/PmAdminRulesModal.tsx`](../src/components/PmAdminRulesModal.tsx) | Form for adding, editing and retiring workspace rules. |
-| [`src/components/NodeContextDrawer.tsx`](../src/components/NodeContextDrawer.tsx) | Alternate pod context drawer and shared handoff slot state type. |
-| [`src/components/MermaidView.tsx`](../src/components/MermaidView.tsx) | Renders Mermaid text in strict mode and supports copy/export. |
-| [`src/components/ErrorBoundary.tsx`](../src/components/ErrorBoundary.tsx) | Displays recovery UI when a child component fails to render. |
-| [`src/components/chat/AgentAvatar.tsx`](../src/components/chat/AgentAvatar.tsx) | Actor visuals, timestamps and rich inline chat text. |
-| [`src/components/chat/SpacesSidebar.tsx`](../src/components/chat/SpacesSidebar.tsx) | Channels, workspace tabs and persona selection. |
-| [`src/components/chat/SpaceChatView.tsx`](../src/components/chat/SpaceChatView.tsx) | Onboarding slate, message timeline, composer and agent controls. |
-| [`src/components/chat/ThreadPane.tsx`](../src/components/chat/ThreadPane.tsx) | Thread replies and manual agent-run controls. |
-| [`src/components/chat/MembersPane.tsx`](../src/components/chat/MembersPane.tsx) | Renders pods, paired people/agents and sync status. |
-| [`src/components/chat/ContextHandoffTab.tsx`](../src/components/chat/ContextHandoffTab.tsx) | Repo viewer, PM rule summary, both handoff views and rejected-approach logging. |
-| [`src/components/graph/DynamicGraphView.tsx`](../src/components/graph/DynamicGraphView.tsx) | Maps workspace state into the interactive React Flow graph. |
-| [`src/components/graph/OrchestratorBrainNode.tsx`](../src/components/graph/OrchestratorBrainNode.tsx) | Renders the central Brain node and rule version. |
-| [`src/components/graph/DomainServiceNode.tsx`](../src/components/graph/DomainServiceNode.tsx) | Renders a pod's service, owner and state. |
-| [`src/components/graph/BatonEdge.tsx`](../src/components/graph/BatonEdge.tsx) | Renders graph edges and their interaction styling. |
+### Add an external MCP tool
 
-## Setup, fixtures and tests
+Add its description and input schema to [tools.json](../cli/tools.json). Implement the corresponding branch in [the adapter](../cli/baton-mcp.mjs). Validate again in the HTTP handler because API calls can bypass the client. Keep stdout reserved for protocol frames. Add a stdio test, update the [required-argument table](CLI.md#mcp-tools) and run the documentation checks. Expose an internal planner tool only if an automatic turn should be allowed to perform that action.
 
-| File | Responsibility |
-| --- | --- |
-| [`package.json`](../package.json) | Dependencies, supported Node range, package scripts and CLI entry point. |
-| [`package-lock.json`](../package-lock.json) | Locked dependency tree used by `npm ci`. |
-| [`next.config.ts`](../next.config.ts) | Next.js config; keeps native SQLite bindings external to the server bundle. |
-| [`tsconfig.json`](../tsconfig.json) | TypeScript options, source paths and alias mapping. |
-| [`postcss.config.mjs`](../postcss.config.mjs) | PostCSS/Tailwind integration. |
-| [`.env.example`](../.env.example) | Optional provider and database settings template. It does not contain real credentials. |
-| [`.gitignore`](../.gitignore) | Excludes local config, generated output and runtime data from Git. |
-| [`.dockerignore`](../.dockerignore) | Excludes local-only files from the container build context. |
-| [`Dockerfile`](../Dockerfile) | Builds and runs Next on Node 22, including native SQLite dependencies. |
-| [`railway.json`](../railway.json) | Selects Docker and sets health and restart settings for Railway. |
-| [`data/recorded-run.json`](../data/recorded-run.json) | Recorded sample trace fixture, optional for deterministic offline synthesis. |
-| [`scripts/setup-demo-repos.mjs`](../scripts/setup-demo-repos.mjs) | Deletes `/tmp/baton-demo`, creates `session-vault` and `checkout-notifier`, then attempts to reset the target server. Separate from the dashboard sample. [Isolation requirements](TESTING_GUIDE.md#1-quick-commands). |
-| [`tests/baton.test.mjs`](../tests/baton.test.mjs) | HTTP responses, CLI extraction, onboarding, rule, handoff and repo workflow tests. The disk case writes the fixed demo paths. |
-| [`tests/edge-cases.test.mjs`](../tests/edge-cases.test.mjs) | Validation boundaries, repeated init, mention disambiguation, stdio framing and daemon recovery. |
-| [`tests/agent-collaboration.test.mjs`](../tests/agent-collaboration.test.mjs) | Two-hop collaboration, ten-tool stdio surface and native hooks. Shares fixed demo paths with the core disk case. |
-| [`tests/auth.test.mjs`](../tests/auth.test.mjs) | Shared passcode gate, cookie/bearer access and cloud-mode repo boundary. |
-| [`tests/replay-fallback.test.mjs`](../tests/replay-fallback.test.mjs) | Missing-fixture deterministic fallback and exact cached handoff after restart. |
+### Change task lifecycle or question handling
 
-## Documentation
+Start with [task creation](../src/app/api/tasks/route.ts), [task updates](../src/app/api/tasks/%5Bid%5D/update/route.ts), [agent responses](../src/app/api/spaces/agent-respond/route.ts) and [direct replies](../src/app/api/messages/%5Bid%5D/reply/route.ts). Keep suggested text separate from an accepted answer. Check that a status inquiry, wrong pod, stale acceptance, duplicate submit and partial provider failure leave unrelated work alone. Exercise the local bridge as well as the browser.
 
-| File | Responsibility |
-| --- | --- |
-| [`README.md`](../README.md) | Problem, quick start, system overview and reviewer links. |
-| [`DEMO_SCRIPT.md`](../DEMO_SCRIPT.md) | Suggested order and talking points for a recorded or live walkthrough. |
-| [`docs/SETUP.md`](SETUP.md) | From a fresh clone to sample data, two local pods and optional agent integrations. |
-| [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) | Annotated diagrams for chat, peer delegation, rule sync, handoffs and graph rendering. |
-| [`docs/CODEBASE_GUIDE.md`](CODEBASE_GUIDE.md) | This source and configuration index, including test fixtures. |
-| [`docs/REVIEWER_WALKTHROUGH.md`](REVIEWER_WALKTHROUGH.md) | How to present the problem, follow a request through the code and explain the verification. |
-| [`docs/TESTING_GUIDE.md`](TESTING_GUIDE.md) | Regression suite commands and checks. |
+### Change the onboarding flow
 
-## Boundaries to keep during changes
+The browser and standalone CLI reach different installation code. Compare `planLocalRepoFiles` and `wireLocalRepoMcpAndSkill` in the server reader with the CLI’s `--plan` and `--no-agent-files` behavior. The CLI supports extra hooks. Compare planned paths to actual writes in a disposable folder. Exercise malformed settings, repeat setup and two paths with the same basename.
 
-- Keep workspace mutations and transactions on the server; neither renderer nor the stdio bridge should write SQLite directly.
-- Preserve repository containment checks and use argument-array process invocation for local CLI execution. Keep source evidence separate from permissions.
-- Reserve the stdio bridge's standard output for protocol frames. Preserve existing user-authored instructions outside Baton-managed configuration.
-- Keep replay and live provenance explicit; do not present an ACK, recorded trace or completion label as independent proof of code execution.
+## Where complexity remains
+
+The HTTP routes and in-process planner still have separate implementations of several mutations. Extracting shared domain operations would make transition checks easier to maintain. The standalone CLI and server intentionally have different file installers. Their overlapping behavior needs parity tests. Some historical names remain for compatibility, including `real_repos` for the five-pod seed and `replay` for local synthesis. [The guide index](README.md) defines the rest of the vocabulary.

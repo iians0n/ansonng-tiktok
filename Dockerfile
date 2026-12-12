@@ -22,7 +22,7 @@ RUN npm run build
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 
-# git is needed only for the safe sandboxed /tmp/baton-demo 1-click demo repos
+# git is needed only for the temporary example repos
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git ca-certificates \
   && rm -rf /var/lib/apt/lists/*

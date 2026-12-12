@@ -1,72 +1,28 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, before, describe, test } from "node:test";
 
-const ROOT_DIR = path.resolve(import.meta.dirname, "..");
-const TEST_PORT = 3201;
-const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
+import { startWorkspace } from '../scripts/workspace.mjs';
+let BASE_URL, workspace;
 const TEST_PASSCODE = "tiktok-test-secret";
-
-let serverProc = null;
-let tempDir = null;
-
-async function waitForHealth(url, timeoutMs = 25000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${url}/api/health`);
-      if (res.ok) return;
-    } catch {
-      // retry until ready
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`Auth test server at ${url} did not become ready in time`);
-}
 
 describe("Baton Passcode Gate & Cloud-Mode Security Suite", () => {
   before(async () => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-auth-test-"));
-    const dbPath = path.join(tempDir, "baton-auth.db");
-    const nextBin = path.join(ROOT_DIR, "node_modules", ".bin", "next");
-
-    serverProc = spawn(nextBin, ["start", "-H", "127.0.0.1", "-p", String(TEST_PORT)], {
-      cwd: ROOT_DIR,
-      env: {
-        ...process.env,
-        BATON_DB_PATH: dbPath,
-        BATON_ACCESS_TOKEN: TEST_PASSCODE,
-        BATON_CLOUD_MODE: "1",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    await waitForHealth(BASE_URL);
+    workspace = await startWorkspace({BATON_ACCESS_TOKEN: TEST_PASSCODE, BATON_CLOUD_MODE:"1"});
+    BASE_URL = workspace.origin;
   });
 
-  after(async () => {
-    if (serverProc && !serverProc.killed) {
-      serverProc.kill("SIGTERM");
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    if (tempDir && fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
+  after(async () => { await workspace?.close(); });
 
   test("Public landing page (/) and /api/health stay open while /dashboard redirects and /api/* returns 401", async () => {
     const landing = await fetch(`${BASE_URL}/`);
     assert.equal(landing.status, 200);
     const landingHtml = await landing.text();
-    assert.ok(landingHtml.includes("Launch Live Orchestrator Hub"));
+    assert.ok(landingHtml.includes("Open workspace"));
 
     const docs = await fetch(`${BASE_URL}/docs`);
     assert.equal(docs.status, 200);
     const docsHtml = await docs.text();
-    assert.ok(docsHtml.includes("Everything Baton Can Do"));
+    assert.ok(docsHtml.includes("From question to handoff"));
     assert.ok(docsHtml.includes("baton_sync_context"));
 
     const health = await fetch(`${BASE_URL}/api/health`);

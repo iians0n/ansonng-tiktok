@@ -28,27 +28,8 @@ import { after, before, describe, test } from "node:test";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const CLI_PATH = path.join(ROOT_DIR, "cli", "baton.mjs");
-const TEST_PORT = 3198;
-const BASE_URL = process.env.BATON_EDGE_TEST_URL || `http://127.0.0.1:${TEST_PORT}`;
-
-let serverProc = null;
-let tempDir = null;
-
-async function waitForServer(url, timeoutMs = 25000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${url}/api/state`);
-      if (res.ok) return;
-    } catch {
-      // retry until server is ready
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(
-    `Edge-case test server at ${url} did not become ready within ${timeoutMs}ms`
-  );
-}
+import { startWorkspace } from '../scripts/workspace.mjs';
+let BASE_URL, workspace;
 
 async function apiPost(route, body, rawString = false) {
   const res = await fetch(`${BASE_URL}${route}`, {
@@ -186,38 +167,11 @@ describe("Suite 1 — CLI Extractor & Comment Parsing Edge Cases", () => {
  * ============================================================================ */
 describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () => {
   before(async () => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-edge-db-"));
-    if (!process.env.BATON_EDGE_TEST_URL) {
-      const nextBin = path.join(ROOT_DIR, "node_modules", ".bin", "next");
-      const hasBuild = fs.existsSync(path.join(ROOT_DIR, ".next", "BUILD_ID"));
-      const args = hasBuild
-        ? ["start", "-H", "127.0.0.1", "-p", String(TEST_PORT)]
-        : ["dev", "-H", "127.0.0.1", "-p", String(TEST_PORT)];
-
-      serverProc = spawn(nextBin, args, {
-        cwd: ROOT_DIR,
-        env: {
-          ...process.env,
-          BATON_DB_PATH: path.join(tempDir, "baton-edge.db"),
-          BATON_FAST_REPLAY: "1",
-          OPENAI_API_KEY: "",
-          GEMINI_API_KEY: "",
-          ANTHROPIC_API_KEY: "",
-        },
-        stdio: "ignore",
-      });
-      await waitForServer(BASE_URL);
-    }
+    workspace = await startWorkspace();
+    BASE_URL = workspace.origin;
   });
 
-  after(() => {
-    if (serverProc && !serverProc.killed) {
-      serverProc.kill("SIGTERM");
-    }
-    if (tempDir) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
+  after(async () => { await workspace?.close(); });
 
   /* ------------------------------------------------------------------------
    * SUITE 2: FILESYSTEM SECURITY, SYMLINK ESCAPE, TRUNCATION & IDEMPOTENCY
@@ -687,7 +641,7 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
     }
   });
 
-  test("4.2 Parallel Gemini + Codex repos: baton connect answers direct peer-relay questions from disk AND auto-re-initializes seamlessly after a Brain reset", async () => {
+  test("4.2 Parallel Gemini + Codex repos: baton connect drafts evidence from disk for direct review AND auto-re-initializes seamlessly after a Brain reset", async () => {
     await apiPost("/api/reset", { seedProfile: "empty" });
     const collabRoot = fs.mkdtempSync(path.join(os.tmpdir(), "baton-collab-edge-"));
     const notesApiDir = path.join(collabRoot, "notes-api");
@@ -731,21 +685,27 @@ describe("Suites 2–4 — Full-Stack Edge Cases, Security & Regressions", () =>
       });
       assert.equal(peerQ.status, 200);
 
-      // Gemini's baton connect --once catches & answers the direct peer question from disk!
+      // Gemini's baton connect --once drafts a response from disk for review.
       const daemonOut = execFileSync(
         process.execPath,
         [CLI_PATH, "connect", notesApiDir, "--url", BASE_URL, "--once"],
         { encoding: "utf8" }
       );
-      assert.ok(daemonOut.includes("Answered peer question"));
-
+      assert.ok(daemonOut.includes("Drafted peer reply for review"));
       const state1 = (await apiGet("/api/state")).json;
-      const answeredPeer = state1.messages.find((m) => m.id === peerQ.json.message.id);
+      const draft = state1.messages.find((m) => m.id === peerQ.json.message.id);
+      assert.equal(draft.status, "open");
+      assert.equal(draft.reply, undefined);
+      assert.match(draft.suggestionSource, /LIVE DISK SCAN/);
+      assert.ok(draft.suggestedReply.includes("MAX_NOTE_TAGS = 8"));
+      const accepted = await apiPost(`/api/messages/${draft.id}/reply`, {
+        authorType: "human", repliedBy: "Reviewer", reply: draft.suggestedReply,
+      });
+      assert.equal(accepted.status, 200);
+      const answeredPeer = (await apiGet("/api/state")).json.messages.find(m => m.id === draft.id);
       assert.equal(answeredPeer.status, "answered");
-      assert.ok(
-        answeredPeer.reply.includes("MAX_NOTE_TAGS = 8"),
-        `Expected live disk tag limit constant in peer reply, got: ${answeredPeer.reply}`
-      );
+      assert.ok(answeredPeer.reply.includes("MAX_NOTE_TAGS = 8"));
+      assert.equal(answeredPeer.suggestedReply, undefined);
 
       // Wipe the Brain to empty while .baton/state.json still exists on disk ->
       // baton connect --once MUST detect 404 and auto-re-register cleanly!

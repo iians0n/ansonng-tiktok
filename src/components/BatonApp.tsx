@@ -1,61 +1,5 @@
 "use client";
 
-/**
- * ============================================================================
- * FILE: src/components/BatonApp.tsx
- * ============================================================================
- * WHAT THIS FILE HANDLES:
- *   Root client-side state container and 4-pane workspace shell for `/dashboard`.
- *   Orchestrates live 2-second workspace state polling, Spaces chat + threads,
- *   `@mention` auto-reply agent dispatch, PM Global Rules mutations, MCP pod
- *   sync, Dual-Mode Handoff compilation (with race-condition guards), local
- *   repo onboarding/rescanning, and switching between Spaces, React Flow Graph,
- *   and Mermaid Architecture views.
- *
- * KEY PROPS / STATE / HANDLERS:
- *   - No props (self-bootstrapping client root hydrated from `GET /api/state`).
- *   - state / loading / railMode / activeSpaceId / centerTab / activeThreadId /
- *     membersOpen / selectedPodId: Drive the 4-pane workspace navigation layout.
- *   - executionMode / autoReplyAgents / useLocalCli / handoffSlots: Control
- *     Live API vs. Local Synthesis, automatic `@agent` replies, local CLI mode,
- *     and per-pod handoff compilation cache.
- *   - fetchState + 2s polling effect: Deduplicates identical JSON payloads via
- *     `lastFingerprintRef`, pauses when `document.hidden`, and resolves `?node=`
- *     deep links on initial load.
- *   - handleSendMessage / handleRunAgentResponse / handleCompileHandoff /
- *     mutatePmRules / handleSyncPodViaMcp / handleSyncAllPodsViaMcp /
- *     handleAddRuledOut / handleReposConnected / handleResetWorkspace:
- *     Workspace mutation handlers that clear `lastFingerprintRef`, invalidate
- *     stale handoffs, re-fetch state, and emit user toasts.
- *
- * WHEN TO TOUCH THIS FILE:
- *   - Adding top-level workspace state, new center-stage rail modes, global
- *     keyboard shortcuts, cross-pane navigation glue, or new API mutation
- *     coordinators shared across multiple child panes.
- *
- * WHEN NOT TO TOUCH THIS FILE:
- *   - Changing message bubble markup, composer popovers, disk file preview UI,
- *     or graph node visuals (edit the dedicated child components in
- *     `src/components/chat/*` and `src/components/graph/*`).
- *   - Changing database queries, LLM prompts, or MCP file generation (edit
- *     `src/app/api/*` and `src/lib/*`).
- *   - Preserve the 4-pane Fluid Functionalism layout invariants: full-viewport
- *     `h-screen w-screen flex bg-white overflow-hidden`, fixed-width left rail +
- *     Spaces sidebar (`52px + 208px`), flexible `min-w-0` center stage, optional
- *     `308px` ThreadPane, and optional `232px` MembersPane.
- *
- * RENDERED BY / CALLS:
- *   - Rendered by: `src/app/dashboard/page.tsx` (inside `<ErrorBoundary>`).
- *   - Renders: `SpacesSidebar`, `SpaceChatView`, `ContextHandoffTab`,
- *     `DynamicGraphView`, `MermaidView`, `ThreadPane`, `MembersPane`,
- *     `PmAdminRulesModal`, `CliQuickstartModal`.
- *   - Calls: `GET /api/state`, `POST /api/spaces`, `POST /api/spaces/messages`,
- *     `POST /api/spaces/messages/:id/replies`, `POST /api/spaces/agent-respond`,
- *     `POST /api/repos/connect`, `POST /api/admin/rules`, `POST /api/mcp/sync`,
- *     `POST /api/node/ruled-out`, `POST /api/handoff`, `POST /api/reset`.
- * ============================================================================
- */
-
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
@@ -73,7 +17,7 @@ import type {
   HandoffPackage,
   WorkspaceStateResponse,
 } from "@/lib/types";
-import type { HandoffSlot } from "./NodeContextDrawer";
+import type { HandoffSlot } from "./handoff-types";
 import { SpacesSidebar } from "./chat/SpacesSidebar";
 import { SpaceChatView } from "./chat/SpaceChatView";
 import { ThreadPane } from "./chat/ThreadPane";
@@ -119,6 +63,7 @@ export function BatonApp() {
   const [state, setState] = useState<WorkspaceStateResponse | null>(null);
   /** True only until the first `/api/state` fetch completes. */
   const [loading, setLoading] = useState(true);
+  const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   /** Active center-stage view controlled by the far-left icon rail. */
   const [railMode, setRailMode] = useState<"spaces" | "graph" | "mermaid">(
     "spaces"
@@ -139,6 +84,7 @@ export function BatonApp() {
    * One-shot event token forwarded to `SpaceChatView` when a user clicks an
    * agent in `MembersPane` to append `@<mention>` into the chat composer.
    */
+  const [evidenceDraft, setEvidenceDraft] = useState<{ id: number; text: string } | null>(null);
   const [draftAppendToken, setDraftAppendToken] = useState<{
     id: number;
     mention: string;
@@ -172,7 +118,11 @@ export function BatonApp() {
   /** Concurrency guard preventing overlapping background poll requests. */
   const pollInFlightRef = useRef(false);
   /** Raw JSON string fingerprint of the last applied `/api/state` response to skip no-op re-renders. */
-  const lastFingerprintRef = useRef("");
+  const stateRequestRef = useRef(0);
+  const pendingSendRef = useRef<{key:string; id:string} | null>(null);
+  const [disconnected, setDisconnected] = useState(false);
+  const stateEtagRef = useRef<string | null>(null);
+  const handoffRevisionRef = useRef<number | null>(null);
   /** Auto-dismiss timer handle for the active toast notification. */
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
@@ -225,29 +175,33 @@ export function BatonApp() {
     []
   );
 
-  /**
-   * Fetches the latest workspace state from `GET /api/state`.
-   * - Skips overlapping poll calls when `isPoll` is true and a fetch is already in flight.
-   * - Compares raw response text against `lastFingerprintRef` to avoid unnecessary re-renders.
-   * - On first load only: auto-selects `live` vs `replay` based on `llmStatus.configured`
-   *   and honors `?node=<podId>` URL deep links by focusing `ContextHandoffTab`.
-   */
+  // A delayed background poll must not overwrite a newer mutation refresh.
   const fetchState = useCallback(async (isPoll = false) => {
     if (isPoll && pollInFlightRef.current) return;
+    const requestId = ++stateRequestRef.current;
     pollInFlightRef.current = true;
     try {
-      const res = await fetch("/api/state", { cache: "no-store" });
-      if (!res.ok) return;
-      const rawText = await res.text();
-      if (initializedRef.current && rawText === lastFingerprintRef.current) {
-        return;
+      const headers = isPoll && stateEtagRef.current ? { "If-None-Match": stateEtagRef.current } : undefined;
+      const res = await fetch("/api/state", { cache: "no-store", headers, signal: AbortSignal.timeout(12000) });
+      if (requestId !== stateRequestRef.current) return;
+      if (res.status === 304) { setDisconnected(false); return; }
+      if (!res.ok) throw new Error(`Workspace request failed (${res.status})`);
+      const data = await res.json() as WorkspaceStateResponse;
+      if (requestId !== stateRequestRef.current) return;
+      stateEtagRef.current = res.headers.get("ETag");
+      setDisconnected(false);
+      if (handoffRevisionRef.current !== null && handoffRevisionRef.current !== data.handoffRevision) {
+        for (const nodeId of Object.keys(handoffReqIdRef.current)) {
+          handoffReqIdRef.current[nodeId] = (handoffReqIdRef.current[nodeId] || 0) + 1;
+        }
+        setHandoffSlots({});
       }
-      lastFingerprintRef.current = rawText;
-      const data = JSON.parse(rawText) as WorkspaceStateResponse;
+      handoffRevisionRef.current = data.handoffRevision;
+      setInitialLoadError(null);
 
       if (!initializedRef.current) {
         initializedRef.current = true;
-        setExecutionMode(data.llmStatus.configured ? "live" : "replay");
+        setExecutionMode("replay");
         if (typeof window !== "undefined") {
           const params = new URLSearchParams(window.location.search);
           const deepNode = params.get("node");
@@ -259,13 +213,22 @@ export function BatonApp() {
       }
 
       setState(data);
-    } catch {
-      // retry next poll
+    } catch (err) {
+      if (requestId !== stateRequestRef.current) return;
+      if (initializedRef.current) setDisconnected(true);
+      else {
+        const message = err instanceof Error ? err.message : "Check the server and retry.";
+        setInitialLoadError(message);
+        setLoading(false);
+        showToast("red", "Could not load workspace", message);
+      }
     } finally {
-      pollInFlightRef.current = false;
-      setLoading(false);
+      if (requestId === stateRequestRef.current) {
+        pollInFlightRef.current = false;
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [showToast]);
 
   // Initial load + 2-second visibility-aware background polling so external MCP / CLI updates stream in live.
   useEffect(() => {
@@ -319,7 +282,7 @@ export function BatonApp() {
         showToast("red", "Failed to create Space", data.error);
         return;
       }
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       setActiveSpaceId(data.space.id);
       setRailMode("spaces");
@@ -342,23 +305,31 @@ export function BatonApp() {
    */
   const handleSendMessage = useCallback(
     async (body: string) => {
+      const key = JSON.stringify([activeSpaceId, currentPersona.name, body]);
+      if (pendingSendRef.current?.key !== key) {
+        pendingSendRef.current = {key, id: crypto.randomUUID()};
+      }
+      const requestId = pendingSendRef.current.id;
       const res = await fetch("/api/spaces/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           spaceId: activeSpaceId,
+          requestId,
           authorType: "human",
           authorName: currentPersona.name,
           authorRole: currentPersona.role,
+          mode: executionMode,
           body,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         showToast("red", "Message failed", data.error);
-        return;
+        throw new Error(data.error || "Message could not be saved.");
       }
-      lastFingerprintRef.current = "";
+      if (pendingSendRef.current?.id === requestId) pendingSendRef.current = null;
+
       await fetchState(false);
 
       const mentionedIds: string[] = Array.isArray(data.mentionedNodeIds)
@@ -368,52 +339,18 @@ export function BatonApp() {
 
       // Auto-reply dispatch for @mentioned local coding agent pods.
       if (autoReplyAgents && parentMessageId && mentionedIds.length > 0 && state) {
-        // Prioritize pods connected to real local git repos on disk.
-        const matchedPods = mentionedIds
-          .map((id) => state.nodes.find((n) => n.id === id))
-          .filter((n): n is DomainNode => Boolean(n))
-          .sort(
-            (a, b) => Number(Boolean(b.repoPath)) - Number(Boolean(a.repoPath))
-          );
-
-        const bodyLower = body.toLowerCase();
-        // Order matched pods by first appearance in the message so "@Claude Code work with @Codex"
-        // dispatches Agent A first, letting Agent A delegate to Agent B via MCP Hop-2 without duplicates.
-        const mentionPosition = (n: DomainNode) => {
-          const shortA = n.activeAgent.replace(/\s*\(MCP\)$/i, "").toLowerCase();
-          const firstWord = shortA.split(/\s+/)[0] || shortA;
-          const candidates = [
-            bodyLower.indexOf(`@${n.name.toLowerCase()}`),
-            bodyLower.indexOf(`@${n.id.toLowerCase()}`),
-            bodyLower.indexOf(`@${shortA}`),
-            bodyLower.indexOf(`@${firstWord}`),
-          ].filter((idx) => idx >= 0);
-          return candidates.length > 0 ? Math.min(...candidates) : 99999;
-        };
-
-        const orderedPods = [...matchedPods].sort(
-          (a, b) =>
-            mentionPosition(a) - mentionPosition(b) ||
-            Number(Boolean(b.repoPath)) - Number(Boolean(a.repoPath))
-        );
+        // The server has already disambiguated names in message order.
+        const orderedPods = mentionedIds
+          .map(id => state.nodes.find(n => n.id === id))
+          .filter((n): n is DomainNode => Boolean(n));
 
         const isDelegationOrCollab =
           /(?:\bdelegate\b|\bhand\s+off\b|\bassign\b|\bwork\s+with\b|\bcollaborat|\bcoordinat|\bask\s+.+\s+to\b|\bconfirm\s+with\b|\bcheck\s+with\b)/i.test(
             body
           );
 
-        const explicitlyNamedPods = orderedPods.filter(
-          (n) =>
-            bodyLower.includes(`@${n.name.toLowerCase()}`) ||
-            bodyLower.includes(`@${n.id.toLowerCase()}`)
-        );
-        // If delegating/collaborating across agents, invoke ONLY the primary lead agent (first mentioned);
-        // its MCP tool loop (`baton_delegate_task` / `baton_ask_peer`) wakes up the peer agent cleanly in Hop 2.
-        const targetPods = isDelegationOrCollab
-          ? orderedPods.slice(0, 1)
-          : explicitlyNamedPods.length > 0
-            ? explicitlyNamedPods.slice(0, 2)
-            : orderedPods.slice(0, 1);
+        // Delegation wakes the assignee on the server. Dispatch only the lead here.
+        const targetPods = isDelegationOrCollab ? orderedPods.slice(0, 1) : orderedPods;
 
         if (targetPods.length > 0) {
           setAutoRespondingPods(
@@ -437,7 +374,7 @@ export function BatonApp() {
               const agentData = await agentRes.json();
               if (agentRes.ok) {
                 invalidateHandoffs(pod.id);
-                lastFingerprintRef.current = "";
+
                 await fetchState(false);
                 setActiveThreadId(parentMessageId);
                 showToast(
@@ -445,8 +382,12 @@ export function BatonApp() {
                   `${pod.activeAgent.replace(/\s*\(MCP\)$/i, "")} responded from ${pod.name}`,
                   agentData.traceLabel
                 );
+              } else {
+                showToast("red", "Message saved. Agent response failed.", agentData.error || "Try the agent again from this thread.");
               }
             }
+          } catch {
+            showToast("red", "Message saved. Agent unavailable.", "Retry the response from this thread.");
           } finally {
             setAutoRespondingPods([]);
           }
@@ -478,16 +419,46 @@ export function BatonApp() {
             authorType: "human",
             authorName: currentPersona.name,
             authorRole: currentPersona.role,
+            mode: executionMode,
             body,
           }),
         }
       );
-      if (!res.ok) return;
-      lastFingerprintRef.current = "";
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast("red", "Reply failed", data.error || "Your draft is still available.");
+        throw new Error(data.error || "Reply could not be saved.");
+      }
+
       await fetchState(false);
     },
-    [currentPersona, fetchState]
+    [currentPersona, executionMode, fetchState, showToast]
   );
+
+  const handleReplyPeerQuestion = useCallback(async (messageId: string, reply: string): Promise<boolean> => {
+    const res = await fetch(`/api/messages/${encodeURIComponent(messageId)}/reply`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reply, repliedBy: currentPersona.name, authorType: "human" }),
+    }).catch(() => null);
+    if (!res) { showToast("red", "Connection lost", "Question could not be answered. Your draft is still here."); return false; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast("red", "Could not reply to question", data.error || "Your draft is still available."); return false; }
+    invalidateHandoffs(); await fetchState(false);
+    showToast("blue", "Question answered", "Only this question was updated.");
+    return true;
+  }, [currentPersona.name, fetchState, invalidateHandoffs, showToast]);
+
+  const handleConfirmTask = useCallback(async (task: WorkspaceStateResponse["tasks"][number]): Promise<boolean> => {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(task.id)}/update`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: task.toNodeId, status: "completed", expectedUpdatedAt: task.updatedAt, resultSummary: task.resultSummary, repliedBy: currentPersona.name }),
+    }).catch(() => null);
+    if (!res) { showToast("red", "Connection lost", "Acceptance could not be confirmed. Refresh before retrying."); return false; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast("red", "Report could not be accepted", data.error || "Review the task and retry."); return false; }
+    invalidateHandoffs(task.toNodeId); await fetchState(false);
+    showToast("blue", "Report accepted", `Task “${task.title}” marked complete.`); return true;
+  }, [currentPersona.name, fetchState, invalidateHandoffs, showToast]);
 
   /** Manually triggers a single pod agent reply on a message thread (`POST /api/spaces/agent-respond`). */
   const handleRunAgentResponse = useCallback(
@@ -508,7 +479,7 @@ export function BatonApp() {
         return;
       }
       invalidateHandoffs(nodeId);
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       setActiveThreadId(parentMessageId);
       showToast(
@@ -528,7 +499,7 @@ export function BatonApp() {
   const handleReposConnected = useCallback(
     async (connectedNodes: DomainNode[], openInspectorForNodeId?: string) => {
       invalidateHandoffs();
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       if (openInspectorForNodeId) {
         setSelectedPodId(openInspectorForNodeId);
@@ -557,19 +528,24 @@ export function BatonApp() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          rescanOnly: true,
           repoPath: node.repoPath,
           owner: node.humanOwner,
           activeAgent: node.activeAgent,
         }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast("red", "Rescan failed", data.error || "No repo files were changed.");
+        return;
+      }
       invalidateHandoffs(node.id);
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       showToast(
         "blue",
         `Rescanned ${node.name} from disk`,
-        "Updated manifests, @intent annotations, and local MCP skill files."
+        "Refreshed indexed file and code metadata. No repository files were written."
       );
     },
     [fetchState, invalidateHandoffs, showToast]
@@ -609,7 +585,7 @@ export function BatonApp() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Rule update failed.");
       invalidateHandoffs();
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       showToast(
         "amber",
@@ -631,7 +607,7 @@ export function BatonApp() {
       const data = await res.json();
       if (!res.ok) return;
       invalidateHandoffs(nodeId);
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       showToast(
         "blue",
@@ -650,20 +626,23 @@ export function BatonApp() {
         n.status === "rule_update" ||
         n.ackedContextVersion < state.globalContext.contextVersion
     );
+    const results: boolean[] = [];
     for (const pod of pending) {
-      await fetch("/api/mcp/sync", {
+      const response = await fetch("/api/mcp/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nodeId: pod.id }),
       });
+      results.push(response.ok);
     }
     invalidateHandoffs();
-    lastFingerprintRef.current = "";
+
     await fetchState(false);
+    const succeeded = results.filter(Boolean).length;
     showToast(
-      "blue",
-      `All ${pending.length} pod(s) ACKed Rules v${state.globalContext.contextVersion}`,
-      "Every local coding agent is now operating on the updated rules."
+      succeeded === pending.length ? "blue" : "amber",
+      `${succeeded}/${pending.length} sync requests succeeded`,
+      succeeded === pending.length ? `Rules v${state.globalContext.contextVersion} sync was recorded.` : "Some pods did not sync. Check their status and retry."
     );
   }, [fetchState, invalidateHandoffs, showToast, state]);
 
@@ -682,7 +661,7 @@ export function BatonApp() {
       });
       if (!res.ok) return;
       invalidateHandoffs(nodeId);
-      lastFingerprintRef.current = "";
+
       await fetchState(false);
       showToast(
         "blue",
@@ -756,14 +735,20 @@ export function BatonApp() {
         const res = await fetch("/api/reset", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ seedProfile: profile }),
+          body: JSON.stringify({ seedProfile: profile, confirm: true }),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showToast("red", "Reset failed", data.error || "Workspace was not reset.");
+          return;
+        }
         invalidateHandoffs();
-        lastFingerprintRef.current = "";
+
         await fetchState(false);
         setActiveSpaceId("space-core");
-        setActiveThreadId(profile === "empty" ? null : "cmsg-2");
+        if (profile === "real_repos") { setSelectedPodId("sync-engine"); setUseLocalCli(false); setExecutionMode("replay"); }
+        setActiveThreadId(null);
+        setCenterTab(profile === "empty" ? "messages" : "context");
         showToast(
           "blue",
           profile === "empty"
@@ -790,7 +775,7 @@ export function BatonApp() {
     if (!pkg) return;
 
     const summaryBody = [
-      `**Live Dual-Mode Handoff — ${targetPod.name} (PM Rules v${pkg.contextVersion})**`,
+      `**${pkg.replayed ? "Local Synthesis" : "Live API"} Handoff — ${targetPod.name} (PM Rules v${pkg.contextVersion})**`,
       `• **Goal:** ${pkg.humanBrief.currentGoal}`,
       `• **Locked:** ${pkg.humanBrief.whatIsLocked.slice(0, 2).join(" · ")}`,
       `• **DO NOT REPEAT:** ${pkg.humanBrief.doNotRepeat.slice(0, 2).join(" · ")}`,
@@ -810,21 +795,25 @@ export function BatonApp() {
         highlight: "handoff",
       }),
     });
-    lastFingerprintRef.current = "";
+
     await fetchState(false);
-    showToast("blue", `Shared live handoff for ${targetPod.name}`);
-  }, [activeSpaceId, fetchState, handleCompileHandoff, selectedPodId, showToast, state]);
+    showToast("blue", `Shared handoff for ${targetPod.name}`, pkg.replayed ? "Generated by local synthesis; no live code verification." : "Generated using the configured model.");
+  }, [activeSpaceId, executionMode, fetchState, handleCompileHandoff, selectedPodId, showToast, state]);
 
   // Initial full-screen splash while the first `/api/state` snapshot loads.
-  if (loading || !state) {
+  if (loading && !state && !initialLoadError) {
     return (
       <div className="h-screen w-screen bg-white flex flex-col items-center justify-center gap-2.5 text-[#111114]">
-        <Loader2 className="w-6 h-6 text-[#FE2C55] animate-spin" />
-        <div className="text-xs font-medium text-[#6E6E77]">
-          Loading Baton…
+        <Loader2 className="w-6 h-6 text-[#FE2C55] animate-spin" aria-hidden="true" />
+        <div role="status" className="text-xs font-medium text-[#6E6E77]">
+          Connecting to workspace…
         </div>
       </div>
     );
+  }
+
+  if (!state) {
+    return <main className="h-screen w-screen flex flex-col items-center justify-center gap-3 bg-white p-6 text-center"><h1 className="text-lg font-semibold text-[#111114]">Workspace unavailable</h1><p role="alert" className="max-w-md text-sm text-[#6E6E77]">{initialLoadError || "The workspace could not be loaded."}</p><button type="button" onClick={() => { setLoading(true); setInitialLoadError(null); void fetchState(false); }} className="rounded-xl bg-[#111114] px-4 py-2 text-sm font-medium text-white">Retry</button></main>;
   }
 
   // Derived active Space, message list, open thread record, member count (Brain + human/agent pairs), and local CLI availability.
@@ -847,7 +836,10 @@ export function BatonApp() {
     <div className="h-screen w-screen flex flex-col bg-white text-[#111114] overflow-hidden">
       {/* Subtle chromatic brand accent bar */}
       <div className="baton-chromatic-bar w-full shrink-0" />
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      {disconnected && <div role="status" className="shrink-0 bg-amber-100 px-4 py-2 text-center text-xs text-amber-950">
+        Connection lost. Showing the last saved view. <button type="button" className="underline" onClick={() => void fetchState(false)}>Retry now</button>
+      </div>}
+      <div className="baton-layout flex-1 min-h-0 flex overflow-hidden">
       {/* Pane 1 & 2: Left Icon Rail (52px) + Spaces List Sidebar (208px) */}
       <SpacesSidebar
         spaces={state.spaces}
@@ -866,6 +858,7 @@ export function BatonApp() {
         onChangePersona={setCurrentPersona}
         onOpenMcpModal={() => setMcpModalOpen(true)}
         onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
+        demoMode={state.demoMode}
       />
 
       {/* Pane 3: Flexible Center Stage (Spaces Chat/Context, React Flow Graph, or Mermaid View) */}
@@ -922,7 +915,7 @@ export function BatonApp() {
                           type="button"
                           onClick={() => {
                             setResetMenuOpen(false);
-                            void handleResetWorkspace("empty");
+                            if (window.confirm("Reset this workspace to a clean slate? Current sample activity will be removed.")) void handleResetWorkspace("empty");
                           }}
                           className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-[#111114] hover:bg-[#F4F4F5] cursor-pointer"
                         >
@@ -937,7 +930,7 @@ export function BatonApp() {
                           type="button"
                           onClick={() => {
                             setResetMenuOpen(false);
-                            void handleResetWorkspace("real_repos");
+                            if (window.confirm("Replace the current workspace with the five-pod sample? Current activity will be removed.")) void handleResetWorkspace("real_repos");
                           }}
                           className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-[#111114] hover:bg-[#F4F4F5] cursor-pointer"
                         >
@@ -957,6 +950,7 @@ export function BatonApp() {
                     type="button"
                     onClick={() => setMembersOpen((v) => !v)}
                     aria-label="Toggle Members panel"
+                    aria-expanded={membersOpen}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                       membersOpen
                         ? "bg-[#EBEBEF] text-[#111114]"
@@ -1012,8 +1006,6 @@ export function BatonApp() {
                 useLocalCli={useLocalCli}
                 onToggleUseLocalCli={() => setUseLocalCli((v) => !v)}
                 hasLocalCli={hasLocalCli}
-                runtimeStatus={state.runtimeStatus}
-                onReposConnected={handleReposConnected}
                 onLoadSampleWorkspace={() => handleResetWorkspace("real_repos")}
                 onOpenMcpModal={() => setMcpModalOpen(true)}
                 onOpenThread={(id) => setActiveThreadId(id)}
@@ -1021,6 +1013,8 @@ export function BatonApp() {
                 onRunAgentResponse={handleRunAgentResponse}
                 onShareHandoffInSpace={handleShareHandoffInSpace}
                 onSyncAllPodsViaMcp={handleSyncAllPodsViaMcp}
+                evidenceDraft={evidenceDraft}
+                demoMode={state.demoMode}
               />
             ) : (
               <ContextHandoffTab
@@ -1040,6 +1034,10 @@ export function BatonApp() {
                 onSyncAllPodsViaMcp={handleSyncAllPodsViaMcp}
                 onRescanRepo={handleRescanRepo}
                 onOpenConnectModal={() => setMcpModalOpen(true)}
+                demoMode={state.demoMode}
+                onReplyPeerQuestion={handleReplyPeerQuestion}
+                onConfirmTask={handleConfirmTask}
+                onRequestEvidence={(question) => { setCenterTab("messages"); setEvidenceDraft({ id: Date.now(), text: `@${question.fromNodeId} Please provide evidence for “${question.subject}”: include the relevant file path and line range or the test output that supports your answer.` }); }}
               />
             )}
           </>
@@ -1079,7 +1077,7 @@ export function BatonApp() {
 
       {/* Pane 4A: Right Thread Slide-Out Pane (308px, visible only in Space Messages mode) */}
       {railMode === "spaces" && centerTab === "messages" && activeThreadMessage && (
-        <ThreadPane
+        <div className="baton-thread-pane"><ThreadPane
           message={activeThreadMessage}
           nodes={state.nodes}
           currentPersona={currentPersona}
@@ -1089,13 +1087,14 @@ export function BatonApp() {
           onClose={() => setActiveThreadId(null)}
           onReply={handleThreadReply}
           onRunAgentResponse={handleRunAgentResponse}
-        />
+        /></div>
       )}
 
       {/* Pane 4B: Right Members Tree Pane (232px, Organization Brain + People & Agents) */}
       {membersOpen && (
-        <MembersPane
+        <div className="baton-members-pane"><MembersPane
           globalContext={state.globalContext}
+          demoMode={state.demoMode}
           nodes={state.nodes}
           onClose={() => setMembersOpen(false)}
           onMentionInChat={(label) => {
@@ -1115,7 +1114,7 @@ export function BatonApp() {
             setCenterTab("messages");
           }}
           onOpenMcpModal={() => setMcpModalOpen(true)}
-        />
+        /></div>
       )}
       </div>
 
