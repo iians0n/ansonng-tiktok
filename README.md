@@ -4,6 +4,8 @@
 
 [Try it](#run-the-sample) · [Follow one question](docs/REVIEWER_WALKTHROUGH.md) · [See the architecture](docs/ARCHITECTURE.md) · [Find the code](docs/CODEBASE_GUIDE.md) · [All guides](docs/README.md)
 
+For an offline walkthrough, download [the interactive guide](docs/Baton-guide.html) and open it in a browser. It includes the diagrams, sample screenshot and linked source files for this revision.
+
 ## Start with the problem
 
 Telemetry is about to ingest a document update. Auth calls the region `tenant_region` in a token. Does the event use the same name? Will the revision arrive as a string or an integer? The engineer who was working on this just handed over.
