@@ -1,105 +1,105 @@
-# Baton Testing & Regression Guide
+# Baton testing and regression guide
 
-> **Purpose:** Every time you add a feature, refactor a route, or update the CLI/MCP server, run `npm test` to guarantee **zero regressions** across all functionality, security boundaries, and edge cases.
+If you're here to evaluate the product, start with the [five-pod walkthrough](REVIEWER_WALKTHROUGH.md). It does not need the disk fixtures used by the full suite.
 
----
+## 1. Quick commands
 
-## 1. Quick Commands
+> **Use a disposable host or container for the full suite.** Give it its own filesystem, including `/tmp`, with no real repositories, secrets or running demos. Separate SQLite files are **not enough**. The [core](../tests/baton.test.mjs) disk case and [collaboration suite](../tests/agent-collaboration.test.mjs) both call [`createDemo`](../src/app/api/repos/connect/route.ts), which writes to `/tmp/baton-demo/session-vault` and `/tmp/baton-demo/realtime-notifier`. The core case temporarily edits `src/sessions/store.ts` and attempts to restore it. The separate [demo setup script](../scripts/setup-demo-repos.mjs) deletes the entire parent directory and attempts to reset a server. Never run these alongside another demo or test run.
 
-| Command | What It Runs | Isolation |
-| :--- | :--- | :--- |
-| `npm test` (or `npm run test:regression`) | Runs **all 29 tests** across the core, edge-case, auth, and agent-collaboration suites | Isolated ports (`3199` & `3198`) + isolated temp SQLite DBs |
-| `npm run test:core` | Runs the 11 core full-stack functionality & regression tests in `tests/baton.test.mjs` | Port `3199`, temp DB |
-| `npm run test:edge` | Runs the 11 deep edge-case, security & protocol tests in `tests/edge-cases.test.mjs` | Port `3198`, temp DB |
-| `npm run build && npm run typecheck && npm test` | Full CI gate: Next.js production build + strict TypeScript check + all automated tests | Safe to run anytime |
+### Prepare once
 
-> **Note:** Both test suites spawn an isolated Next.js server with `OPENAI_API_KEY=""`, `GEMINI_API_KEY=""`, `ANTHROPIC_API_KEY=""`, and a fresh temp `BATON_DB_PATH`, and automatically clean up all temp repos and databases on exit — your live `data/baton.db` is never touched.
+Start from a clean checkout with Git, npm and Node 22 or newer. Do not copy real `.env*` files. Use a fresh shell in the repository root. Clear overrides before running tests: inherited URLs can redirect writes to another workspace, and some suites inherit provider settings.
 
----
-
-## 2. Test Inventory — What Each File & Test Verifies
-
-### File 1: `tests/baton.test.mjs` (11 Core Functionality & Regression Tests)
-
-| # | Test Name | Category | What It Tests |
-| :- | :--- | :--- | :--- |
-| 1 | `baton init --dry-run scans depth-5 nested @intent comments, deduplicates README on macOS, preserves pipes in commits, and caps skeleton depth <= 3` | Regression + CLI | Verifies deep nested source scan, string-literal exclusion, macOS case-insensitive `README.md` deduplication, `|` characters inside Git commit messages, `.tsbuildinfo` exclusion, and directory tree depth `<= 3`. |
-| 2 | `Landing page (/), live workspace (/dashboard), and legacy /?node= redirect all work cleanly` | Functionality | Confirms HTTP `200` on `/` and `/dashboard` plus `307`/`308` redirect from `/?node=auth-service` to `/dashboard?node=auth-service`. |
-| 3 | `GET /api/state seeds 5 parallel pods, peer messages, edges, events, and valid Mermaid diagram` | Functionality | Confirms baseline `real_repos` seeding: 5 pods, Spaces, chat threads, peer messages, edges, valid `flowchart TD` Mermaid, and honest `llmStatus.configured: false`. |
-| 4 | `OpenMeld-style Spaces, @Baton Brain live reply, Thread replies, and MCP baton_post_space_message work end-to-end` | Functionality | Creates a Space, triggers automatic `@Baton Brain` response, appends threaded replies, and verifies `POST /api/spaces/agent-respond` cites real pod files & contracts from SQLite. |
-| 5 | `Malformed JSON returns 400 across all POST routes and unconfigured Live API returns 400 without faking` | Edge Case + Security | Confirms 7 core POST endpoints return `400` on invalid JSON and `mode: "live"` returns honest `400 LIVE_API_NOT_CONFIGURED` when no API key is set. |
-| 6 | `Mermaid generator strips XSS payloads from onboarded owner & repoName` | Security Regression | Onboards a repo containing `<script>` and `<img onerror=...>` payloads and verifies they are stripped from `mermaidDiagram`. |
-| 7 | `Stable node ordering prevents node teleporting after mutations` | Regression | Logs a dead end on a pod and verifies `nodes` keep exact radial ordering (`ORDER BY created_at ASC, rowid ASC`). |
-| 8 | `PM / Admin Rules API adds, edits, and deletes rules, bumps contextVersion, marks all pods rule_update, and broadcasts message` | Functionality | Exercises full `add` (`v4 -> v5`), `update` (`v5 -> v6`), and `delete` (`v6 -> v7`) rule lifecycle, status propagation, and `rule_broadcast` creation. |
-| 9 | `Zero-friction baton init wires .mcp.json, .cursor/mcp.json, .baton/SKILL.md, CLAUDE.md, AGENTS.md & .cursor/rules/baton.mdc preserving user content` | Functionality + Regression | Verifies pre-existing `.mcp.json` servers (e.g. `github`) and custom `CLAUDE.md` content survive `baton init`, all Skill files are created, and a live `baton_init` announcement posts to Space chat. |
-| 10 | `Autonomous 7-Tool MCP Server: sync auto-ACKs PM rules v5, publish updates Brain live, Pod B asks Pod A & Pod A replies live, and Handoff includes Q&A + dead ends` | End-to-End MCP | Spawns real `cli/baton-mcp.mjs` over stdio JSON-RPC 2.0 and tests all 8 tools (`initialize`, `tools/list`, `baton_list_pods`, `baton_sync_context`, `baton_ask_peer`, `baton_reply_peer`, `baton_publish_update`, `baton_log_dead_end`, `baton_get_handoff`, `baton_post_space_message`) including bidirectional Space `@mention` -> MCP sync -> threaded reply. |
-| 11 | `Real local disk repos: 1-click connect, safe file reading + path-traversal blocking, live disk edit code scanning, and baton connect --once daemon` | End-to-End Real Disk | Creates 2 real Git repos via `POST /api/repos/connect { createDemo: true }`, reads live TypeScript files, rejects `../../etc/passwd` (`404`), edits `store.ts` on disk (`MAX_SESSION_TTL = 7200`), bumps PM Rules to `v5`, runs `baton connect --once`, and proves both `CLAUDE.md` auto-updates to `v5` AND the thread reply cites the newly edited line from disk. |
-
----
-
-### File 2: `tests/edge-cases.test.mjs` (11 Deep Edge-Case, Security & Regression Tests)
-
-| # | Test Name | Category | What It Tests |
-| :- | :--- | :--- | :--- |
-| 1.1 | `Empty non-git directory initializes cleanly without crashing` | Edge Case | `baton init --dry-run` on an empty folder with no `.git`, no `package.json`, and no files defaults safely (`branch: "main"`, empty arrays). |
-| 1.2 | `Extracts annotations across TS, Python, SQL & YAML comments while ignoring binaries, node_modules, >160KB files & string literals` | Edge Case | Verifies `//`, `/* */`, `#`, and `--` comment extractors while skipping `node_modules`, `.png` binaries, `>160KB` source files, and tags inside string literals. |
-| 1.3 | `baton mcp-config outputs valid parseable MCP JSON pointing to baton-mcp.mjs` | Functionality | Verifies `baton mcp-config --url ...` prints valid JSON with exact `baton-mcp.mjs` script path and server URL. |
-| 2.1 | `Security regression: blocks symlink file escape, symlink dir escape, ../ traversal, and absolute paths on GET /api/repos/files` | Security Regression | Creates real symlinks pointing outside `repoPath` (`evil-link.ts -> ../secret.txt` and `parent-link -> ..`), verifies ALL escape attempts (`evil-link.ts`, `parent-link/secret.txt`, `../secret.txt`, `../../etc/passwd`, `/etc/passwd`) return `404`, and verifies `>24KB` files safely return `truncated: true`. |
-| 2.2 | `POST /api/repos/connect and GET /api/repos/files validate missing/nonexistent paths & non-disk pod fallback` | Edge Case | Tests `400` on missing/nonexistent/file-not-dir `repoPath`, `400`/`404` on invalid `nodeId` queries, and graceful `connectedOnDisk: false` fallback for metadata-only seeded pods. |
-| 2.3 | `Regression: repeated baton init is idempotent (no duplicate markers), preserves custom notes above/below, and COALESCE keeps repo_path across MCP sync & rule bumps` | Regression + CLI | Runs `baton init` twice confirming zero duplicate `BATON:START` blocks and intact custom text above/below; bumps PM rules + syncs + publishes confirming `COALESCE` preserves `repoPath`; confirms `searchLiveRepoCode` ranks `src/tags/normalizer.ts` ahead of `README.md`; exercises `baton status`, `baton dead-end`, and `baton handoff --agent --write`. |
-| 3.1 | `Malformed JSON & missing fields return 400 and unknown IDs return 404 across all Space, Repo, Rule & Peer APIs` | Edge Case | Verifies strict `400` input validation and `404` missing-resource guards across all remaining API endpoints (`/api/spaces`, `/api/spaces/messages`, replies, `agent-respond`, `repos/connect`, `node/ruled-out`, `messages/[id]/reply`, `admin/rules`, `context`, `mcp/sync`, `mcp/publish`, `handoff`). |
-| 3.2 | `Empty workspace (Clean Slate) handles state, Mermaid, honest 404 on agent-respond, and fresh onboarding smoothly` | Edge Case | Resets workspace to `seedProfile: "empty"` (`0` pods), confirms valid Mermaid, confirms `404` on `agent-respond`, and proves greenfield onboarding immediately restores full functionality. |
-| 3.3 | `Regression: multi-pod same-agent disambiguation routes @Repo Alpha strictly to repo-alpha and deduplicates contracts` | Regression | Connects two repos both running `Claude Code (MCP)`, proves case-insensitive contract deduplication, and confirms `@Repo Alpha` routes strictly to `repo-alpha` without colliding with `repo-beta`. |
-| 4.1 | `Stdio MCP server handles ping, notifications, unknown method (-32601), unknown tool (isError), malformed noise recovery, and UTF-8 Content-Length framing` | Protocol Edge Case | Tests JSON-RPC 2.0 resilience over stdio: silent notifications, recovering from non-JSON garbage lines, `ping`, `-32601`, `isError: true`, and exact UTF-8 byte-counted LSP `Content-Length` framing with multi-byte emojis (`⚡🚀`). |
-| 4.2 | `Parallel Gemini + Codex repos: baton connect answers direct peer-relay questions from disk AND auto-re-initializes seamlessly after a Brain reset` | End-to-End Recovery | Initializes two parallel repos (`Gemini` + `Codex`), sends a Peer Relay question from Codex to Gemini, verifies `baton connect --once` answers directly from Gemini's live disk code (`MAX_NOTE_TAGS = 8`), wipes the Brain to `empty`, and verifies `baton connect --once` detects `404` and auto-re-registers seamlessly. |
-
----
-
-## 3. Expected Output (`npm test`)
-
-Running `npm test` should exit with **code `0`** and report **29 passed, 0 failed**:
-
-```text
-> baton@3.0.0 test
-> node --test tests/*.test.mjs
-
-▶ Baton CLI Extractor & Regression Suite
-  ✔ baton init --dry-run scans depth-5 nested @intent comments, deduplicates README on macOS, preserves pipes in commits, and caps skeleton depth <= 3
-✔ Baton CLI Extractor & Regression Suite
-▶ Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite
-  ✔ Landing page (/), live workspace (/dashboard), and legacy /?node= redirect all work cleanly
-  ✔ GET /api/state seeds 5 parallel pods, peer messages, edges, events, and valid Mermaid diagram
-  ✔ OpenMeld-style Spaces, @Baton Brain live reply, Thread replies, and MCP baton_post_space_message work end-to-end
-  ✔ Malformed JSON returns 400 across all POST routes and unconfigured Live API returns 400 without faking
-  ✔ Mermaid generator strips XSS payloads from onboarded owner & repoName
-  ✔ Stable node ordering prevents node teleporting after mutations
-  ✔ PM / Admin Rules API adds, edits, and deletes rules, bumps contextVersion, marks all pods rule_update, and broadcasts message
-  ✔ Zero-friction baton init wires .mcp.json, .cursor/mcp.json, .baton/SKILL.md, CLAUDE.md, AGENTS.md & .cursor/rules/baton.mdc preserving user content
-  ✔ Autonomous 7-Tool MCP Server: sync auto-ACKs PM rules v5, publish updates Brain live, Pod B asks Pod A & Pod A replies live, and Handoff includes Q&A + dead ends
-  ✔ Real local disk repos: 1-click connect, safe file reading + path-traversal blocking, live disk edit code scanning, and baton connect --once daemon
-✔ Baton Full-Stack Autonomous MCP, Peer Relay & PM Rules Suite
-▶ Suite 1 — CLI Extractor & Comment Parsing Edge Cases
-  ✔ 1.1 Empty non-git directory initializes cleanly without crashing
-  ✔ 1.2 Extracts annotations across TS, Python, SQL & YAML comments while ignoring binaries, node_modules, >160KB files & string literals
-  ✔ 1.3 baton mcp-config outputs valid parseable MCP JSON pointing to baton-mcp.mjs
-✔ Suite 1 — CLI Extractor & Comment Parsing Edge Cases
-▶ Suites 2–4 — Full-Stack Edge Cases, Security & Regressions
-  ✔ 2.1 Security regression: blocks symlink file escape, symlink dir escape, ../ traversal, and absolute paths on GET /api/repos/files
-  ✔ 2.2 POST /api/repos/connect and GET /api/repos/files validate missing/nonexistent paths & non-disk pod fallback
-  ✔ 2.3 Regression: repeated baton init is idempotent (no duplicate markers), preserves custom notes above/below, and COALESCE keeps repo_path across MCP sync & rule bumps
-  ✔ 3.1 Malformed JSON & missing fields return 400 and unknown IDs return 404 across all Space, Repo, Rule & Peer APIs
-  ✔ 3.2 Empty workspace (Clean Slate) handles state, Mermaid, honest 404 on agent-respond, and fresh onboarding smoothly
-  ✔ 3.3 Regression: multi-pod same-agent disambiguation routes @Repo Alpha strictly to repo-alpha and deduplicates contracts
-  ✔ 4.1 Stdio MCP server handles ping, notifications, unknown method (-32601), unknown tool (isError), malformed noise recovery, and UTF-8 Content-Length framing
-  ✔ 4.2 Parallel Gemini + Codex repos: baton connect answers direct peer-relay questions from disk AND auto-re-initializes seamlessly after a Brain reset
-✔ Suites 2–4 — Full-Stack Edge Cases, Security & Regressions
-…
-ℹ tests 29
-ℹ suites 6
-ℹ pass 29
-ℹ fail 0
+```sh
+unset BATON_URL BATON_TEST_URL BATON_EDGE_TEST_URL BATON_DB_PATH
+unset BATON_ACCESS_TOKEN BATON_TOKEN BATON_CLOUD_MODE BATON_LLM_PROVIDER
+unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+export NEXT_TELEMETRY_DISABLED=1
+npm ci
+npm run build
+npm run typecheck
 ```
+
+Build first. Some tests launch the production server directly. Keep ports **3198, 3199, 3201 and 3202** free. The replay test chooses an available port.
+
+### Full run in the disposable environment
+
+```sh
+node --test --test-concurrency=1 tests/*.test.mjs
+```
+
+The serial flag keeps test files from competing for the same demo folders. It does **not** isolate those folders from other processes. The package's `npm test` and `test:regression` scripts do not set that flag. Do not use them as a substitute for the serial run here.
+
+### Smaller run without the fixed-path cases
+
+For a review that does not need disk fixtures, use the clean checkout and preparation above. This selection omits the core disk case and the entire collaboration file. It still starts local servers and writes temporary test data.
+
+```sh
+node --test --test-concurrency=1 --test-skip-pattern='Real local disk repos' \
+  tests/baton.test.mjs tests/edge-cases.test.mjs \
+  tests/auth.test.mjs tests/replay-fallback.test.mjs
+```
+
+**Review record:** On macOS with Node 25.2.1, a clean archive of `baa8ff87` passed the build, typecheck and all **24 selected tests**. The other five tests were **not run** in that check. This is a record of one run, not a status badge for subsequent commits.
+
+## 2. Test inventory
+
+The reviewed baseline contains **29 tests** in five files. Follow each link for the actual assertions. The narrower selection above is a subset, not a second test suite.
+
+| File | Cases | Server | What to inspect |
+| --- | ---: | --- | --- |
+| [Core](../tests/baton.test.mjs) | 11 | 3199 | Snapshot extraction, app routes, rules, stdio tools and the real-disk fixture. |
+| [Edge cases](../tests/edge-cases.test.mjs) | 11 | 3198 | Boundary checks, repeated setup, routing, protocol framing and reset recovery. |
+| [Collaboration](../tests/agent-collaboration.test.mjs) | 4 | 3202 | Peer delegation, dead ends, stdio task lifecycle and native hooks. |
+| [Access control](../tests/auth.test.mjs) | 2 | 3201 | Public versus protected routes, cookie and bearer access, hosted path restrictions. |
+| [Replay fallback](../tests/replay-fallback.test.mjs) | 1 | Dynamic | Local compilation without the fixture, then cache reuse after restart. |
+
+### Core: follow the workspace from onboarding to handoff
+
+| Case | Expected behavior |
+| --- | --- |
+| 1. Snapshot | The dry run finds nested annotations, bounds the tree, deduplicates README variants and preserves pipes in Git subjects. |
+| 2. Routes | Landing and dashboard respond; legacy node links redirect. These are HTTP checks, not browser click tests. |
+| 3. Sample | After an explicit reset, five pods, peer messages, edges and Mermaid source appear. A new unseeded database is empty. |
+| 4. Spaces | Channel creation, Brain reply, thread reply and MCP posting persist. |
+| 5. Invalid input | Malformed JSON and a live request without keys return errors. |
+| 6. Diagram labels | The generator strips tested markup from labels. This is not a rendering test. |
+| 7. Ordering | Updating a pod preserves the ordering of nodes. |
+| 8. Rules | Adding, editing and retiring a rule advances the version and records broadcasts. |
+| 9. CLI setup | Managed files are created without losing the existing content covered by the test. |
+| 10. Stdio | Eight named tools are checked here. The collaboration suite verifies the full ten-tool external catalog, including the task pair. |
+| 11. Disk fixture | Real source files are created and read; an edited value appears in a reply and a sync refreshes local rules. **Fixed paths.** |
+
+### Edge cases: what happens when assumptions break
+
+| Cases | Expected behavior |
+| --- | --- |
+| 1.1–1.3 | Empty non-Git folder defaults; multi-language annotations with exclusions for oversized and non-source files; parseable MCP config. |
+| 2.1–2.3 | File containment and truncation; rejection of invalid repo paths; repeated setup without duplicate markers and preservation of the bound path. |
+| 3.1–3.3 | Input and ID validation; clean-slate reset and onboarding; routing by specific repo when two pods share the same agent label. |
+| 4.1–4.2 | Stdio notifications, bad input and UTF-8 framing; a bridge reading a local fixture and re-registering after reset. |
+
+### Collaboration: separate task evidence from code evidence
+
+1. The `session-vault` turn delegates to `realtime-notifier`. The test checks both replies, their tool calls and the saved task result.
+2. A rejected approach is logged and the handoff tool runs.
+3. A stdio session lists ten tools. A delegated task surfaces in a peer sync, then the peer records the result.
+4. Repeated hook installation and simulated hook input exercise context injection for a pending task and an open question.
+
+Those checks cover coordination and generated hook behavior. They do not show a third-party coding client editing code.
+
+### Access and persistence
+
+The two access tests distinguish public routes from protected ones, exercise login and bearer access, and check that hosted mode rejects an arbitrary server folder. That is not a multi-user authorization audit.
 
 ### Replay without the recorded fixture
 
-`tests/replay-fallback.test.mjs` starts the production build in a temporary directory without the recorded fixture, confirms the handoff is labeled **local deterministic synthesis**, then restarts against the same temporary SQLite database and verifies the persisted handoff is reused. It does not use live model credentials or the reviewer's project files.
+The replay test starts a production build without `data/recorded-run.json`. It checks the local synthesis label, restarts against the same database and compares `generatedAt` to verify cache reuse.
+
+## 3. Reading the result
+
+Check the exit code and the runner's actual pass, fail and skip counts against the selected files. A smaller selection may report zero skips because whole files were omitted.
+
+**Known gap:** A neighboring pod's contract can change without invalidating the consumer's cached handoff. [Recompile](ARCHITECTURE.md#3-one-snapshot-two-kinds-of-handoff) before sharing. A useful next regression would publish a new Auth contract, request Sync's handoff without forcing it and check whether the new contract is visible.
+
+A passing run does not establish live provider execution, browser usability, cross-device behavior or production readiness.

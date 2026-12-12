@@ -1,12 +1,12 @@
 # Set up Baton step by step
 
-Choose **A** for the reviewer demo and **B** if you want to connect your own test folders. Both run locally without a model key. **C** is optional and runs a real agent client.
+Start with [A: the sample](#a-run-the-offline-reviewer-demo). Stop there for the [three-minute demo](../DEMO_SCRIPT.md). [B: local folders](#b-connect-two-disposable-repo-folders) writes files; [C: real clients](#c-connect-an-actual-agent-if-you-want-a-live-run) is optional.
 
 ## A. Run the offline reviewer demo
 
-**Before you start:** You need access to this private GitHub repository, Git and Node.js with npm. The package declares Node 20+; Node 22 is the version used in the container. The shell examples use Bash or Zsh. Commands are run from the cloned repository unless stated otherwise.
-
 ### 1. Clone and install
+
+Use Git, npm and Bash or Zsh. The [package](../package.json) declares Node.js 20 or newer. Node 22 matches the [container](../Dockerfile). Installation needs network access unless your npm cache is complete. The walkthrough itself needs neither a provider key nor a coding agent.
 
 ```sh
 git clone https://github.com/iians0n/ansonng-tiktok.git
@@ -15,61 +15,88 @@ node --version
 npm ci
 ```
 
-If GitHub says **Repository not found**, verify that your GitHub account has access and that Git is authenticated as that account. If `npm ci` cannot install `better-sqlite3`, first try a supported LTS Node release and reinstall. Native compilation may require platform build tools when a prebuilt binary is unavailable.
+If GitHub says **Repository not found**, check that your authenticated account has access to the private repository. If the native SQLite binding fails to install, try Node 22 and reinstall from the lockfile. A missing prebuilt binary can require Python, Make and a C++ compiler.
 
 ### 2. Launch an isolated workspace
 
+Use a fresh clone, without credential-bearing `.env*` files. Next.js can load these even after you clear shell variables. With a provider configured, the dashboard can select **Live API** on its first load. Leave **Local CLI** off.
+
 ```sh
-npm run build
-BATON_DB_PATH="$(mktemp -d)/baton.db" npm start -- --hostname 127.0.0.1 --port 3000
+(
+  unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY BATON_ACCESS_TOKEN
+  export BATON_DB_PATH="$(mktemp -d)/baton.db"
+  npm run build && npm start -- --hostname 127.0.0.1 --port 3000
+)
 ```
 
-Leave this terminal running and open [http://127.0.0.1:3000/dashboard](http://127.0.0.1:3000/dashboard). For a non-browser check, run `curl -fsS http://127.0.0.1:3000/api/health` in a second terminal. If the port is already in use, choose a different port and update all URLs below accordingly. The temporary path keeps the sample reset away from existing work.
+Leave that terminal open. Visit the [dashboard](http://127.0.0.1:3000/dashboard) or run `curl -fsS http://127.0.0.1:3000/api/health` from a second terminal. Expect `"ok":true` and `"service":"baton"`. Use the same port everywhere if you change it. A health check only tells you the server responds.
 
 ### 3. Try the core workflow
 
-1. In **# General**, select **Load 5-Pod Sample**. This replaces the disposable workspace with fixture data. You should now see several pods in **Members**.
-2. Select a pod and open **Context & Handoff**. Choose **Replay** and compile a handoff. You should see a **Human Brief** and an **Agent Context Payload**.
-3. Open **Graph** and **Mermaid**. Both show the workspace's pod relationships from the same state. See [why the two views exist](ARCHITECTURE.md#4-how-the-diagrams-are-built).
-4. For a repeatable two-agent demo, run the [collaboration test](REVIEWER_WALKTHROUGH.md#show-the-two-pod-flow-without-live-credentials). It checks the thread and task results, not just the appearance of the UI.
+> **Protect existing work.** The sample and reset buttons replace the active database contents. Only use the new workspace above. Skip **Try with 2 Real Local Repos**, which writes under `/tmp/baton-demo` independently of the database. The separate `demo:setup` script deletes that directory and attempts a workspace reset. Neither is needed here.
+
+1. In **General**, click **Load 5-Pod Sample**. Expect **Core & Auth** and five pods. The API calls this seed profile `real_repos`, but these are sample records, not five folders on disk.
+2. Open **Context & Handoff** and choose **Realtime Sync Engine**. The **Local Synthesis** handoff compiles automatically. If you use **Members**, click the sparkle icon next to the pod. Clicking an agent's name inserts a mention instead.
+3. Find Telemetry's `doc.synced.v2` question under **Immediate Next Step**. Switch to **Agent Context Payload** and find `services/sync/src/events/doc-publisher.ts`. The download icon saves the Markdown. **Recompile** requests a fresh package.
+4. Use **Parallel Pods Graph** or **Mermaid Architecture** on the far-left rail to see the [same relationships in two views](ARCHITECTURE.md#4-how-the-diagrams-are-built). To see a new task cross pods, [try the delegation prompt](REVIEWER_WALKTHROUGH.md#start-with-the-offline-path).
+
+Stop with Ctrl+C. Restarting the entire block makes a **new** database. It does not delete the previous temporary directory.
 
 ## B. Connect two disposable repo folders
 
-In a second terminal, `cd` into the Baton checkout. Keep the server running from step 2. Use a new, unseeded instance if you want to start with only these two pods.
+For an empty workspace, restart the block in A, skip loading the sample and leave the server running. In another shell, enter the Baton checkout. Use fresh folders, not a working repository. These examples use the CLI from this checkout, without a global install.
+
+### Preview before sending anything
 
 ```sh
+unset BATON_URL BATON_TOKEN
+url=http://127.0.0.1:3000
 demo_root="$(mktemp -d)"
-mkdir -p "$demo_root/review-core" "$demo_root/review-web"
-printf '# Review Core\nOwns the checkout response shape.\n' > "$demo_root/review-core/README.md"
-printf '# Review Web\nConsumes the checkout response shape.\n' > "$demo_root/review-web/README.md"
+mkdir "$demo_root/review-core" "$demo_root/review-web"
+printf '# Review Core\nPublishes document events.\n' > "$demo_root/review-core/README.md"
+printf '# Review Web\nConsumes document events.\n' > "$demo_root/review-web/README.md"
 
 npm run baton -- init "$demo_root/review-core" --agent Codex --mode replay --dry-run
-npm run baton -- init "$demo_root/review-core" --agent Codex --mode replay
-npm run baton -- init "$demo_root/review-web" --agent Gemini --mode replay
-npm run baton -- status "$demo_root/review-core"
-npm run baton -- connect "$demo_root/review-core" --once
+npm run baton -- init "$demo_root/review-web" --agent Gemini --mode replay --dry-run
 ```
 
-- The first command with `--dry-run` prints the snapshot only. Check what it includes before registering a real repo.
-- The other `init` commands register the two pods and create their local Baton context and client configuration. The names **Codex** and **Gemini** are labels here. This step does not install those clients or prove they ran.
-- Open **Members** to see both pods. If the server is not on port 3000, pass `--url http://127.0.0.1:<port>` to the CLI commands. A running daemon with `connect` (no `--once`) polls and keeps context current. Use one terminal per repo if you want both daemons running. Stop a daemon with Ctrl+C.
-- For CLI flags, `npm run baton -- --help`. Inspect generated files before committing anything. Context and config files are repo-local; the server stores shared workspace state separately.
+Inspect the JSON. `--dry-run` reads the folder and prints a snapshot. It does not send it or install anything. With a real project, the snapshot can contain local paths, file excerpts, annotations, authorship information and commit history.
+
+### Register the folders and check the result
+
+These commands **send the snapshots** to the local server and create `.baton/` in each folder. `--no-agent-files` skips agent instructions, hooks and MCP configuration. It does **not** prevent `.baton/state.json` from storing a token if one is in use. Keep local state and generated config private.
+
+```sh
+npm run baton -- init "$demo_root/review-core" --agent Codex --mode replay --no-agent-files --url "$url"
+npm run baton -- init "$demo_root/review-web" --agent Gemini --mode replay --no-agent-files --url "$url"
+npm run baton -- status "$demo_root/review-core" --url "$url"
+npm run baton -- handoff "$demo_root/review-core" --human --mode replay --url "$url"
+```
+
+Look for **Review Core** and **Review Web** in the dashboard. `status` reads the pod's rule version and inbox. `handoff` compiles a new brief and updates the cache. **Codex** and **Gemini** are labels here. Neither command starts those clients.
 
 ## C. Connect an actual agent, if you want a live run
 
-1. Install and sign in to a supported client separately. Run `init` for its disposable repo and confirm it generated the repo-local MCP and hook configuration. Some clients require opting in to project settings or restarting the session.
-2. Start the client **inside that repo**. Check whether it sees the Baton tools, then ask it to run `baton_sync_context` for your pod. Verify the version/inbox returned by the tool and the sync in Baton, rather than relying on what the model says it did.
-3. Ask a pod to send a peer question or delegate one clearly scoped task. Confirm the saved message or task in the dashboard. For a second real client, start it in the other repo and sync there as well.
-4. If you prefer the dashboard to launch a local executable, turn on **Local CLI** for an agent reply, or use `connect --live-cli` for the CLI bridge. For **Live API** handoff compilation instead, configure an optional server-side provider in a local environment file using [`.env.example`](../.env.example). These are different flows; see [execution modes](ARCHITECTURE.md#execution-modes).
+Choose **one** path. Disable **Auto-reply @agents** in the composer if an external client or bridge should handle mentions instead of the dashboard. Use only test data you are permitted to send to that client or provider.
 
-Run the regression tests from a clean shell without demo overrides such as `BATON_URL`; the test suite starts its own servers. Use test data. A remotely hosted Baton server does not gain access to files on your laptop just because a pod has a path. Do not publish local state or credentials. For remote hosting, see [state and deployment](ARCHITECTURE.md#state-and-deployment).
+| Path | How to opt in | What to check |
+| --- | --- | --- |
+| External MCP client | Install and sign in separately. In a disposable folder from B, repeat its `init` command without `--no-agent-files`. Review the generated instructions, hook and MCP files before allowing them to run. Open the client there and enable the integration if required. | Have the client list tools and call `baton_sync_context` with its pod ID. Compare the returned rules and inbox with the dashboard. |
+| CLI bridge | Use `npm run baton -- connect "$demo_root/review-core" --url "$url" --no-agent-files --once` only if you want it to process the inbox. Omit `--once` to poll until Ctrl+C. | Even one cycle can acknowledge rules, write local context, answer questions and mark tasks complete. **Use `status` for inspection.** |
+| Server-run CLI | Enable **Local CLI** for a dashboard reply, or explicitly pass `--live-cli` to the bridge. | The server needs the installed executable, sign-in and access to the bound repo. Check the actual reply path and any fallback. |
+| Live API | Configure an allowed provider on the server using [the settings template](../.env.example), restart and select **Live API**. | Check the response provenance. A configured key alone does not show a successful call. |
+
+**Mode is per request.** `init --mode replay` controls onboarding, not future replies. The bridge can omit the mode, letting the server use a configured provider. For an offline walkthrough, keep the server free of keys and the local CLI disabled. See [execution modes](ARCHITECTURE.md#execution-modes).
 
 ## Common setup problems
 
 | Symptom | Check |
 | --- | --- |
-| Dashboard starts empty | That's expected. Load the sample or register a repo. |
-| CLI cannot connect | Verify the server is still running, that its port matches `BATON_URL`, and that `/api/health` responds. If you set an access token, the CLI must have the corresponding `BATON_TOKEN`. |
-| No provider configured | Run the offline walkthrough in Replay. Live API is optional. |
-| Repo files don't show up | The path must exist on the **server's** filesystem. Check this before assuming a remote host can read a local repo. |
-| Agent doesn't see Baton tools | Verify the client loaded the intended repo's MCP config; restart the client if needed. A local executable being present is not enough. |
+| Dashboard starts empty | Expected. Follow A for sample records or B for two new folders. |
+| CLI cannot connect | Check the server URL, port and health response. For a protected workspace, use the matching `BATON_TOKEN` and keep generated files private. |
+| Wrong workspace appears | Stop before resetting anything. Check the URL, server process and database path. |
+| No provider configured | Use **Local Synthesis** for handoffs. |
+| Repo files do not appear | The folder must exist on the server's filesystem. See [hosting boundaries](ARCHITECTURE.md#state-and-deployment). |
+| No new reply | Check the target pod ID and whether the dashboard or an external client is responsible for responding. |
+
+For automated checks, use the [testing guide](TESTING_GUIDE.md) in a separate disposable environment.

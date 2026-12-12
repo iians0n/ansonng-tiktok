@@ -1,51 +1,57 @@
 # Reviewer walkthrough
 
+[Run the sample](SETUP.md#a-run-the-offline-reviewer-demo) · [Present it in three minutes](../DEMO_SCRIPT.md) · [Trace the system](ARCHITECTURE.md)
+
 ## Explain the problem first
 
-**A coding team can share a Git repo and still disagree about what it is building.** Imagine the backend changes the checkout response while a frontend agent is still working from yesterday's instructions. The code diff shows what changed, but it might not say why, who should adapt next, or which workaround was already rejected. A teammate taking over has to reconstruct those details from chat, commits and agent sessions.
-
-Baton puts that **working context** beside the conversation: a human can post a rule, a pod can publish an interface, a peer can pick up a tracked task, and a fresh teammate can compile a handoff without reading the entire room. Git remains the source of truth for the code. Baton is responsible for making the coordination visible.
+A field list can be correct yet leave a teammate blocked. In the sample, Auth's JWT claim is `tenant_region`. The Sync event lists `tenantRegion` and `revisionNum`, but Telemetry needs to know whether that revision is an integer. A useful handoff should preserve the distinction between a published name and an unanswered question.
 
 ## Start with the offline path
 
-1. Follow [the step-by-step setup](SETUP.md). The initial slate is empty; deliberately load the sample or create two disposable pods.
-2. Open a pod in **Context & Handoff** and compile in **Replay**. Compare the short Human Brief with the Agent Context Payload. Point out one real difference: the payload gives file boundaries and constraints; the brief gives a person the decision and next step.
-3. For a repeatable example of a request crossing two pods, use the test below. If showing a real session instead, use disposable repos and say exactly which clients are running.
+Use the [fresh sample workspace](SETUP.md#a-run-the-offline-reviewer-demo) only. Loading the sample replaces the active workspace. No disk-repo setup is needed.
+
+1. **Read first.** Open **Context & Handoff → Realtime Sync Engine** with **Local Synthesis**. In **Human Brief (<30s)**, match the event contract to Telemetry's open question under **Immediate Next Step**. Under **DO NOT REPEAT**, look for the failed last-write-wins strategy.
+2. **Compare formats.** Switch to **Agent Context Payload**. It names `services/sync/src/events/doc-publisher.ts` and tells the next agent to sync context before replying. The path is sample data. Download the Markdown to inspect both the question and the file scope together.
+3. **Create a distinct task.** In **Core & Auth → Messages**, enable **Auto-reply @agents**, leave **Local CLI** off and post:
+
+   ```text
+   @auth-service delegate the tenant_region validation check to @sync-engine
+   ```
+
+4. **Verify the relay.** The thread should have two replies. The Auth turn delegates; the Sync turn reports completion. The tool names appear beneath the replies. This separate token-validation task does not, by itself, answer the event-schema question.
+5. **Check the saved state.** Refresh and reopen the thread. For more detail, inspect the local [state response](http://127.0.0.1:3000/api/state) or the browser's Network panel. Keep the JSON private: a connected workspace can include local paths and project context.
+
+| Inspect | Look for |
+| --- | --- |
+| `POST /api/spaces/messages` | The saved `message.id` and the pods resolved from the mentions. |
+| `POST /api/spaces/agent-respond` | `toolCalls` includes `baton_delegate_task`. Match `delegatedTasks[0].id` with the task in the next snapshot. The peer's `toolCalls` includes `baton_complete_task`. |
+| `GET /api/state` | Find the same task ID in `tasks` with `status: "completed"`. Find the original post in `chatMessages` and inspect both replies. |
+
+The initial response describes the delegation. Check **persisted state** for the subsequent result. A successful report does not prove a patch exists. For actual code changes, inspect the Git diff and relevant tests.
 
 ## Show the two-pod flow without live credentials
 
-```sh
-npm run build
-node --test tests/agent-collaboration.test.mjs
-```
+The [collaboration test](../tests/agent-collaboration.test.mjs) is a **different fixture**: `session-vault` delegates to `realtime-notifier`. It checks the task, result, thread and both tool traces. It also starts the external stdio bridge to verify ten tools, then exercises delegation, sync and completion.
 
-The suite exercises a human asking one pod to delegate to another. It verifies the task was created and marked complete, that the peer reply was saved, and that both turns have tool traces. That is evidence of the **coordination flow**. A task marked complete or an offline trace is not independent evidence that a model generated a new code change.
+**Do not run this alongside the sample or on a working machine.** The test writes fixed paths under `/tmp/baton-demo`. Follow the [disposable test instructions](TESTING_GUIDE.md#1-quick-commands), or read the assertions without running them.
 
 ## Explain the code in 90 seconds
 
-1. **The browser stores the request first.** [`BatonApp.tsx`](../src/components/BatonApp.tsx) posts to the [Spaces message route](../src/app/api/spaces/messages/route.ts). It receives the saved message ID and target pods, then triggers the reply route when Auto-reply is enabled.
-2. **The route coordinates one turn and the peer follow-up.** [`agent-respond/route.ts`](../src/app/api/spaces/agent-respond/route.ts) builds history and calls `runAutonomousAgentTurn` in [`agent-runtime.ts`](../src/lib/agent-runtime.ts). The runtime syncs, applies workspace tools and returns a reply plus trace. The route can run one additional peer hop; it is not an unbounded loop.
-3. **There is one shared state.** [`db.ts`](../src/lib/db.ts) stores the message, task, rule versions and audit activity. The dashboard polls [`/api/state`](../src/app/api/state/route.ts). The [stdio MCP bridge](../cli/baton-mcp.mjs) sends tool calls to the same API from an external client, rather than owning another database.
-4. **The next teammate gets what matters.** The [handoff route](../src/app/api/handoff/route.ts) gathers the latest relevant state, and [`compileHandoffPackage`](../src/lib/llm.ts) produces the two formats. [Architecture diagrams](ARCHITECTURE.md) and the [file index](CODEBASE_GUIDE.md) provide the details behind each step.
+1. **Save the request.** [`BatonApp.tsx`](../src/components/BatonApp.tsx) sends the post to the [message route](../src/app/api/spaces/messages/route.ts). It waits for a message ID before requesting a reply. For this delegation, it sends the first mentioned pod as the lead.
+2. **Route one turn and one peer round.** [The response route](../src/app/api/spaces/agent-respond/route.ts) calls [`runAutonomousAgentTurn`](../src/lib/agent-runtime.ts). In this example the runtime syncs, assigns a task and returns the peer to wake. The route passes the task ID to Sync and saves the replies. It will not recursively follow the second turn's requests.
+3. **Read the shared record.** [`db.ts`](../src/lib/db.ts) stores the task and the thread separately. The dashboard polls [`/api/state`](../src/app/api/state/route.ts). The [stdio bridge](../cli/baton-mcp.mjs) sends an external client's tool calls to the same API; the dashboard's own turn uses in-process handlers.
+4. **Prepare the next handoff.** [The handoff route](../src/app/api/handoff/route.ts) reads the pod, rules, peer messages and neighboring contracts. On a cache miss, [`compileHandoffPackage`](../src/lib/llm.ts) returns the brief and Markdown together. [Recompile after a dependency changes](ARCHITECTURE.md#3-one-snapshot-two-kinds-of-handoff).
 
 ### Good questions to be ready for
 
-- **Why do you need Baton if you have team chat?** A chat is the history. Baton also records which rule version was pulled, what task is owned by whom, and what the next agent should read or do. Those records can be reused without summarizing the entire thread.
-- **Why a poll and SQLite?** For this single-workspace prototype, a shared local DB and periodic refresh made the state durable and easy to inspect with few dependencies. They do not establish horizontal scaling, account isolation or immediate push delivery.
-- **What is actually live?** The UI and state changes can be live while the *content* is deterministic or replayed. A live API call, local CLI run and external stdio MCP call are distinct. Check the reported trace, then verify the result with a test or code diff.
-- **What happens after a rule changes?** A sync updates a pod's acknowledged version and returns current context. That records delivery, not compliance. A human still reviews the code and checks the result.
+- **Why not just use chat?** A thread shows what people said. A task has a separate owner and status. A handoff can surface an unanswered question and rejected approach even when the original conversation is long.
+- **Why SQLite and polling?** One file and a simple refresh cycle are enough for a single shared workspace. The tradeoffs are polling delay, limited write concurrency and no independent tenant isolation.
+- **What is live here?** The local server and database change as you use them. The sample's content comes from fixture data and deterministic logic. A real model call, a local CLI invocation and an external MCP tool call are [different paths](ARCHITECTURE.md#execution-modes).
+- **What does an ACK mean?** Sync records receipt of a rules version. It does not enforce the rule. A reviewer checks the code and tests.
+- **How fresh is the payload?** A dependency-only update can leave the consumer's cached package stale. Click **Recompile** before sharing it. Reopening an existing package is not sufficient.
 
 ## Verification and AI use
 
-This repository carries over Baton's earlier private development history with personal checkout references normalized. The original development sequence is preserved; the importing and verification work was assisted by AI.
+This assessment builds on earlier private Baton work. AI assisted with the import, documentation and verification.
 
-Before a walkthrough, run:
-
-```sh
-npm ci
-npm run build
-npm run typecheck
-npm test
-```
-
-See [the testing guide](TESTING_GUIDE.md) for coverage. The deterministic suite does not establish production deployment or a live cross-device agent session.
+The [testing guide](TESTING_GUIDE.md) separates the checks run during documentation review from the full regression inventory. Neither the offline sample nor the test results demonstrate a production deployment or a live cross-device agent session.

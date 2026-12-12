@@ -4,6 +4,8 @@ Start with the [architecture diagrams](ARCHITECTURE.md) for the runtime flows. T
 
 ## Where to start reading
 
+For the [sample handoff](../README.md#quick-start), search [`seed.ts`](../src/lib/seed.ts) for `msg-seed-2`. That is the question. [The route](../src/app/api/handoff/route.ts) selects messages involving `sync-engine`, and [`compileHandoffPackage`](../src/lib/llm.ts) promotes the first open incoming question to `immediateNextStep` in local synthesis. [The context tab](../src/components/chat/ContextHandoffTab.tsx) displays the brief and downloads the Markdown. The publisher path in that Markdown belongs to the sample, not this source tree.
+
 | If you need to explain… | Read in this order |
 | --- | --- |
 | What happens when someone posts a message | `BatonApp.tsx` → `api/spaces/messages/route.ts` → `api/spaces/agent-respond/route.ts` → `agent-runtime.ts` → `db.ts` |
@@ -18,7 +20,7 @@ Start with the [architecture diagrams](ARCHITECTURE.md) for the runtime flows. T
 | [`src/lib/types.ts`](../src/lib/types.ts) | Shared data contracts: pods, PM rules, channels, peer messages, tasks, trace entries and handoff payloads. |
 | [`src/lib/db.ts`](../src/lib/db.ts) | SQLite schema, migrations, hydration, transactions, cached handoffs and the assembled workspace snapshot. |
 | [`src/lib/seed.ts`](../src/lib/seed.ts) | Empty workspace defaults and the optional Atlas Open Notes sample data. |
-| [`src/lib/agent-runtime.ts`](../src/lib/agent-runtime.ts) | Runs one pod turn; handles native provider tools or the deterministic planner, records traces and returns optional peer work. |
+| [`src/lib/agent-runtime.ts`](../src/lib/agent-runtime.ts) | Runs one pod turn with eight in-process tool specifications, records traces and returns optional peer work. See [tool paths](ARCHITECTURE.md#which-tools-run-where). |
 | [`src/lib/llm.ts`](../src/lib/llm.ts) | Compiles handoffs and onboarding context, builds local context Markdown and generates grounded replies via replay, providers or the local CLI runner. |
 | [`src/lib/repo-reader.ts`](../src/lib/repo-reader.ts) | Detects local CLIs, resolves contained repo paths, searches bounded local code and wires repo-local agent configuration. |
 | [`src/lib/mermaid.ts`](../src/lib/mermaid.ts) | Derives graph edges and generates escaped Mermaid labels and diagram source. |
@@ -98,10 +100,10 @@ Start with the [architecture diagrams](ARCHITECTURE.md) for the runtime flows. T
 | [`Dockerfile`](../Dockerfile) | Builds and runs Next on Node 22, including native SQLite dependencies. |
 | [`railway.json`](../railway.json) | Selects Docker and sets health and restart settings for Railway. |
 | [`data/recorded-run.json`](../data/recorded-run.json) | Recorded sample trace fixture, optional for deterministic offline synthesis. |
-| [`scripts/setup-demo-repos.mjs`](../scripts/setup-demo-repos.mjs) | Recreates fixture repos under a fixed temp path and resets a demo workspace. Use only against disposable state. |
-| [`tests/baton.test.mjs`](../tests/baton.test.mjs) | Core UI/HTTP, CLI extraction, onboarding, rule, handoff and repo workflow tests. |
+| [`scripts/setup-demo-repos.mjs`](../scripts/setup-demo-repos.mjs) | Deletes `/tmp/baton-demo`, creates `session-vault` and `checkout-notifier`, then attempts to reset the target server. Separate from the dashboard sample. [Isolation requirements](TESTING_GUIDE.md#1-quick-commands). |
+| [`tests/baton.test.mjs`](../tests/baton.test.mjs) | HTTP responses, CLI extraction, onboarding, rule, handoff and repo workflow tests. The disk case writes the fixed demo paths. |
 | [`tests/edge-cases.test.mjs`](../tests/edge-cases.test.mjs) | Validation boundaries, repeated init, mention disambiguation, stdio framing and daemon recovery. |
-| [`tests/agent-collaboration.test.mjs`](../tests/agent-collaboration.test.mjs) | Two-hop collaboration, ten-tool stdio surface and native hooks. |
+| [`tests/agent-collaboration.test.mjs`](../tests/agent-collaboration.test.mjs) | Two-hop collaboration, ten-tool stdio surface and native hooks. Shares fixed demo paths with the core disk case. |
 | [`tests/auth.test.mjs`](../tests/auth.test.mjs) | Shared passcode gate, cookie/bearer access and cloud-mode repo boundary. |
 | [`tests/replay-fallback.test.mjs`](../tests/replay-fallback.test.mjs) | Missing-fixture deterministic fallback and exact cached handoff after restart. |
 
@@ -113,7 +115,7 @@ Start with the [architecture diagrams](ARCHITECTURE.md) for the runtime flows. T
 | [`DEMO_SCRIPT.md`](../DEMO_SCRIPT.md) | Suggested order and talking points for a recorded or live walkthrough. |
 | [`docs/SETUP.md`](SETUP.md) | From a fresh clone to sample data, two local pods and optional agent integrations. |
 | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) | Annotated diagrams for chat, peer delegation, rule sync, handoffs and graph rendering. |
-| [`docs/CODEBASE_GUIDE.md`](CODEBASE_GUIDE.md) | This source and configuration index. |
+| [`docs/CODEBASE_GUIDE.md`](CODEBASE_GUIDE.md) | This source and configuration index, including test fixtures. |
 | [`docs/REVIEWER_WALKTHROUGH.md`](REVIEWER_WALKTHROUGH.md) | How to present the problem, follow a request through the code and explain the verification. |
 | [`docs/TESTING_GUIDE.md`](TESTING_GUIDE.md) | Regression suite commands and checks. |
 
