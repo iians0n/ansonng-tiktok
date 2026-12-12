@@ -38,7 +38,8 @@ test("a fresh weather lab serves an empty workspace and copies only runnable exa
   const instructions = formatInstructions(lab);
   assert.match(instructions, new RegExp(lab.origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(instructions, /--no-agent-files/);
-  assert.match(instructions, /mcp-call/);
+  assert.match(instructions, /function mcp-call/);
+  assert.doesNotMatch(instructions, /alias baton=/);
   assert.match(instructions, /Optional app servers/);
   assert.doesNotMatch(instructions, /> server\.log/);
   assert.match(instructions, /Ctrl\+C/);
@@ -49,8 +50,9 @@ test("a fresh weather lab serves an empty workspace and copies only runnable exa
     block("Terminal 1 · service API"),
     block("Terminal 2 · browser app") + "\n" + ask,
   ];
+  const shell = process.platform === "darwin" ? "/bin/zsh" : "/bin/bash";
   for (const commands of terminals) {
-    const result = spawnSync("/bin/bash", ["-ec", "shopt -s expand_aliases\n" + commands], {
+    const result = spawnSync(shell, ["-ec", commands], {
       encoding: "utf8",
       timeout: 20_000,
       env: { HOME: lab.dir, PATH: process.env.PATH },

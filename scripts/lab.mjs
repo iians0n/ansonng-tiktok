@@ -83,8 +83,10 @@ export function formatInstructions(lab) {
   const mcp = join(root, "examples/call-tool.mjs");
   const common = [
     `export BATON_URL=${quote(lab.origin)}`,
-    `alias baton=${quote(`node ${quote(cli)}`)}`,
-    `alias mcp-call=${quote(`node ${quote(mcp)}`)}`,
+    // zsh may expand aliases before a pasted multi-line block runs. Functions
+    // also pin this checkout and its Node binary over a global installation.
+    `function baton { ${quote(process.execPath)} ${quote(cli)} "$@"; }`,
+    `function mcp-call { ${quote(process.execPath)} ${quote(mcp)} "$@"; }`,
   ].join("\n");
   const api = `${lab.kind}-api`;
   const web = `${lab.kind}-web`;

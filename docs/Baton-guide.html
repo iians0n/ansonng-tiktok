@@ -1472,7 +1472,7 @@ npm run lab -- weather
 <p>For the workshop, use <code>npm run lab -- amulet</code> instead. This uses the <a href="#src-scripts%2Flab.mjs">lab launcher</a> and the same <a href="#src-scripts%2Fworkspace.mjs">isolated server helper</a> as the tests. The ordinary <code>npm run demo</code> starts a pre-filled sample with repository registration disabled. The lab starts empty and accepts the temporary local folders.</p>
 <ol>
 <li>Leave the launcher running. Open the printed dashboard.</li>
-<li>Open two more terminals. Paste the launcher’s API instructions into one and web instructions into the other. Each must point at the same <code>BATON_URL</code> and a different folder. Use <code>tty</code> and <code>pwd</code> to check.</li>
+<li>Open two more terminals. Paste the launcher’s API instructions into one and web instructions into the other. Each must point at the same <code>BATON_URL</code> and a different folder. Use <code>tty</code> and <code>pwd</code> to check. The setup defines temporary <code>baton</code> and <code>mcp-call</code> shell functions for Bash or zsh. They use this checkout and the Node executable running the lab, even if you already have a global Baton CLI. Close these lab terminals when finished.</li>
 <li>The following lines are part of the printed setup. Run them once in the corresponding terminals. The owner and agent flags are labels for the walkthrough. Wait to send the optional question until you choose an exercise below.</li>
 </ol>
 <pre><code class="language-sh">baton init --plan --no-agent-files
@@ -5893,8 +5893,10 @@ export function formatInstructions(lab) {
   const mcp = join(root, &quot;examples/call-tool.mjs&quot;);
   const common = [
     `export BATON_URL=${quote(lab.origin)}`,
-    `alias baton=${quote(`node ${quote(cli)}`)}`,
-    `alias mcp-call=${quote(`node ${quote(mcp)}`)}`,
+    // zsh may expand aliases before a pasted multi-line block runs. Functions
+    // also pin this checkout and its Node binary over a global installation.
+    `function baton { ${quote(process.execPath)} ${quote(cli)} &quot;$@&quot;; }`,
+    `function mcp-call { ${quote(process.execPath)} ${quote(mcp)} &quot;$@&quot;; }`,
   ].join(&quot;\n&quot;);
   const api = `${lab.kind}-api`;
   const web = `${lab.kind}-web`;
@@ -24588,7 +24590,8 @@ test(&quot;a fresh weather lab serves an empty workspace and copies only runnabl
   const instructions = formatInstructions(lab);
   assert.match(instructions, new RegExp(lab.origin.replace(/[.*+?^${}()|[\]\\]/g, &quot;\\$&amp;&quot;)));
   assert.match(instructions, /--no-agent-files/);
-  assert.match(instructions, /mcp-call/);
+  assert.match(instructions, /function mcp-call/);
+  assert.doesNotMatch(instructions, /alias baton=/);
   assert.match(instructions, /Optional app servers/);
   assert.doesNotMatch(instructions, /&gt; server\.log/);
   assert.match(instructions, /Ctrl\+C/);
@@ -24599,8 +24602,9 @@ test(&quot;a fresh weather lab serves an empty workspace and copies only runnabl
     block(&quot;Terminal 1 · service API&quot;),
     block(&quot;Terminal 2 · browser app&quot;) + &quot;\n&quot; + ask,
   ];
+  const shell = process.platform === &quot;darwin&quot; ? &quot;/bin/zsh&quot; : &quot;/bin/bash&quot;;
   for (const commands of terminals) {
-    const result = spawnSync(&quot;/bin/bash&quot;, [&quot;-ec&quot;, &quot;shopt -s expand_aliases\n&quot; + commands], {
+    const result = spawnSync(shell, [&quot;-ec&quot;, commands], {
       encoding: &quot;utf8&quot;,
       timeout: 20_000,
       env: { HOME: lab.dir, PATH: process.env.PATH },

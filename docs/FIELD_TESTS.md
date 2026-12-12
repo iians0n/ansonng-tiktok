@@ -29,7 +29,7 @@ npm run lab -- weather
 For the workshop, use `npm run lab -- amulet` instead. This uses the [lab launcher](../scripts/lab.mjs) and the same [isolated server helper](../scripts/workspace.mjs) as the tests. The ordinary `npm run demo` starts a pre-filled sample with repository registration disabled. The lab starts empty and accepts the temporary local folders.
 
 1. Leave the launcher running. Open the printed dashboard.
-2. Open two more terminals. Paste the launcher’s API instructions into one and web instructions into the other. Each must point at the same `BATON_URL` and a different folder. Use `tty` and `pwd` to check.
+2. Open two more terminals. Paste the launcher’s API instructions into one and web instructions into the other. Each must point at the same `BATON_URL` and a different folder. Use `tty` and `pwd` to check. The setup defines temporary `baton` and `mcp-call` shell functions for Bash or zsh. They use this checkout and the Node executable running the lab, even if you already have a global Baton CLI. Close these lab terminals when finished.
 3. The following lines are part of the printed setup. Run them once in the corresponding terminals. The owner and agent flags are labels for the walkthrough. Wait to send the optional question until you choose an exercise below.
 
 ```sh
