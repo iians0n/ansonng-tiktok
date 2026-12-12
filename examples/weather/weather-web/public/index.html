@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#f3f4ed" />
+    <title>Weather — Fieldnotes</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="rail">
+        <a class="brand" href="/"
+          ><span class="brandmark">✳</span><span>fieldnotes<small>WEATHER, SLOWLY</small></span></a
+        >
+        <div class="rail-label">YOUR PLACES <span aria-hidden="true">✳</span></div>
+        <nav id="cities" aria-label="Choose a city"></nav>
+        <div class="rail-foot">
+          <div class="avatar">F</div>
+          <span>Field guide<small>Personal edition</small></span
+          ><span class="dots">···</span>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <span class="eyebrow" id="region">PACIFIC NORTHWEST · 47.61° N</span>
+            <h1 id="place">Seattle</h1>
+            <p id="date">Local forecast · Sample data</p>
+          </div>
+          <div class="actions">
+            <button id="refresh" title="Refresh" aria-label="Refresh forecast">↻</button>
+            <div class="toggle" aria-label="Temperature unit">
+              <button data-unit="C" aria-pressed="true" class="selected">°C</button
+              ><button data-unit="F" aria-pressed="false">°F</button>
+            </div>
+          </div>
+        </header>
+        <p id="error" role="alert" hidden></p>
+        <section class="hero">
+          <div class="hero-text">
+            <span class="eyebrow">RIGHT NOW · <span id="updated">10:42</span></span>
+            <h2 id="temp">14°</h2>
+            <div class="condition" id="condition">Light rain</div>
+            <p>Feels like <b id="feels">13°</b> · H <b id="high">16°</b> / L <b id="low">11°</b></p>
+          </div>
+          <div class="sky" id="sky">
+            <div class="sun"></div>
+            <div class="cloud one"></div>
+            <div class="cloud two"></div>
+            <div class="hill h1"></div>
+            <div class="hill h2"></div>
+            <span class="sky-note" id="sky-note">A fresh start<br />in the clouds</span>
+          </div>
+          <div class="hero-note">✦ &nbsp;The day is yours to wander.</div>
+        </section>
+        <section class="section">
+          <div class="section-head">
+            <div>
+              <span class="eyebrow">THE HOURS AHEAD</span>
+              <h3>Today, by the hour</h3>
+            </div>
+            <span class="muted">Local time</span>
+          </div>
+          <div id="hours" class="hours"></div>
+        </section>
+        <section class="bottom-grid">
+          <div class="section week">
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">AHEAD OF US</span>
+                <h3>Seven day outlook</h3>
+              </div>
+              <span class="muted">High / Low</span>
+            </div>
+            <div id="days"></div>
+          </div>
+          <div class="section details">
+            <span class="eyebrow">SMALL DETAILS</span>
+            <h3>Outside, in context</h3>
+            <div class="detail"><span>◌ &nbsp;Humidity</span><b id="humidity">78%</b></div>
+            <div class="detail"><span>↗ &nbsp;Wind</span><b id="wind">12 km/h</b></div>
+            <div class="detail"><span>☼ &nbsp;UV index</span><b id="uv">2 · Low</b></div>
+            <div class="detail"><span>☾ &nbsp;Daylight</span><b id="light">sunset</b></div>
+            <p class="tip">Good light for a slow walk. Keep a layer handy.</p>
+          </div>
+        </section>
+        <footer>Made for looking up. &nbsp;·&nbsp; Illustrative sample forecast.</footer>
+      </main>
+    </div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

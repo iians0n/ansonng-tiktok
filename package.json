@@ -23,8 +23,11 @@
     "baton": "node ./cli/baton.mjs",
     "mcp": "node ./cli/baton-mcp.mjs",
     "demo:setup": "npm run demo",
+    "lab": "npm run build && node scripts/lab.mjs",
     "demo": "npm run build && node scripts/demo.mjs",
-    "test:browser": "node --test tests/browser.e2e.mjs",
+    "test:browser": "node --test tests/browser.e2e.mjs tests/examples.e2e.mjs",
+    "test:example-units": "node --test examples/weather/weather-api/test/api.test.mjs examples/weather/weather-web/test/unit-conversion.test.mjs examples/amulet/amulet-api/test/craft.test.mjs examples/amulet/amulet-web/src/craft-request.test.mjs examples/amulet/amulet-web/test/workshop.test.mjs",
+    "test:examples": "npm run test:example-units && node --test tests/examples.e2e.mjs",
     "test:docs": "node --test tests/documentation.test.mjs"
   },
   "dependencies": {

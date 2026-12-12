@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f1ec" />
+    <title>The Little Amulet Workshop</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <a class="brand" href="/" aria-label="The Little Amulet Workshop home"
+        ><span>✳</span> little things, made with meaning</a
+      ><span class="availability"><i></i> A quiet corner of the internet</span>
+    </header>
+    <main class="layout">
+      <section class="intro">
+        <p class="eyebrow">THE KEEPSAKE STUDIO · EST. TODAY</p>
+        <h1>Make a small thing<br />to carry with you.</h1>
+        <p class="lede">
+          Choose a stone, give it a name, and see what kind of meaning it might hold. Each piece is
+          imagined from a little library of materials and ideas.
+        </p>
+        <div class="studio-note">
+          <span>✷</span>
+          <div>
+            <strong>A gentle reminder</strong>
+            <p>
+              This tiny workshop is made for exploration. Your amulet is a story, not a promise.
+            </p>
+          </div>
+        </div>
+        <div class="orb orb-one">☾</div>
+        <div class="orb orb-two">✳</div>
+      </section>
+      <section class="workbench">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">YOUR WORKBENCH</p>
+            <h2>Start with an intention</h2>
+          </div>
+          <span class="counter">01 <i>/</i> 03</span>
+        </div>
+        <form id="craft-form">
+          <label class="field-label" for="amulet-name">Give your piece a name</label>
+          <input
+            id="amulet-name"
+            name="name"
+            maxlength="32"
+            placeholder="North Star"
+            value="North Star"
+            required
+            autocomplete="off"
+          />
+          <fieldset>
+            <legend>Choose a design</legend>
+            <div id="designs" class="choice-grid"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Choose a stone</legend>
+            <div id="materials" class="stone-grid"></div>
+          </fieldset>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+          <button id="craft" class="craft-button" type="submit">
+            <span>Make this amulet</span><span aria-hidden="true">↗</span>
+          </button>
+        </form>
+      </section>
+      <section id="result" class="result" aria-live="polite">
+        <div class="result-top">
+          <p class="eyebrow">A KEEPSAKE, JUST FOR YOU</p>
+          <span class="stamp">ONE OF A KIND</span>
+        </div>
+        <div class="empty">
+          <div class="empty-orb">✧</div>
+          <h2>Your story will appear here.</h2>
+          <p>Pick the pieces that feel like you. There is no wrong combination.</p>
+        </div>
+        <article id="amulet-card" class="amulet-card" hidden>
+          <div id="amulet-symbol" class="amulet-symbol">✦</div>
+          <p id="amulet-material" class="eyebrow"></p>
+          <h2 id="amulet-title"></h2>
+          <p id="amulet-kind" class="kind"></p>
+          <div class="result-divider"></div>
+          <p class="power-label">ITS LITTLE POWER</p>
+          <p class="power"></p>
+          <p class="recommendation"></p>
+          <span id="rarity" class="rarity"></span>
+        </article>
+        <p class="footnote">A mock app with fixed, offline sample data.</p>
+      </section>
+    </main>
+    <footer>MADE SLOWLY &nbsp; · &nbsp; A LITTLE SOMETHING FROM THE WORKSHOP</footer>
+  </body>
+</html>
