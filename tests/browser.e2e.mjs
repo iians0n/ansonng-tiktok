@@ -74,6 +74,29 @@ test('A reviewer can verify the sample, answer it once and download the updated 
   }
   await page.unroute('**/api/spaces/messages');
   await page.setViewportSize({width:1280, height:900});
+  // Lose the acknowledgement *after* SQLite has saved the note. A retry must
+  // preserve its request ID and must not leave a second message in the space.
+  const lost = 'Saved before the simulated connection loss';
+  const endpoint = app.origin + '/api/spaces/messages';
+  await page.route(endpoint, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const saved = await route.fetch();
+    assert.ok(saved.ok());
+    await route.fulfill({status:503,json:{error:'Lost response after save'}});
+  });
+  await input.fill(lost);
+  await input.press('Enter');
+  await page.getByText(/Lost response after save/).first().waitFor();
+  assert.equal(await input.inputValue(), lost);
+  const copies = async () => (await (await fetch(endpoint)).json()).messages.filter(m => m.body === lost);
+  assert.equal((await copies()).length, 1);
+  await page.unroute(endpoint);
+  const retry = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST');
+  await input.press('Enter');
+  assert.ok((await retry).ok());
+  await page.waitForFunction(() => document.querySelector('textarea')?.value === '');
+  assert.equal((await copies()).length, 1);
+
   await input.fill('@auth-service delegate the tenant_region validation check to @sync-engine');
   const agent = page.waitForResponse(r => r.url().endsWith('/api/spaces/agent-respond'));
   await input.press('Enter');

@@ -85,6 +85,9 @@ test("same-named repositories get distinct IDs and repeated onboarding of one pa
   try {
     const initial = runOnboard(first);
     assert.equal(initial.status, 0, `${initial.stdout}\n${initial.stderr}`);
+    assert.match(initial.stdout, /Agent configuration skipped/);
+    assert.doesNotMatch(initial.stdout, /MCP Wired|zero more CLI commands|Agent Files Installed/i);
+    assert.equal(fs.existsSync(path.join(first, ".mcp.json")), false);
     const firstState = JSON.parse(fs.readFileSync(path.join(first, ".baton", "state.json"), "utf8"));
     assert.equal(Object.hasOwn(firstState, "authToken"), false);
     assert.doesNotMatch(JSON.stringify(firstState), new RegExp(testToken));
@@ -109,6 +112,65 @@ test("same-named repositories get distinct IDs and repeated onboarding of one pa
     assert.equal(new Set(matching.map((node) => node.id)).size, 2);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("connect honors the agent-file preference through rule updates and re-registration", async () => {
+  const first = fixture();
+  try {
+    const initial = runOnboard(first);
+    assert.equal(initial.status, 0, initial.stderr);
+    const addedRule = await fetch(`${workspace.origin}/api/admin/rules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${testToken}` },
+      body: JSON.stringify({ action: "add", rule: "Keep agent configuration disabled during routine bridge sync.", severity: "hard" }),
+    });
+    assert.equal(addedRule.status, 200);
+    const bridge = spawnSync(process.execPath, [cli, "connect", first, "--once"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, BATON_URL: workspace.origin, BATON_TOKEN: testToken },
+    });
+    assert.equal(bridge.status, 0, `${bridge.stdout}\n${bridge.stderr}`);
+    assert.match(bridge.stdout, /Local Replay Reply/);
+    assert.doesNotMatch(bridge.stdout, /Live Local Disk Code Scan/);
+    assert.equal(fs.existsSync(path.join(first, ".mcp.json")), false, "plain connect must retain no-agent-files choice");
+    assert.equal(fs.existsSync(path.join(first, "AGENTS.md")), false, "rule sync must not add agent instruction files");
+    const syncedState = JSON.parse(fs.readFileSync(path.join(first, ".baton", "state.json"), "utf8"));
+    assert.equal(syncedState.syncAgentFiles, false);
+    assert.match(fs.readFileSync(path.join(first, ".baton", "SKILL.md"), "utf8"), /Keep agent configuration disabled/);
+
+    fs.writeFileSync(path.join(first, ".baton", "state.json"), JSON.stringify({ ...syncedState, nodeId: "missing-after-reset" }));
+    const restored = spawnSync(process.execPath, [cli, "connect", first, "--once"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, BATON_URL: workspace.origin, BATON_TOKEN: testToken },
+    });
+    assert.equal(restored.status, 0, `${restored.stdout}\n${restored.stderr}`);
+    assert.match(restored.stdout, /re-registering via/);
+    assert.equal(fs.existsSync(path.join(first, ".mcp.json")), false, "re-registration must retain no-agent-files choice");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(first, ".baton", "state.json"), "utf8")).syncAgentFiles, false);
+
+    const optedIn = spawnSync(process.execPath, [cli, "init", first, "--url", workspace.origin, "--mode", "replay", "--agent", "Codex"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, BATON_URL: workspace.origin, BATON_TOKEN: testToken },
+    });
+    assert.equal(optedIn.status, 0, `${optedIn.stdout}\n${optedIn.stderr}`);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(first, ".baton", "state.json"), "utf8")).syncAgentFiles, true);
+    assert.equal(fs.existsSync(path.join(first, ".mcp.json")), true, "explicit init opts into agent config installation");
+
+    // The explicit flag must still override an earlier opt-in.
+    const statePath = path.join(first, ".baton", "state.json");
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    fs.writeFileSync(statePath, JSON.stringify({ ...state, contextVersion: 0 }));
+    fs.unlinkSync(path.join(first, ".mcp.json"));
+    const skipped = spawnSync(process.execPath, [cli, "connect", first, "--once", "--no-agent-files"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, BATON_URL: workspace.origin, BATON_TOKEN: testToken },
+    });
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.equal(fs.existsSync(path.join(first, ".mcp.json")), false);
+    assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).syncAgentFiles, false);
+  } finally {
+    fs.rmSync(first, { recursive: true, force: true });
   }
 });
 

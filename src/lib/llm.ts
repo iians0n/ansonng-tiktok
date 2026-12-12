@@ -368,10 +368,10 @@ function formatAgentSystemPromptMarkdown(
 ): string {
   const sections: string[] = [
     `# BATON AGENT HANDOFF PAYLOAD — ${node.name.toUpperCase()}`,
-    `> PM Rules: \`v${globalContext.contextVersion}\` | Pod: ${node.humanOwner} + ${node.activeAgent} | MCP Tool Loop Enabled`,
+    `> PM Rules: \`v${globalContext.contextVersion}\` | Pod: ${node.humanOwner} + ${node.activeAgent}`,
     ``,
-    `## 1. AUTONOMOUS MCP PROTOCOL (DO THIS AUTOMATICALLY)`,
-    `- Call \`baton_sync_context({ nodeId: "${node.id}" })\` first to pull latest PM rules and peer messages.`,
+    `## 1. SYNC BEFORE STARTING`,
+    `- If an MCP client is configured, call \`baton_sync_context({ nodeId: "${node.id}" })\` to pull current rules and messages. Otherwise check Context & Handoff in the dashboard.`,
     `- Need info from another team's service? Call \`baton_ask_peer\` instead of guessing.`,
     `- Made a decision or changed a contract? Call \`baton_publish_update\` so every parallel pod updates live.`,
     ``,
@@ -804,7 +804,7 @@ export async function compileHandoffPackage(
     forbiddenApproaches: node.ruledOut.map(
       (r) => `${r.approach} — ${r.reasonRejected}`
     ),
-    nextActionTask: `Call \`baton_sync_context({ nodeId: "${node.id}" })\` via MCP first, then execute: ${immediateNextStep}`,
+    nextActionTask: immediateNextStep,
   };
 
   return {

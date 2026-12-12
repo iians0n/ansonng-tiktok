@@ -808,6 +808,7 @@ function installLocalSkillAndMcp(
     status: node.status,
     ackedContextVersion: node.ackedContextVersion,
     contextVersion: globalContext.contextVersion,
+    syncAgentFiles,
     syncedAt: new Date().toISOString(),
   };
   writeJsonAtomically(path.join(batonDir, "state.json"), stateData);
@@ -1252,7 +1253,7 @@ async function runInit(opts) {
 
   const payloadBytes = Buffer.byteLength(JSON.stringify(snapshot), "utf8");
   console.log(
-    `${ANSI.bold}${ANSI.cyan}⚡ Baton Init${ANSI.reset} ${ANSI.dim}— Zero-Friction Autonomous MCP Setup${ANSI.reset}`
+    `${ANSI.bold}${ANSI.cyan}⚡ Baton Init${ANSI.reset} ${ANSI.dim}— ${opts.noAgentFiles ? "Workspace Context Setup" : "Autonomous MCP Setup"}${ANSI.reset}`
   );
   console.log(
     `   ${ANSI.gray}Repository:${ANSI.reset}  ${ANSI.white}${repoName}${ANSI.reset} (${ANSI.dim}${targetDir}${ANSI.reset})`
@@ -1286,7 +1287,7 @@ async function runInit(opts) {
 
   console.log("");
   console.log(
-    `${ANSI.bold}${ANSI.green}✓ Pod Registered & Autonomous MCP Wired!${ANSI.reset} ${ANSI.dim}(${data.traceLabel || data.executionMode})${ANSI.reset}`
+    `${ANSI.bold}${ANSI.green}✓ Pod Registered${opts.noAgentFiles ? "" : " & Agent Files Installed"}${ANSI.reset} ${ANSI.dim}(${data.traceLabel || data.executionMode})${ANSI.reset}`
   );
   console.log(
     `   ${ANSI.gray}Pod Node ID:${ANSI.reset} ${ANSI.cyan}${data.node.id}${ANSI.reset}  ${ANSI.gray}PM Rules:${ANSI.reset} v${liveContext.globalContext.contextVersion}`
@@ -1299,15 +1300,13 @@ async function runInit(opts) {
     `   ${ANSI.gray}Dashboard:${ANSI.reset}   ${ANSI.cyan}${serverUrl}/dashboard?node=${encodeURIComponent(data.node.id)}${ANSI.reset}`
   );
   console.log("");
-  console.log(
-    `${ANSI.bold}You are done — zero more CLI commands required!${ANSI.reset}`
-  );
-  console.log(
-    `${ANSI.dim}Open Claude Code, Cursor, Codex, or Antigravity in this repo. Your agent now has the Baton MCP server + autonomous skill and will automatically sync PM rules, talk to parallel peer pods, and update the Brain in real time.${ANSI.reset}`
-  );
-  console.log(
-    `${ANSI.dim}Tip: Run \`baton connect .\` (or \`baton connect . --live-cli\`) to keep this repo live-synced and auto-reply to @mentions in Baton Spaces.${ANSI.reset}\n`
-  );
+  if (opts.noAgentFiles) {
+    console.log("Agent configuration skipped (--no-agent-files).");
+    console.log("Run `baton status` to check the inbox or `baton connect --once` to sync.\n");
+  } else {
+    console.log("Open this folder in a supported coding client and confirm the Baton MCP server is enabled.");
+    console.log("Run `baton connect` to sync rules and process inbox messages from this terminal.\n");
+  }
   return { node: data.node, serverUrl, targetDir };
 }
 
@@ -1334,12 +1333,17 @@ async function runConnect(opts) {
     process.exit(1);
   }
 
+  // Respect the workspace's original onboarding choice when a bridge cycle
+  // refreshes files after rule changes or re-registers a reset pod.
+  const syncAgentFiles = !opts.noAgentFiles && localState?.syncAgentFiles !== false;
+  const connectInitOptions = { ...opts, noAgentFiles: !syncAgentFiles };
+
   // Step 1: Ensure repo is initialized & registered on the target Baton server
   if (!localState || !localState.nodeId) {
     console.log(
       `${ANSI.dim}No .baton/state.json found — running one-time \`baton init\` first...${ANSI.reset}\n`
     );
-    const initResult = await runInit(opts);
+    const initResult = await runInit(connectInitOptions);
     if (initResult?.node?.id) {
       nodeId = initResult.node.id;
       localState = readLocalState(targetDir);
@@ -1358,7 +1362,7 @@ async function runConnect(opts) {
         console.log(
           `${ANSI.amber}↻ Pod '${nodeId}' not yet on ${serverUrl} — re-registering via \`baton init\`...${ANSI.reset}\n`
         );
-        const initResult = await runInit(opts);
+        const initResult = await runInit(connectInitOptions);
         if (initResult?.node?.id) {
           nodeId = initResult.node.id;
           localState = readLocalState(targetDir);
@@ -1391,7 +1395,7 @@ async function runConnect(opts) {
     `   ${ANSI.gray}Runner Mode:${ANSI.reset}  ${
       opts.liveCli
         ? `${ANSI.green}Real Local CLI (claude / codex / gemini)${ANSI.reset}`
-        : `${ANSI.cyan}Live Local Disk Code Scan + Configured LLM${ANSI.reset}`
+        : `${ANSI.cyan}${opts.mode === "live" ? "Live Provider / Disk Reply" : "Local Replay Reply"}${ANSI.reset}`
     }`
   );
   if (!opts.once) {
@@ -1416,7 +1420,7 @@ async function runConnect(opts) {
         globalContext: syncRes.globalContext,
         localContextMarkdown: syncRes.localContextMarkdown,
         serverUrl,
-        syncAgentFiles: !opts.noAgentFiles,
+        syncAgentFiles,
       });
       lastSyncedRuleVersion = latestVersion;
       console.log(

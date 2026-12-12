@@ -42,6 +42,9 @@ test('Control • both formats start with the open Telemetry question', async ()
   assert.match(pkg.humanBrief.immediateNextStep, /integer .revisionNum/);
   assert.match(pkg.agentPayload.systemPromptMarkdown, /doc-publisher\.ts/);
   assert.match(pkg.agentPayload.nextActionTask, /integer .revisionNum/);
+  assert.doesNotMatch(pkg.agentPayload.systemPromptMarkdown, /MCP Tool Loop Enabled/);
+  assert.match(pkg.agentPayload.systemPromptMarkdown, /If an MCP client is configured/);
+  assert.equal(pkg.agentPayload.nextActionTask, pkg.humanBrief.immediateNextStep);
 });
 
 test('Control • a reply to the exact question reaches the agent payload', async () => {
