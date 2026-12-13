@@ -13,7 +13,8 @@ import { createMemberJoin } from "../src/lib/member-join.mjs";
 // checkout, provider keys, workspace passcode or existing member session.
 function pasteInTerminal(command, dir, input) {
   return new Promise((resolve) => {
-    const child = execFile("/bin/bash", ["-c", command], {
+    const shell = process.platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+    const child = execFile(shell, ["-c", command], {
       cwd: dir,
       env: { HOME: dir, PATH: dirname(process.execPath) + ":/usr/bin:/bin" },
       timeout: 15_000,
@@ -86,7 +87,7 @@ test("An operator copies a one-use command and a teammate chats from an empty fo
   assert.equal(joined.code, 0);
   assert.ok(joined.stdout.includes("Connected as Kai (Export)."));
   assert.ok(joined.stdout.includes("Reviewer: " + ownerNote));
-  assert.match(joined.stdout, /Baton: .*saved/i);
+  assert.match(joined.stdout, /Baton \(built-in reply\): .*saved/i);
   assert.ok(![passcode, invite, "bts_"].some((secret) => (joined.stdout + joined.stderr).includes(secret)));
   const shared = operator.getByRole("article").filter({ hasText: memberNote });
   await shared.getByText("Kai", { exact: true }).waitFor();

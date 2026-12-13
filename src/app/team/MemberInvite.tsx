@@ -5,7 +5,7 @@ import { createMemberJoin } from "@/lib/member-join.mjs";
 import InviteFields from "./InviteFields";
 import styles from "./team.module.css";
 
-type IssuedInvite = { invite: string; expiresAt: string; url: string; command: string };
+type IssuedInvite = { invite: string; expiresAt: string; url: string; command: string; name: string; team: string };
 
 async function manageInvite(body: { action: "invite"; name: string; team: string } | { action: "revoke"; invite: string }) {
   const response = await fetch("/api/member", {
@@ -39,7 +39,7 @@ export default function MemberInvite({ open }: { open: boolean }) {
     try {
       const result = await manageInvite({ action: "invite", name: name.trim(), team: team.trim() });
       const { command, url } = createMemberJoin(window.location.origin, result.invite);
-      setIssued({ invite: result.invite, expiresAt: result.expiresAt, command, url });
+      setIssued({ invite: result.invite, expiresAt: result.expiresAt, command, url, name: name.trim(), team: team.trim() });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the invite.");
     } finally {
@@ -74,10 +74,10 @@ export default function MemberInvite({ open }: { open: boolean }) {
     <section className={styles.invitePanel} aria-label="Member invites">
       {issued ? (
         <>
-          <h2>Invite for {name.trim()} · {team.trim()}</h2>
+          <h2>Invite for {issued.name} · {issued.team}</h2>
           <p>Share one of these privately with this teammate. Either option grants the same single use, until{" "}
             <time dateTime={issued.expiresAt}>{new Date(issued.expiresAt).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}</time>{" "}
-            on your clock. The member can read and post team chat.</p>
+            on your clock. The member can read and post team chat and review their own proposed work.</p>
           <InviteFields key={issued.invite} command={issued.command} url={issued.url} />
           <div className={styles.inviteActions}>
             <button type="button" disabled={busy} className={styles.primaryButton} onClick={() => {
@@ -90,8 +90,8 @@ export default function MemberInvite({ open }: { open: boolean }) {
         <>
           <h2>Invite a teammate</h2>
           <form className={styles.inviteForm} onSubmit={create}>
-            <label>Member name<input autoComplete="off" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></label>
-            <label>Pod or team<input autoComplete="off" required maxLength={80} value={team} onChange={(e) => setTeam(e.target.value)} /></label>
+            <label>Member name<input autoComplete="off" disabled={busy} required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <label>Pod or team<input autoComplete="off" disabled={busy} required maxLength={80} value={team} onChange={(e) => setTeam(e.target.value)} /></label>
             <button className={styles.primaryButton} disabled={busy || !name.trim() || !team.trim()}>Create invite</button>
           </form>
           <details>

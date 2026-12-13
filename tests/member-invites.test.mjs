@@ -38,7 +38,7 @@ describe("Protected team member invitations", () => {
     return request({ action: "revoke", invite }, operator);
   }
 
-  test("An invite binds a single session to the named teammate and shares only chat", async () => {
+  test("An invite binds a single session to the named teammate for scoped chat", async () => {
     const { invite } = await issue("Rin");
     assert.match(invite, /^bti_[A-Za-z0-9_-]{43}$/);
     const { session, name, team } = await ok(await redeem(invite));
@@ -74,7 +74,7 @@ describe("Protected team member invitations", () => {
     assert.ok(![operator, session, invite].some((secret) => memberOutput.includes(secret)));
   });
 
-  test("Minting requires a protected workspace operator; a member stays in the chat boundary", async (t) => {
+  test("Minting requires a protected workspace operator; a member cannot use operator routes", async (t) => {
     const body = { action: "invite", name: "Ari", team: "QA" };
     assert.equal((await request(body)).status, 401);
     const { invite } = await issue("Ari", "QA");

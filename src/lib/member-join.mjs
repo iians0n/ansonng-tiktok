@@ -23,14 +23,14 @@ try {
   if (!session) throw Error("The room did not return a member session.");
   console.log("Connected as " + clean(joined.name) + " (" + clean(joined.team) + ").");
   console.log("Type a message, /read for room chat, /plan for your proposals, or /quit.");
-  const lines = createInterface({input:process.stdin, output:process.stdout, prompt:"You> "});
+  const lines = createInterface({input:process.stdin, terminal:false});
   const updates = new AbortController();
   const stop = () => { updates.abort(); lines.close(); };
   lines.on("SIGINT", stop);
   process.once("SIGINT", stop);
   let listed = [], watching = false;
   const seen = new Map();
-  const prompt = () => { if (lines.terminal) lines.prompt(); };
+  const prompt = () => { if (process.stdin.isTTY) process.stdout.write("You> "); };
   async function watchPlan() {
     if (watching || updates.signal.aborted) return;
     watching = true;
