@@ -22,6 +22,8 @@ The second URL opens a [dashboard with five example services](#run-the-sample). 
 
 **Where the message goes.** The terminal posts the author and text to the local server at `/api/team`. The server saves the note and its rule-based reply together in a SQLite file for this run. Switching roles reads the room back from the server. The browser’s `/team` page checks that same room for updates. A coding assistant can connect to the server through MCP. Live model calls require separate configuration in a persistent workspace. [Team guide](docs/TEAM.md) · [60–90-second talk track](DEMO_SCRIPT.md#terminal-chat-walkthrough)
 
+The printed **Plan rehearsal** link lets you try the next step: draft a plan, edit it, and ask each pod to accept or send its work back. The rehearsal uses the seeded dashboard sample, separate from your terminal chat. [Try the approval flow](docs/SHARED_PLAN.md)
+
 ## Connect to a running workspace
 
 The hosted workspace requires a passcode from its owner. [Open live team chat](https://baton.iians0n.dev/team) · [Connect MCP](https://baton.iians0n.dev/team?connect=1) · [Live dashboard](https://baton.iians0n.dev/dashboard)

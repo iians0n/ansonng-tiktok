@@ -70,10 +70,11 @@ try {
   const dashboardOnly = args.includes('--dashboard');
   // The protected seeded sample rejects team joins. Use the ordinary team API
   // in a separate empty workspace and serve both rooms from the same build.
-  const mode = dashboardOnly ? { BATON_DEMO_MODE: '1' } : { BATON_CLOUD_MODE: '1' };
+  const rehearsal = { BATON_DEMO_MODE: '1', BATON_PLAN_DEMO: '1' };
+  const mode = dashboardOnly ? rehearsal : { BATON_CLOUD_MODE: '1' };
   workspace = await startWorkspace(mode, { prepareBuild, signal: shutdown.signal });
   if (!dashboardOnly) {
-    sample = await startWorkspace({ BATON_DEMO_MODE: '1' }, { buildDir: join(workspace.dir, '.next'), signal: shutdown.signal });
+    sample = await startWorkspace(rehearsal, { buildDir: join(workspace.dir, '.next'), signal: shutdown.signal });
   }
   const dashboard = sample || workspace;
   const state = await fetch(dashboard.origin + '/api/state', { signal: shutdown.signal });
@@ -81,6 +82,7 @@ try {
   console.log('\nBaton sample workspace');
   if (!dashboardOnly) console.log('Team chat: ' + workspace.origin + '/team');
   console.log('Seeded service dashboard (separate sample): ' + dashboard.origin + '/dashboard?node=sync-engine');
+  console.log('Plan rehearsal (same seeded sample): ' + dashboard.origin + '/dashboard/plan');
   console.log('Press Ctrl+C to stop and discard temporary demo data.\n');
   if (dashboardOnly) {
     await Promise.race([once(shutdown.signal, 'abort'), once(workspace.child, 'exit')]);
