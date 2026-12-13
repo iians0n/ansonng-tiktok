@@ -14,9 +14,11 @@ import {
   Radio,
   Send,
   Users,
+  UserPlus,
   X,
 } from "lucide-react";
 import { BatonLogoMark } from "@/components/chat/AgentAvatar";
+import MemberInvite from "./MemberInvite";
 import styles from "./team.module.css";
 
 type Member = { id: string; name: string; owner: string; task: string };
@@ -34,6 +36,7 @@ type Snapshot = {
   projectName: string;
   mode: "live" | "replay";
   liveAvailable?: boolean;
+  invitesAvailable?: boolean;
   members: Member[];
   messages: Message[];
   updates: Update[];
@@ -60,6 +63,7 @@ export default function TeamPage() {
   const [connectionError, setConnectionError] = useState("");
   const [notice, setNotice] = useState("");
   const [joinOpen, setJoinOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [mode, setMode] = useState<"replay" | "live">("replay");
   const [copied, setCopied] = useState("");
@@ -306,11 +310,28 @@ export default function TeamPage() {
               <h1>Team chat</h1>
               <p>Ask what changed or leave a note for the next person.</p>
             </div>
-            <button className={styles.joinButton} onClick={() => setJoinOpen((v) => !v)}>
-              <Users size={15} />
-              {joinOpen ? "Close join form" : "Join this team"}
-            </button>
+            <div className={styles.peopleActions}>
+              {snapshot.invitesAvailable && (
+                <button
+                  className={styles.addMemberButton}
+                  aria-expanded={inviteOpen}
+                  onClick={() => { setInviteOpen(!inviteOpen); setJoinOpen(false); }}
+                >
+                  <UserPlus size={15} />
+                  Add member
+                </button>
+              )}
+              <button
+                className={styles.joinButton}
+                aria-expanded={joinOpen}
+                onClick={() => { setJoinOpen(!joinOpen); setInviteOpen(false); }}
+              >
+                <Users size={15} />
+                {joinOpen ? "Close join form" : "Join this team"}
+              </button>
+            </div>
           </div>
+          {snapshot.invitesAvailable && <MemberInvite open={inviteOpen} />}
           {joinOpen && (
             <form className={styles.joinCard} onSubmit={join}>
               <div>
@@ -519,7 +540,7 @@ export default function TeamPage() {
             ) : (
               <div className={styles.sideEmpty}>
                 No teammates have joined yet.
-                <button onClick={() => setJoinOpen(true)}>
+                <button onClick={() => { setJoinOpen(true); setInviteOpen(false); }}>
                   Add your name <ArrowUpRight size={12} />
                 </button>
               </div>

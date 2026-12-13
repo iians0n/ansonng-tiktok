@@ -28,6 +28,8 @@ The printed **Plan rehearsal** link lets you try the next step: draft a plan, ed
 
 The hosted workspace requires a passcode from its owner. [Open live team chat](https://baton.iians0n.dev/team) · [Connect MCP](https://baton.iians0n.dev/team?connect=1) · [Live dashboard](https://baton.iians0n.dev/dashboard)
 
+On a server running the **Add member** feature, someone already signed into the protected workspace can enter a teammate’s name and pod and copy their individual join link or terminal command. A teammate needs a browser or Node 22 and a compatible shell. They can read and post team messages under the invited name. [Member invitations](docs/TEAM.md#invite-a-teammate-to-chat)
+
 **Using a hosted model.** When a persistent server such as Railway has a supported provider configured, its team chat shows a **Live replies** checkbox. Turning it on sends your question and recent team context to that provider through the server. The credential stays on the server. The reply shows whether the model answered or Baton used its local fallback. The disposable terminal demo always uses the local reply.
 
 1. Open [team chat](https://baton.iians0n.dev/team). You can start chatting here.

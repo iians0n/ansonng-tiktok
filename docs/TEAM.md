@@ -2,6 +2,15 @@
 
 Open [live team chat](https://baton.iians0n.dev/team) with your workspace passcode, or use the **/team** page on your own server. You can read the conversation immediately. Choose **Connect MCP** to bring it into your usual assistant. The person hosting Baton handles the server setup once.
 
+## Invite a teammate to chat
+
+1. In a protected workspace, open **Team → Add member**. Enter the name and pod for the incoming teammate. Anyone with the workspace passcode can issue an invitation.
+2. Copy the private join link or the terminal command and give it to that person. Both carry the same single-use invitation. The link expires in 15 minutes. The plain `/join` address alone grants no access.
+3. The teammate can open the link and choose to join, or paste the command into a terminal with Node 22. The terminal uses Node’s built-in HTTPS client and readline. It requires no checkout, package install, model key or workspace passcode.
+4. The server checks the invitation, records who joined and returns a chat session bound to their supplied name and pod. That session can read team chat and post as the invited member for up to eight hours. Operators can revoke an invitation, including after redemption, to end the linked session early.
+
+The terminal and browser keep the member session in memory. Restarting the terminal or reloading the member tab requires a new invitation. Treat the copied command and link as private until used or revoked. Each person gets their own invitation. The broader shared-passcode MCP connection below remains available for trusted workspace operators.
+
 ## First minute
 
 1. Copy the URL shown in [Connect MCP](https://baton.iians0n.dev/team?connect=1). The hosted workspace uses `https://baton.iians0n.dev/api/mcp`.

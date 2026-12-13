@@ -12,6 +12,8 @@ When `BATON_ACCESS_TOKEN` is configured, use the browser session or an `Authoriz
 
 | Method and path | Scope and payload | Success | Common errors |
 | --- | --- | --- | --- |
+| `GET /api/member` | Read team chat using the invited member’s Bearer session. | Member name, team and recent shared messages. | Unavailable, expired or revoked membership. |
+| `POST /api/member` | Operator actions `invite` (name and team) and `revoke` (invite). `redeem` exchanges a single-use invite for a member session. `chat` posts a message as the authenticated member, with a stable request ID for retries. | An invite, session, revocation acknowledgement or saved message receipt, according to the action. | Invalid request, unauthorized operator/member, expired or consumed invite. |
 | `GET /api/health` | Public liveness probe. No body. | `200 { ok, service, timestamp }` | — |
 | `GET /api/state` | Full workspace snapshot for the dashboard. Supports conditional requests using the returned ETag. | `200` state object; `304` when `If-None-Match` matches. | `500` read failure. |
 | `GET /api/spaces` | List Spaces. | `200 { spaces }` | `500` read failure. |

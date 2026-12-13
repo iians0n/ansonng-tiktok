@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getConfiguredAccessToken } from "./auth";
 import {
   addActivityEvent,
   detectLlmStatus,
@@ -27,6 +28,7 @@ export type TeamSnapshot = {
   projectName: string;
   mode: ExecutionMode;
   liveAvailable: boolean;
+  invitesAvailable: boolean;
   members: Array<{ id: string; name: string; owner: string; task: string }>;
   messages: Array<{
     id: string;
@@ -48,8 +50,9 @@ function requiredText(value: unknown, field: string, max: number): string {
     throw Object.assign(new Error(`${field} must be ${max} characters or fewer.`), { status: 400 });
   return value.trim();
 }
+const redactMemberCredentials = (text: string) => text.replace(/bt[is]_[\w-]{43}/g, "[redacted]");
 const safe = (v: string, max = 500) =>
-  v
+  redactMemberCredentials(v)
     .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)[^\s`"']+/g, "[local path]")
     .replace(
       /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|Bearer\s+[A-Za-z0-9._~-]{12,})\b/gi,
@@ -78,12 +81,10 @@ function ensureBrainSpace() {
     });
 }
 
-export function getTeamSnapshot(): TeamSnapshot {
-  const nodes = listDomainNodes();
-  const context = getGlobalContext();
+export function getTeamMessages(): TeamSnapshot["messages"] {
   // Older databases contain a setup prompt for repository installation.
   // Keep it in the dashboard history and leave the team view for real messages.
-  const messages = listChatMessages(BRAIN_SPACE, 100)
+  return listChatMessages(BRAIN_SPACE, 100)
     .filter((m) => m.id !== "cmsg-empty-1")
     .map((m) => ({
       id: m.id,
@@ -93,6 +94,12 @@ export function getTeamSnapshot(): TeamSnapshot {
       createdAt: m.createdAt,
       ...(m.traceLabel ? { traceLabel: safe(m.traceLabel, 100) } : {}),
     }));
+}
+
+export function getTeamSnapshot(): TeamSnapshot {
+  const nodes = listDomainNodes();
+  const context = getGlobalContext();
+  const messages = getTeamMessages();
   const updates: TeamSnapshot["updates"] = [];
   const push = (u: TeamSnapshot["updates"][number]) => {
     if (!u.title || /heartbeat|generated artifact/i.test(u.title)) return;
@@ -149,6 +156,7 @@ export function getTeamSnapshot(): TeamSnapshot {
       ? "live"
       : "replay",
     liveAvailable: detectLlmStatus().configured,
+    invitesAvailable: Boolean(getConfiguredAccessToken()) && !isDemo(),
     members: nodes.map((n) => ({
       id: n.id,
       name: safe(n.name, 100),
@@ -160,12 +168,9 @@ export function getTeamSnapshot(): TeamSnapshot {
   };
 }
 
-export function joinTeam(input: { name: string; team: string }): {
-  nodeId: string;
-  snapshot: TeamSnapshot;
-} {
-  const name = requiredText(input?.name, "name", 80);
-  const team = requiredText(input?.team, "team", 80);
+export function registerTeamMember(input: { name: string; team: string }): string {
+  const name = redactMemberCredentials(requiredText(input?.name, "name", 80));
+  const team = redactMemberCredentials(requiredText(input?.team, "team", 80));
   if (isDemo())
     throw Object.assign(new Error("Joining is disabled in isolated demo mode."), { status: 409 });
   const id = `team-${slug(team)}-${slug(name)}-${crypto
@@ -211,7 +216,18 @@ export function joinTeam(input: { name: string; team: string }): {
       createdAt: stamp,
     });
   });
-  return { nodeId: id, snapshot: getTeamSnapshot() };
+  return id;
+}
+
+export function joinTeam(input: { name: string; team: string }) {
+  return { nodeId: registerTeamMember(input), snapshot: getTeamSnapshot() };
+}
+
+function recentNotes(messages: TeamSnapshot["messages"]): string {
+  const recent = messages.filter((m) => m.role !== "brain").slice(-8);
+  return recent.length
+    ? `Recent team conversation:\n${recent.map((m) => `• ${m.author}: ${m.body}`).join("\n")}`
+    : "There are no earlier team messages yet. I'll remember new messages in the shared team conversation.";
 }
 
 function deterministicReply(prompt: string, snap: TeamSnapshot): string {
@@ -237,10 +253,7 @@ function deterministicReply(prompt: string, snap: TeamSnapshot): string {
       : "No explicit blockers are recorded in the shared workspace.";
   }
   if (/remember|notes?|handoff|what did we say|conversation/.test(q)) {
-    const recent = snap.messages.filter((m) => m.role !== "brain").slice(-8);
-    return recent.length
-      ? `Recent team conversation:\n${recent.map((m) => `• ${m.author}: ${m.body}`).join("\n")}`
-      : "There are no earlier team messages yet. I'll remember new messages in the shared team conversation.";
+    return recentNotes(snap.messages);
   }
   const updates = snap.updates
     .filter(
@@ -255,18 +268,7 @@ function deterministicReply(prompt: string, snap: TeamSnapshot): string {
   return `I’m the persistent team assistant. I can summarize recent changes, blockers, team members, or remembered notes.\n\nCurrent workspace: ${snap.projectName}. ${snap.members.length} member(s), ${snap.updates.length} recent updates.`;
 }
 
-export async function chatWithTeam(input: {
-  name: string;
-  message: string;
-  requestId?: string;
-  mode?: ExecutionMode;
-}): Promise<{ reply: string; snapshot: TeamSnapshot; userMessageId: string; replyMessageId: string }> {
-  const name = requiredText(input?.name, "name", 80);
-  const message = requiredText(input?.message, "message", 2000);
-  if (input.mode && input.mode !== "live" && input.mode !== "replay")
-    throw Object.assign(new Error("mode must be 'live' or 'replay'."), { status: 400 });
-  const requestId =
-    input.requestId === undefined ? undefined : requiredText(input.requestId, "requestId", 120);
+function prepareTeamTurn(name: string, message: string, requestId?: string, nodeId?: string) {
   const key = requestId
     ? crypto.createHash("sha256").update(requestId).digest("hex").slice(0, 24)
     : crypto.randomUUID();
@@ -274,21 +276,82 @@ export async function chatWithTeam(input: {
   function existingReply() {
     const prior = getChatMessage(userMessageId);
     if (prior) {
-      if (prior.authorName !== name || prior.body !== message)
+      if (prior.authorName !== name || prior.body !== message || prior.nodeId !== nodeId)
         throw Object.assign(new Error("This requestId has already been used."), { status: 409 });
       const reply =
         getChatMessage(`cmsg-team-reply-${key}`)?.body ||
         "Your message is already in the shared conversation.";
       return {
         reply,
-        snapshot: getTeamSnapshot(),
         userMessageId,
         replyMessageId: `cmsg-team-reply-${key}`,
       };
     }
   }
-  const existing = existingReply();
+  function save(reply: string, traceLabel: string) {
+    const stamp = now(),
+      replyMessageId = `cmsg-team-reply-${key}`;
+    const human: Omit<ChatMessage, "replies"> = {
+      id: userMessageId,
+      spaceId: BRAIN_SPACE,
+      authorType: "human",
+      authorName: name,
+      nodeId,
+      body: message,
+      mentions: [],
+      createdAt: stamp,
+    };
+    const brain: Omit<ChatMessage, "replies"> = {
+      id: replyMessageId,
+      spaceId: BRAIN_SPACE,
+      authorType: "brain",
+      authorName: "Baton Team Assistant",
+      agentKind: "brain",
+      body: reply,
+      mentions: [],
+      traceLabel,
+      createdAt: new Date(Date.parse(stamp) + 1).toISOString(),
+    };
+    runInTransaction(() => {
+      ensureBrainSpace();
+      saveChatMessage(human);
+      saveChatMessage(brain);
+    });
+    return { reply, userMessageId, replyMessageId };
+  }
+  return { existingReply, save };
+}
+
+// Member sessions can contribute to this room. Their replies draw only on posts in this room.
+export function postMemberChat(
+  member: { id: string; name: string },
+  message: string,
+  requestId: string,
+) {
+  const turn = prepareTeamTurn(member.name, message, `member\0${member.id}\0${requestId}`, member.id);
+  const existing = turn.existingReply();
   if (existing) return existing;
+  const reply = /^(?:what are (?:our |the )?recent notes|recent notes|what did we say)\??$/i.test(message)
+    ? recentNotes(getTeamMessages())
+    : "Saved to the shared team conversation.";
+  return turn.save(reply, "LOCAL REPLAY • team chat");
+}
+
+export async function chatWithTeam(input: {
+  name: string;
+  message: string;
+  requestId?: string;
+  mode?: ExecutionMode;
+}): Promise<{ reply: string; snapshot: TeamSnapshot; userMessageId: string; replyMessageId: string }> {
+  const name = redactMemberCredentials(requiredText(input?.name, "name", 80));
+  const message = redactMemberCredentials(requiredText(input?.message, "message", 2000));
+  if (input.mode && input.mode !== "live" && input.mode !== "replay")
+    throw Object.assign(new Error("mode must be 'live' or 'replay'."), { status: 400 });
+  const requestId =
+    input.requestId === undefined ? undefined : requiredText(input.requestId, "requestId", 120);
+  const turn = prepareTeamTurn(name, message, requestId);
+  const existing = turn.existingReply();
+  if (existing) return { ...existing, snapshot: getTeamSnapshot() };
   const mode: ExecutionMode = input.mode || "replay";
   const before = getTeamSnapshot();
   let reply = deterministicReply(message, before),
@@ -322,35 +385,8 @@ export async function chatWithTeam(input: {
       traceLabel = "LOCAL REPLAY • provider unavailable";
     }
     // Another retry can have completed while this request awaited the provider.
-    const concurrent = existingReply();
-    if (concurrent) return concurrent;
+    const concurrent = turn.existingReply();
+    if (concurrent) return { ...concurrent, snapshot: getTeamSnapshot() };
   } else if (mode === "live") traceLabel = "LOCAL REPLAY • no provider configured";
-  const stamp = now(),
-    replyMessageId = `cmsg-team-reply-${key}`;
-  const human: Omit<ChatMessage, "replies"> = {
-    id: userMessageId,
-    spaceId: BRAIN_SPACE,
-    authorType: "human",
-    authorName: name,
-    body: message,
-    mentions: [],
-    createdAt: stamp,
-  };
-  const brain: Omit<ChatMessage, "replies"> = {
-    id: replyMessageId,
-    spaceId: BRAIN_SPACE,
-    authorType: "brain",
-    authorName: "Baton Team Assistant",
-    agentKind: "brain",
-    body: reply,
-    mentions: [],
-    traceLabel,
-    createdAt: new Date(Date.parse(stamp) + 1).toISOString(),
-  };
-  runInTransaction(() => {
-    ensureBrainSpace();
-    saveChatMessage(human);
-    saveChatMessage(brain);
-  });
-  return { reply, snapshot: getTeamSnapshot(), userMessageId, replyMessageId };
+  return { ...turn.save(reply, traceLabel), snapshot: getTeamSnapshot() };
 }

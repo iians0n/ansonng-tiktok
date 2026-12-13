@@ -9,7 +9,8 @@
  *     - `/api/health` and `/api/auth/*` remain open for healthchecks and login.
  *     - `/team` and `/dashboard` (including nested routes) redirect unauthenticated browsers to
  *       `/unlock?next=...`.
- *     - All other `/api/*` endpoints return `401 Unauthorized` unless a valid
+ *     - `/api/member` checks invite, member or operator credentials per action.
+ *     - Other protected `/api/*` endpoints return `401 Unauthorized` unless a valid
  *       session cookie or `Authorization: Bearer <passcode>` header is present.
  *     - Unconfigured team clients must connect to a loopback host.
  * ============================================================================
@@ -47,6 +48,11 @@ function buildRedirectUrl(req: NextRequest, pathAndQuery: string): URL {
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const configuredToken = getConfiguredAccessToken();
+
+  // One exact endpoint supports three distinct credentials: operator, one-use
+  // invite and chat session. Its handler checks transport, origin and the
+  // credential for each action. No other path accepts the latter two.
+  if (pathname === "/api/member") return NextResponse.next();
 
   // Direct MCP clients usually omit Origin. Browser requests must come from
   // this workspace, and hosted connections require the workspace passcode.

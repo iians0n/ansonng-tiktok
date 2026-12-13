@@ -197,6 +197,16 @@ function initSchema(db: Database.Database): void {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       state INTEGER NOT NULL DEFAULT 0, handoff INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS member_invites (
+      invite_hash TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      team TEXT NOT NULL,
+      invite_expires_at INTEGER NOT NULL,
+      member_id TEXT,
+      session_hash TEXT UNIQUE,
+      session_expires_at INTEGER,
+      revoked_at INTEGER
+    );
     INSERT OR IGNORE INTO workspace_versions(id) VALUES (1);
     CREATE INDEX IF NOT EXISTS chat_recent ON chat_messages(created_at);
     CREATE INDEX IF NOT EXISTS space_recent ON chat_messages(space_id, created_at);
@@ -423,6 +433,7 @@ function seedDatabase(
     db.prepare("DELETE FROM chat_messages").run();
     db.prepare("DELETE FROM chat_replies").run();
     db.prepare("DELETE FROM agent_tasks").run();
+    db.prepare("DELETE FROM member_invites").run();
 
     db.prepare(
       `INSERT INTO global_context (id, project_name, global_goal, context_version, constraints_json, updated_at)
