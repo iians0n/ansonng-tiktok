@@ -1,5 +1,21 @@
 # Baton
 
+**One conversation for the whole team.** Connect your assistant once. Ask what changed, leave a handoff, and come back in a fresh session to pick up where the team left off.
+
+## Connect to a running workspace
+
+1. Open your team’s **`/team`** page. You can start chatting here.
+2. Choose **Connect MCP**. Paste the copied URL into your assistant as a **Streamable HTTP** server. If the host requires a passcode, use the client’s Bearer token setting.
+3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”**
+
+That’s the whole teammate setup. The team shares one database. Leave editor hooks and repository access for when you need code context. Chat is visible to everyone with workspace access. The browser shows updates automatically. Compatible MCP clients can subscribe, and any connected client can ask for a fresh summary.
+
+**Running it yourself?** With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [team chat](http://127.0.0.1:3000/team) or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
+
+[Try a two-person handoff](docs/TEAM.md) · [Host setup](docs/SETUP.md) · [Explore the architecture](#5-architecture-from-the-outside-in)
+
+## Why I built it
+
 **When work changes hands, what does the next developer need to know?** Baton gives a person or coding agent the current goal, who owns each service, what has been decided, what is still open and what to do next.
 
 Imagine taking over a weather app. The API says `14` and the screen says `57°`. It looks like a bug. In fact, the API sends Celsius and the web app displays Fahrenheit. The costly mistake would be to “fix” the API and convert the value twice. I want the next developer to find that decision, its owner and the reason for it before editing either repository.
@@ -130,14 +146,17 @@ I need one durable place for the answer, several ways to submit it and two ways 
 
 ### Level 1 · Product flow
 
-The [dashboard](src/components/BatonApp.tsx) presents the workspace and its current handoff. The same server can serve terminal clients and a local MCP adapter. A person or client changes structured records through application routes. Baton then compiles those records into two views for the next owner.
+The first job is to get up to speed. The [team page](src/app/team/page.tsx) and [direct MCP connection](src/app/api/mcp/route.ts) let a teammate do that without installing anything in a repository. A note shared from either interface becomes visible to the other. The [dashboard](src/components/BatonApp.tsx) adds structured questions, evidence, assignments and a downloadable handoff when ownership changes.
+
+I separated **joining a conversation** from **granting access to code** because they require different information and permissions. An incoming owner can ask why the API returns Celsius without choosing a folder or letting a server inspect files. Connecting a checkout becomes useful when the owner needs to check the schema itself.
 
 ```mermaid
 flowchart LR
-  Person[Person taking over] --> UI[Dashboard]
+  Person[Teammate] --> UI[Team chat or dashboard]
   UI --> Routes[Application routes]
   CLI[Terminal client] --> Routes
-  MCP[MCP client] --> Adapter[Local stdio adapter]
+  MCP[MCP assistant] -->|One URL| Routes
+  MCP -. optional .-> Adapter[Local stdio adapter]
   Adapter --> Routes
   Routes --> DB[(Workspace records)]
   DB --> Compile[Handoff compiler]
@@ -174,6 +193,7 @@ flowchart TB
     Inputs -->|single read transaction| DB
     Inputs --> Compiler
   end
+  MCPClient <-->|Streamable HTTP| HTTP
   UI <-->|JSON| HTTP
   CLI <-->|JSON| HTTP
   Adapter <-->|JSON| HTTP
@@ -238,9 +258,10 @@ The [revision](docs/ARCHITECTURE.md#how-the-handoff-stays-current) is workspace-
 | Local synthesis, wire value `replay` | Compiles handoffs from workspace records. Peer replies can also search connected files for a matching snippet | A summary of records or a matched snippet, not a test result |
 | Live provider | Uses an explicitly configured model provider, optionally with native tool calls | Generated content and any recorded actions. Review fallback or partial-result labels |
 | Local CLI | Runs a selected installed CLI in a server-bound folder when explicitly selected and permitted | That CLI’s output, with the privileges and configuration of that process |
-| External MCP | Translates stdio JSON-RPC tool calls into HTTP requests | The ten externally catalogued tools |
+| Direct MCP | Uses one HTTP endpoint and the same team records as the browser | Three team tools, ten coordination tools and an update resource |
+| Local stdio adapter | Translates local tool calls into HTTP requests | The original ten coordination tools |
 
-The [internal planner](src/lib/agent-runtime.ts) has a separate set of eight tools and binds its current pod itself. The external MCP catalog is in [cli/tools.json](cli/tools.json), and the adapter is [cli/baton-mcp.mjs](cli/baton-mcp.mjs). The historical value `replay` is a name for local synthesis. It does not replay a saved model transcript.
+The [internal planner](src/lib/agent-runtime.ts) has a separate set of eight tools and binds its current pod itself. The [HTTP server](src/lib/team-mcp.ts) adds `baton_catch_up`, `baton_join_team` and `baton_chat` to the [shared catalog](cli/tools.json). Both the [stdio adapter](cli/baton-mcp.mjs) and the HTTP endpoint use the [same tool implementation](cli/tool-executor.mjs). The historical value `replay` is a name for local synthesis. It does not replay a saved model transcript.
 
 Live provider calls may send project context outside the local machine. Local CLI execution runs on the server and carries that process’s privileges. The isolated demo disables these paths. Consult [configuration and trust boundaries](docs/SETUP.md#configuration) before enabling integrations.
 
@@ -256,10 +277,14 @@ I optimized for a reproducible demonstration that one reviewer can run locally, 
 | One snapshot feeding both handoff formats | Reduces disagreement between the human and agent views | Very large payloads may need audience-specific projections, budgets and pagination |
 | Revision checks around cached compilation | Avoids storing an output as current after its inputs have changed | More granular dependency revisions could reduce invalidations at added complexity |
 | Periodic polling with ETags | Straightforward browser synchronization with less work for unchanged state | WebSockets or server-sent events may improve latency but add reconnect and delivery concerns |
-| MCP stdio adapter backed by HTTP | Lets local MCP clients reach the app without duplicating business behavior | Direct integration could simplify a single client but couple the application to a transport |
+| Streamable HTTP and an optional stdio adapter | Give each teammate one URL and let local clients keep their existing adapter | HTTP subscriptions need connection state and a plan for reconnects. The database holds the durable history |
 | Explicit demo fixture and temporary workspace | Makes the review path repeatable without credentials or destructive setup | A production-like hosted environment would test deployment and access patterns that this sample does not cover |
 
 ## 6. What changed after testing
+
+**The most important setup change came from watching the first step.** The original path asked someone who wanted to read a handoff to choose a repository, install an adapter and understand a pod. I moved that work behind the advanced dashboard. A direct MCP connection can discover the workspace before the person registers. Registration is needed for an addressable assignment.
+
+In the [two-client test](tests/team-mcp.test.mjs), one team records the Celsius decision. A subscriber receives a change notification. A new client reconnects after a server restart and retrieves the same handoff. The [browser test](tests/team.e2e.mjs) deliberately loses a successful response to check that retrying creates one note. It also checks that a new workspace opens on chat instead of the old repository setup prompt.
 
 I used four exercises to test different failure modes. The two app exercises start with a working scaffold and a deliberately missing function. They show the difference between discussing a change, implementing it and verifying the result. The handoff and recovery exercises focus on what survives a change of owner or a connection failure.
 
@@ -278,7 +303,7 @@ The runs used a real local Baton server, SQLite, separate terminal processes and
 
 My first product experiment would compare Baton to a well-written pinned issue. Give the incoming developer a realistic change and measure time to the **first correct action**, repeat questions, mistakes and the outgoing developer’s writing effort. If the dashboard reduces questions but doubles preparation time, that changes which side of the workflow I improve first.
 
-My first infrastructure decision depends on who shares the workspace. Before supporting multiple organizations, I would add authenticated identities, permission boundaries, tenant isolation, data retention and a tested restore path. I would measure database contention and refresh delay before splitting services or adding a streaming transport.
+My first infrastructure decision depends on who shares the workspace. Before supporting multiple organizations, I would add authenticated identities, permission boundaries, tenant isolation, data retention and a tested restore path. I would measure database contention and refresh delay before splitting services or adding a dedicated event broker.
 
 ### Design limits and failure cases
 
@@ -286,7 +311,7 @@ These are useful boundaries to mention during review. They are also places to im
 
 - **One workspace per database.** Independent ephemeral replicas can diverge. A stateful single instance is the intended small deployment shape.
 - **Shared trust model.** Pod IDs and personas are routing labels, not individual identity or authorization. An optional shared passcode is not a per-user access-control system.
-- **Polling is eventually consistent.** A client sees a change on its next successful read. More immediate updates need reliable delivery, reconnect and catch-up semantics.
+- **Updates can be missed while disconnected.** A browser polls with an ETag. A subscribed MCP client receives a revision change notice while connected. Both read the latest records to catch up.
 - **Generated summaries can be wrong or partial.** Inspect the source label and tool trace. A successful tool action followed by provider failure can leave partial results, and manually retrying may duplicate an action.
 - **Database transactions do not cover external effects.** SQLite can keep database rows consistent, but cannot roll back a provider charge, an installed file or a child process.
 - **Recent history is bounded.** The handoff is not an unlimited conversation archive. Incoming questions and active assignments are collected separately, while other history is selected within limits.
@@ -310,7 +335,7 @@ SQLite gives this local-first sample a durable, transactional store without an e
 
 **How did you choose the refresh mechanism?**
 
-Polling and ETags are easier to reason about for a small dashboard and avoid rebuilding a response when the visible state is unchanged. The tradeoff is delay between writes and the next refresh. If the product needed faster collaboration, I would compare server-sent events or WebSockets with a focus on reconnect, missed events and state catch-up rather than choosing a transport only for lower latency.
+Polling and ETags are easier to reason about for a small dashboard and avoid rebuilding a response when the visible state is unchanged. The tradeoff is delay between writes and the next refresh. MCP clients can already receive resource notifications through the HTTP event stream. The stream signals a change, while the database supplies the content. That distinction makes a reconnect straightforward. The client reads the resource again.
 
 **Why have peer questions and tasks as separate concepts?**
 
@@ -340,7 +365,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-`npm test` builds the production app and runs regression suites against isolated servers and databases. The browser suite exercises the Baton sample and both companion apps. With Chromium installed, `npm run test:examples` runs just the companion tests. Do not run a demo and rebuild in the same checkout at once because Next.js shares its build directory. See [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for test scope and manual checks.
+`npm test` builds the production app and runs regression suites against isolated servers and databases. The browser suite exercises two teammates, the Baton sample and both companion apps. With Chromium installed, `npm run test:examples` runs just the companion tests. Do not run a demo and rebuild in the same checkout at once because Next.js shares its build directory. See [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for test scope and manual checks.
 
 ## Documentation map
 

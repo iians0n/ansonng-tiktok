@@ -34,7 +34,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Keep `better-sqlite3` outside webpack/Turbopack server bundles so Node loads
   // its precompiled native `.node` addon directly from `node_modules` at runtime.
-  serverExternalPackages: ["better-sqlite3"],
+  serverExternalPackages: ["better-sqlite3", "@modelcontextprotocol/sdk"],
 
   // Hide the bottom-left Next.js dev badge so it never overlaps the Spaces sidebar
   // or graph controls during local development and live walkthroughs.

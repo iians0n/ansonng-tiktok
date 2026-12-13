@@ -4,6 +4,10 @@
 
 The shared passcode, local execution and checkout visibility limits are explained in [Design decisions](DESIGN_DECISIONS.md).
 
+## Easiest path · open team chat
+
+Start the app, open `/team`, enter a name and team, and chat. The team page keeps the conversation in the shared database and shows member activity. No repository folder or model key is needed. To connect an MCP client, copy the `/api/mcp` URL from the page and add it as a remote Streamable HTTP MCP server; the quick [team guide](TEAM.md) has a first-message prompt and the available team tools. A server passcode, when enabled, belongs in the client's Authorization header settings. Keep it out of the endpoint URL and project files.
+
 ## Choose a workspace
 
 | Goal | Command after installation | Data lifetime |
@@ -44,7 +48,7 @@ Follow the [reviewer walkthrough](REVIEWER_WALKTHROUGH.md). Stop with Ctrl+C. St
 npm run dev
 ```
 
-Open [the dashboard](http://127.0.0.1:3000/dashboard) on the port printed by Next. A new database has no registered pods. The public [guide](http://127.0.0.1:3000/docs) explains the first steps. In another terminal, check liveness with `curl -fsS http://127.0.0.1:3000/api/health`. This tests HTTP availability. Read `/api/state` to also exercise SQLite.
+Open [team chat](http://127.0.0.1:3000/team) to start a shared conversation, or open [the dashboard](http://127.0.0.1:3000/dashboard) for the orchestration view. A new database has no registered pods. The public [guide](http://127.0.0.1:3000/docs) explains the first steps. In another terminal, check liveness with `curl -fsS http://127.0.0.1:3000/api/health`. This tests HTTP availability. Read `/api/state` to also exercise SQLite.
 
 **Loading sample data in this workspace replaces its records.** The dashboard asks for confirmation. The isolated demo is preferable when you want to keep existing work intact. Reset does not undo changes made to connected repositories.
 
@@ -102,4 +106,4 @@ The dashboard starts with local synthesis. Selecting a live provider can transmi
 | Agent appears idle | Use a unique `@pod-id`. Check whether there is already a reply, pending suggestion or progress report. Inspect the tool trace before retrying. |
 | Missing file preview | A listed path may be sample metadata. Confirm the server can read the actual connected checkout. |
 
-Next, [connect a disposable repository and inspect the tool catalog](CLI.md).
+Next, either [connect team chat to an MCP client](TEAM.md) or [connect a disposable repository and inspect the workspace tool catalog](CLI.md).

@@ -7,11 +7,11 @@
  *   `BATON_ACCESS_TOKEN` is set in the environment:
  *     - `/` (public Landing Page) stays openly viewable.
  *     - `/api/health` and `/api/auth/*` remain open for healthchecks and login.
- *     - `/dashboard` (and nested routes) redirect unauthenticated browsers to
+ *     - `/team` and `/dashboard` (including nested routes) redirect unauthenticated browsers to
  *       `/unlock?next=...`.
  *     - All other `/api/*` endpoints return `401 Unauthorized` unless a valid
  *       session cookie or `Authorization: Bearer <passcode>` header is present.
- *     - When `BATON_ACCESS_TOKEN` is unset, all requests pass straight through.
+ *     - Unconfigured team clients must connect to a loopback host.
  * ============================================================================
  */
 
@@ -48,7 +48,20 @@ export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const configuredToken = getConfiguredAccessToken();
 
-  // Local dev / unconfigured mode: bypass auth completely.
+  // Direct MCP clients usually omit Origin. Browser requests must come from
+  // this workspace, and hosted connections require the workspace passcode.
+  if (pathname === "/api/mcp" || pathname === "/api/team") {
+    const host = req.headers.get("host")?.toLowerCase();
+    const origin = req.headers.get("origin");
+    const protocol = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || req.nextUrl.protocol.slice(0, -1);
+    if (!host || (origin !== null && origin !== `${protocol}://${host}`)) {
+      return NextResponse.json({ error: "Use the workspace origin." }, { status: 403 });
+    }
+    if (!configuredToken && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) {
+      return NextResponse.json({ error: "Configure a passcode to share Baton." }, { status: 403 });
+    }
+  }
+
   if (!configuredToken) {
     if (pathname === "/unlock") {
       return NextResponse.redirect(buildRedirectUrl(req, "/dashboard"));
@@ -103,5 +116,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/api/:path*", "/unlock"],
+  matcher: ["/team/:path*", "/dashboard/:path*", "/api/:path*", "/unlock"],
 };

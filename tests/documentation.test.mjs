@@ -30,13 +30,13 @@ test('Documentation points at existing project files and sections', () => {
 
 test('The HTTP reference covers each route and method', () => {
   const api = read('docs/API.md');
-  const documented = Array.from(api.matchAll(/^\| `(GET|POST) (\/api\/[^`?]+)(?:\?[^`]*)?` \|/gm),
+  const documented = Array.from(api.matchAll(/^\| `(GET|POST|DELETE) (\/api\/[^`?]+)(?:\?[^`]*)?` \|/gm),
     m => m[1]+' '+m[2]);
   const implemented = [];
   for (const file of fs.readdirSync(path.join(root,'src/app/api'), {recursive:true})) {
     if (!file.endsWith('route.ts')) continue;
     const url = '/api/'+path.dirname(file).split(path.sep).join('/').replace(/\[(\w+)\]/g, ':$1');
-    for (const [,method] of read('src/app/api/'+file).matchAll(/export (?:async )?function (GET|POST)\(/g)) {
+    for (const [,method] of read('src/app/api/'+file).matchAll(/export (?:async )?function (GET|POST|DELETE)\(/g)) {
       implemented.push(method+' '+url);
     }
   }

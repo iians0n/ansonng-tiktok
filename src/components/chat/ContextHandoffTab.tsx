@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Ban,
@@ -314,6 +315,10 @@ export function ContextHandoffTab({
 
   return (
     <div className="flex-1 overflow-y-auto bg-[#FAFAFB] px-6 py-5 space-y-5">
+      <nav aria-label="Workspace shortcuts" className="flex justify-end gap-2 text-xs">
+        <Link href="/team" className="rounded-lg border border-black/[0.08] bg-white px-3 py-1.5 font-medium text-[#3F3F46] hover:bg-[#F4F4F5]">Team chat</Link>
+        <Link href="/team?connect=1" className="rounded-lg bg-[#111114] px-3 py-1.5 font-medium text-white hover:bg-[#FE2C55]">Connect MCP</Link>
+      </nav>
       {/* Section 1: Org-Wide PM Global Rules Card + Pod ACK Status + Admin Modal CTA */}
       <section className="rounded-2xl bg-white border border-black/[0.08] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">

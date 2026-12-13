@@ -115,3 +115,38 @@ test("native tool loop uses configured provider and does not replay after a comm
     }
   }
 });
+
+test("Team replies use saved history only with explicit live mode and keep the note during provider failure", async () => {
+  const { chatWithTeam } = require(path.join(tempDir, "lib/team.js"));
+  const originalFetch = globalThis.fetch;
+  const keys = ["BATON_LLM_PROVIDER", "OPENAI_API_KEY", "BATON_DEMO_MODE"];
+  const saved = keys.map(key => [key, process.env[key]]);
+  try {
+    delete process.env.BATON_DEMO_MODE;
+    process.env.BATON_LLM_PROVIDER = "openai";
+    process.env.OPENAI_API_KEY = "isolated-test-key";
+    db.resetWorkspace("empty");
+    const requests = [];
+    globalThis.fetch = async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      if (requests.length > 1) throw new Error("Private provider failure");
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Convert on the web." }) } }] });
+    };
+    await chatWithTeam({ name:"Rin", message:"Handoff: send Celsius to the web." });
+    assert.equal(requests.length, 0);
+    const live = await chatWithTeam({ name:"Lee", message:"Which client converts?", mode:"live" });
+    assert.equal(live.reply, "Convert on the web.");
+    assert.match(requests[0].messages[1].content, /send Celsius/);
+    const fallback = await chatWithTeam({ name:"Rin", message:"Handoff: mobile also converts.", mode:"live" });
+    assert.equal(fallback.snapshot.mode, "replay");
+    assert.ok(fallback.snapshot.messages.some(m => m.body.includes("mobile also converts")));
+    assert.match(fallback.snapshot.messages.at(-1).traceLabel, /provider unavailable/);
+    assert.doesNotMatch(JSON.stringify(fallback), /Private provider failure|isolated-test-key/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k,v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

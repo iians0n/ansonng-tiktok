@@ -5,7 +5,7 @@ import schema from "../../data/doc.synced.v2.schema.json";
 
 const chapters = [
   ["overview", "The idea"], ["walkthrough", "Try a handoff"], ["architecture", "How it works"],
-  ["setup", "Connect a folder"], ["mcp", "MCP tools"], ["api", "HTTP example"],
+  ["setup", "Optional folder setup"], ["mcp", "MCP tools"], ["api", "HTTP example"],
   ["troubleshooting", "Troubleshooting"],
 ];
 
@@ -30,9 +30,10 @@ export function DocsPage() {
           <Zap size={26} className="rounded-lg bg-zinc-950 p-1 text-white"/> Baton
           <span className="ml-1 border-l border-zinc-200 pl-3 font-normal text-zinc-600">Guide</span>
         </Link>
-        <Link href="/dashboard" className="flex items-center gap-2 rounded-lg bg-zinc-950 px-3 py-2 text-sm font-medium text-white">
-          Workspace <ArrowRight size={14}/>
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link href="/team" className="rounded-lg px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100">Team chat</Link>
+          <Link href="/team?connect=1" className="rounded-lg bg-zinc-950 px-3 py-2 text-sm font-medium text-white">Connect MCP</Link>
+        </div>
       </div>
     </header>
     <main className="mx-auto grid max-w-5xl grid-cols-1 gap-5 px-5 py-8 md:grid-cols-[190px_minmax(0,1fr)] md:gap-12 md:py-14">
@@ -40,7 +41,8 @@ export function DocsPage() {
         {chapters.map(([id,title],i) => <a key={id} href={"#"+id} className="rounded-lg px-2 py-2 hover:bg-zinc-100"><span className="mr-2 font-mono text-xs text-zinc-500">0{i+1}</span>{title}</a>)}
       </nav>
       <article className="min-w-0 text-[15px] leading-7 [overflow-wrap:anywhere]">
-        <h1 className="mb-6 text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl">From question to handoff</h1>
+        <h1 className="mb-3 text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl">From question to handoff</h1>
+        <p className="mb-7 text-sm leading-6 text-zinc-600">Start by opening <Link href="/team" className="font-medium text-zinc-950 underline">team chat</Link>. No terminal, coding agent, or repository is needed. To connect an MCP client, choose <Link href="/team?connect=1" className="font-medium text-zinc-950 underline">Connect MCP</Link> and copy the workspace URL. Folder and repository setup is optional.</p>
         <Chapter index={0}>
           <p>What does the next developer need to know before editing a file? Baton collects the service boundary, decisions, unresolved questions and assigned work in one place. Start with a short human brief, then give the same context to a coding agent as Markdown.</p>
           <div className="grid gap-3 sm:grid-cols-3">{[

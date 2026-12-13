@@ -111,7 +111,7 @@ export function createSeedGlobalContext(
       id: "global-default",
       projectName: "Baton Workspace (Clean Slate)",
       globalGoal:
-        "Connect coding agents via MCP (`baton init`) so parallel human-agent pods share live context, talk to peers, and hand off seamlessly.",
+        "Share decisions and handoffs across teams through team chat and MCP.",
       contextVersion: 1,
       constraints: [
         {
@@ -694,7 +694,7 @@ export function createSeedChatMessages(
         authorType: "brain",
         authorName: "Baton Brain",
         agentKind: "brain",
-        body: "Workspace ready. Run `baton init .` in any local repository to auto-wire `.mcp.json` and bring your local Claude Code, Cursor, Codex, or Gemini agent directly into this Space.",
+        body: "Workspace ready. Open Team chat to share an update or choose Connect MCP to bring your assistant into this workspace.",
         mentions: [],
         mcpTool: "mcp_ready",
         replies: [],

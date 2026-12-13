@@ -287,6 +287,11 @@ export function SpacesSidebar({
           </form>
         )}
 
+        <div className="px-2 pb-2 flex gap-1.5">
+          <Link href="/team" className="flex-1 rounded-lg bg-white px-2 py-1.5 text-center text-[11px] font-medium text-[#27272A] hover:bg-[#EBEBEF]">Team chat</Link>
+          <Link href="/team?connect=1" className="flex-1 rounded-lg bg-white px-2 py-1.5 text-center text-[11px] font-medium text-[#27272A] hover:bg-[#EBEBEF]">Connect MCP</Link>
+        </div>
+
         {/* Scrollable Space Channel Lists (Pinned + Recent) */}
         <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-4">
           {/* Pinned Spaces */}

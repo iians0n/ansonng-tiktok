@@ -4,6 +4,8 @@
 
 The CLI and MCP adapter are clients of the server-owned workspace; see [Design decisions](DESIGN_DECISIONS.md) for the tradeoffs and local file visibility boundary.
 
+For a persistent team conversation without repository setup, use the [team page and remote MCP endpoint](TEAM.md). This guide below covers the repository-aware CLI and its ten workspace tools.
+
 To try the CLI without using a personal repository, start a [disposable two-terminal lab](FIELD_TESTS.md#set-up-a-disposable-workspace). Its `mcp-call` shortcut runs the [example stdio client](../examples/call-tool.mjs).
 
 ## Start a local server
@@ -87,6 +89,12 @@ The API's `POST /api/repos/connect` also accepts `preview: true` and `rescanOnly
 4. Restart or reload the MCP client. Check that it lists the tools below, then call `baton_sync_context` with the node ID from `.baton/state.json`.
 
 When `init` runs with agent integrations enabled, it generates MCP entries and lifecycle hooks for supported clients. Hook execution calls the local CLI and requests a short context sync; check the generated client settings and instruction files before enabling them.
+
+### Remote team MCP connection
+
+For chat and shared updates, open `/team` and choose **Connect MCP**. Add the copied URL to a Streamable HTTP client. If required, set the Bearer token separately. There is no local CLI process or repository setup for this path.
+
+The HTTP connection adds `baton_catch_up`, `baton_join_team` and `baton_chat` to the ten tools below. A client can subscribe to `baton://team/updates` and read it again when the workspace changes. For the arguments, examples and reconnect behavior, see [Team chat and one-step MCP setup](TEAM.md).
 
 ## MCP tools
 
