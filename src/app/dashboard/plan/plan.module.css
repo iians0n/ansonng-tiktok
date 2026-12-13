@@ -1,0 +1,22 @@
+.page { max-width: 860px; margin: 0 auto; padding: 24px 20px 80px; color: #edf4fa; }
+.nav, .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.nav { justify-content: space-between; margin-bottom: 28px; }
+.page a { color: #8be4db; text-decoration: underline; text-underline-offset: 3px; }
+.page h1 { font-size: clamp(36px, 6vw, 64px); letter-spacing: -.06em; line-height: 1; margin: 6px 0 12px; }
+.page h2 { font-size: 1.3rem; margin: 0 0 8px; }
+.page h3 { font-size: 1.1rem; margin: 6px 0; }
+.page p { line-height: 1.5; margin: 6px 0 12px; }
+.eyebrow, .caption { color: #a2b8c8; font-size: .86rem; }
+.eyebrow { letter-spacing: .18em; font-weight: 700; }
+.panel { background: #121d28; border: 1px solid #304251; border-radius: 14px; padding: 20px; margin: 16px 0; }
+.assignment { margin: 12px 0; border: 1px solid #304251; border-radius: 10px; padding: 12px; min-width: 0; }
+.instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
+.page label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+.page input, .page textarea, .page select { width: 100%; border: 1px solid #486174; border-radius: 8px; padding: 9px 11px; background: #0b1520; color: #edf4fa; font: inherit; }
+.page textarea { resize: vertical; }
+.page button { border: 1px solid #486174; border-radius: 8px; background: #203143; color: #edf4fa; padding: 7px 11px; cursor: pointer; }
+.page button.primary { color: #081e1a; background: #8be4d0; border-color: #8be4d0; font-weight: 700; }
+.page button:disabled { opacity: .52; cursor: not-allowed; }
+.error, .status { padding: 10px 14px; border-radius: 8px; }
+.error { background: #472725; color: #ffddd7; }
+.status { background: #194238; color: #d4fff2; }

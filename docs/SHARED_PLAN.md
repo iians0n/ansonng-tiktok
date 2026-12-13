@@ -1,0 +1,44 @@
+# Shared plan and human review
+
+Baton gives a team one place to edit a proposed plan. Saving a draft does not assign work. Sharing it puts a proposal in each chosen pod’s inbox. The person at the pod can accept it or send it back with a note.
+
+## Two-minute local rehearsal
+
+1. Start your normal local Baton workspace (Node 22, `npm ci`, then `npm run dev`). Use a disposable workspace if you want to throw these messages away.
+2. In [team chat](http://127.0.0.1:3000/team), join two pods, such as **Rin / Weather API** and **Lee / Weather Web**.
+3. Open [Shared plan](http://127.0.0.1:3000/dashboard/plan). Enter “Show the right temperature without converting it twice” and choose **Start local draft**. The template works without a provider.
+4. Add one assignment for each pod. Example: **Weather API**, “Confirm that the forecast response is Celsius”; **Weather Web**, “Convert once on the page.” Edit the plan, **Save draft**, then **Share proposals**. The inbox shows two proposals awaiting a decision, and recent team updates indicate who has work to review.
+5. In **Pod inbox**, switch to API and **Accept**. Switch to Web, leave “Add a below-freezing check,” and **Send back**. Edit only the Web assignment, save and share again. Web gets version 2 to review. API remains accepted on version 1.
+
+On a hosted workspace with a configured provider, **Ask Baton Brain to draft** sends the idea and current pod names to that provider. It suggests up to five editable assignments. Nothing is saved or shared until a person chooses to do so. If the provider is unavailable, the app reports the failure and leaves the local template available.
+
+## What happens under the hood
+
+```mermaid
+flowchart LR
+    A[Type an idea] --> B[Local template or optional live suggestions]
+    B --> C[Edit a draft and save a revision]
+    C --> D[Share proposals]
+    D --> E[Each pod sees its work and proposal version]
+    E --> F[Accept or send back]
+    F --> G[Record the decision; start no code]
+    E --> H[Changing this assignment makes it pending again]
+```
+
+The page reads one shared record from `/api/plan`. A draft save specifies the revision the editor started from. If another editor saved first, Baton rejects the stale save rather than replacing their edits. Sharing compares assignment title, instructions and pod against the currently visible proposal. Only a changed assignment gets a new version and another review. A deleted assignment is marked withdrawn. A decision refers to one exact assignment version.
+
+Baton saves the plan and the activity note in the same SQLite database as the rest of the workspace. The browser refreshes the shared plan while visible. Draft edits in your current tab are preserved if someone else saves; you can copy them before explicitly loading the latest draft. This is a shared text editor with conflict detection, not simultaneous character-by-character editing. The plan stores recent revision labels, not a full document history.
+
+**Local rehearsal roles are not authentication.** The pod picker enables decisions only in an unprotected loopback workspace. A hosted shared passcode allows plan access, but approvals are rejected until the server can verify the member’s own pod identity. Do not substitute a browser-selected pod for that check. Accepting a proposal records a human decision; it does not start an agent, run commands or send an external notification.
+
+## Code and tests
+
+- [Plan page](../src/app/dashboard/plan/page.tsx): editor, proposal and feedback views.
+- [Plan route](../src/app/api/plan/route.ts): request validation, optional draft generation and review policy.
+- [Plan storage](../src/lib/shared-plan.ts): version checks, proposal changes and in-app updates.
+- [Integration checks](../tests/shared-plan.test.mjs): decision and version conflicts, unrelated approvals, withdrawal, restart, and hosted-style passcode checks.
+
+```sh
+npm run build
+node --test tests/shared-plan.test.mjs
+```

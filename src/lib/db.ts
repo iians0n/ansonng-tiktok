@@ -284,7 +284,7 @@ export const isDemo = () => ["1", "true"].includes(process.env.BATON_DEMO_MODE |
  * If an older pre-Spaces database already has `global_context` rows but zero `spaces`,
  * backfills only the collaborative Spaces tables without wiping existing pods.
  */
-function getDb(): Database.Database {
+export function getDb(): Database.Database {
   if (globalForDb.__batonDb) {
     return globalForDb.__batonDb;
   }
