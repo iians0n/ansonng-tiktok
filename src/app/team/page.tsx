@@ -282,6 +282,7 @@ export default function TeamPage() {
           <a className={styles.navActive} href="/team">
             Chat
           </a>
+          <a href="/dashboard/plan">Plan</a>
           <a href="/dashboard">
             Dashboard <ArrowUpRight size={13} />
           </a>

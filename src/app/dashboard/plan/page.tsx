@@ -87,6 +87,7 @@ export default function SharedPlanPage() {
   const myProposals = proposals.filter(p => actingPod === "" || p.podId === actingPod);
   const podName = (id: string) => view?.pods.find(p => p.id === id)?.name ?? id;
   const staleDraft = dirty && view && editingRevision !== view.plan.revision;
+  const incomplete = draft.assignments.some(a => !a.podId || !a.title.trim() || !a.instructions.trim());
 
   return (
     <main className={styles.page}>
@@ -117,9 +118,10 @@ export default function SharedPlanPage() {
       <section className={styles.panel} aria-labelledby="assign-heading">
         <h2 id="assign-heading">2. Assign proposed work</h2>
         <p>Save edits first. Sharing lets pods review their assignments and leaves other accepted work alone.</p>
-        {draft.assignments.map((a, index) => <fieldset key={a.id} className={styles.assignment}>
+        {draft.assignments.map((a, index) => <fieldset key={a.id} className={styles.assignment} disabled={busy}>
           <legend>Assignment {index + 1}</legend>
           <label>Pod <select value={a.podId} onChange={e => editAssignment(a.id, { podId: e.target.value })}>
+            <option value="" disabled>Choose a pod</option>
             {view?.pods.map(p => <option key={p.id} value={p.id}>{p.name} · {p.owner}</option>)}
           </select></label>
           <label>Title <input value={a.title} maxLength={100} onChange={e => editAssignment(a.id, { title: e.target.value })} /></label>
@@ -129,19 +131,20 @@ export default function SharedPlanPage() {
         <div className={styles.actions}>
           <button disabled={busy || !view?.pods.length || draft.assignments.length >= 10}
             onClick={() => edit({ assignments: [...draft.assignments,
-              { id: crypto.randomUUID(), podId: view!.pods[0].id, title: "", instructions: "" }] })}>Add assignment</button>
-          <button disabled={busy || !dirty || !view || !!staleDraft || !draft.idea.trim() || !draft.document.trim()}
+              { id: crypto.randomUUID(), podId: "", title: "", instructions: "" }] })}>Add assignment</button>
+          <button disabled={busy || !dirty || !view || !!staleDraft || incomplete || !draft.idea.trim() || !draft.document.trim()}
             onClick={() => void send({ action: "save", expectedRevision: editingRevision, ...draft }, "Draft saved.")}>Save draft</button>
           <button className={styles.primary} disabled={busy || dirty || !view?.plan.document}
             onClick={() => void send({ action: "publish", expectedRevision: editingRevision }, "Proposals shared. No work has started.")}>Share proposals</button>
         </div>
+        {incomplete && <p className={styles.caption}>Choose a pod and fill in the title and instructions for each assignment.</p>}
         {view && !view.pods.length && <p className={styles.caption}>Join a pod in <a href="/team">Team chat</a> first.</p>}
       </section>
       <section className={styles.panel} aria-labelledby="inbox-heading">
         <h2 id="inbox-heading">3. Review the pod inbox</h2>
-        {view?.demoRoles
+        {view && (view.demoRoles
           ? <p><strong>Local rehearsal.</strong> Switch pods to try each person’s view. This selector does not verify real identities.</p>
-          : <p>Review is read-only here until a verified member identity is connected.</p>}
+          : <p>Assigned teammates review in their invited terminal. Ask them to type /plan. The shared workspace passcode cannot approve on their behalf.</p>)}
         <label>Pod inbox <select value={actingPod} onChange={e => setActingPod(e.target.value)}>
           <option value="">All pods</option>
           {view?.pods.map(p => <option key={p.id} value={p.id}>{p.name} · {p.owner}</option>)}

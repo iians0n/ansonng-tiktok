@@ -7,9 +7,13 @@ Open [live team chat](https://baton.iians0n.dev/team) with your workspace passco
 1. In a protected workspace, open **Team → Add member**. Enter the name and pod for the incoming teammate. Anyone with the workspace passcode can issue an invitation.
 2. Copy the private join link or the terminal command and give it to that person. Both carry the same single-use invitation. The link expires in 15 minutes. The plain `/join` address alone grants no access.
 3. The teammate can open the link and choose to join, or paste the command into a terminal with Node 22. The terminal uses Node’s built-in HTTPS client and readline. It requires no checkout, package install, model key or workspace passcode.
-4. The server checks the invitation, records who joined and returns a chat session bound to their supplied name and pod. That session can read team chat and post as the invited member for up to eight hours. Operators can revoke an invitation, including after redemption, to end the linked session early.
+4. The server checks the invitation, records who joined and returns a chat session bound to their supplied name and pod. That session can read and post team chat and review its own plan proposals for up to eight hours. Operators can revoke an invitation, including after redemption, to end the linked session early.
 
 The terminal and browser keep the member session in memory. Restarting the terminal or reloading the member tab requires a new invitation. Treat the copied command and link as private until used or revoked. Each person gets their own invitation. The broader shared-passcode MCP connection below remains available for trusted workspace operators.
+
+### Pass proposed work to an invited teammate
+
+Open **Plan** from team chat, edit the shared draft, and choose **Save draft** then **Share proposals**. Pick the pod created when each teammate accepted their invite. A connected terminal notices new or revised work within a few seconds. The teammate types `/plan` to read their own work, then `/yes 1` to accept proposal 1 or `/back 1` followed by feedback. A change to their assignment needs a new decision; the old version cannot be accepted. Baton records the decision and does not run code. [Plan walkthrough](SHARED_PLAN.md)
 
 ## First minute
 

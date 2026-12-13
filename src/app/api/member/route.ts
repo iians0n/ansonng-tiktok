@@ -9,6 +9,7 @@ import {
   withMemberWrite,
 } from "@/lib/member-invites";
 import { getTeamMessages, postMemberChat } from "@/lib/team";
+import { decideProposal, readPlan } from "@/lib/shared-plan";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,6 +25,14 @@ const requestBody = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("invite"), name: label, team: label }),
   z.strictObject({ action: z.literal("revoke"), invite }),
   z.strictObject({ action: z.literal("redeem"), invite }),
+  z.strictObject({ action: z.literal("plan") }),
+  z.strictObject({
+    action: z.literal("decide"),
+    id: label,
+    version: z.number().int().positive(),
+    decision: z.enum(["accepted", "sent_back"]),
+    feedback: z.string().trim().max(500).refine(value => !memberCredential.test(value)).optional(),
+  }),
   z.strictObject({
     action: z.literal("chat"),
     message: z.string().trim().min(1).max(2000).refine(value => !memberCredential.test(value)),
@@ -113,6 +122,16 @@ export async function POST(req: NextRequest) {
         return json(body.action === "invite" ? createMemberInvite(body) : revokeMemberInvite(body.invite));
       case "redeem":
         return json(redeemMemberInvite(body.invite));
+      case "plan": {
+        const member = resolveMemberSession(bearer(req));
+        return json({ proposals: readPlan().proposals.filter(proposal => proposal.podId === member.id) });
+      }
+      case "decide":
+        return json(withMemberWrite(bearer(req), member => {
+          // Approvals use the pod bound to the redeemed session, never request text.
+          const plan = decideProposal(member.id, body.id, body.version, body.decision, body.feedback);
+          return { proposals: plan.proposals.filter(proposal => proposal.podId === member.id) };
+        }));
       case "chat":
         return json(withMemberWrite(bearer(req), member => postMemberChat(member, body.message, body.requestId)));
     }
