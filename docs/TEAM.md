@@ -1,10 +1,10 @@
 # One workspace, one connection
 
-If someone has already started Baton, open their **/team** page. You can read the conversation immediately. Choose **Connect MCP** to bring it into your usual assistant. The person hosting Baton handles the server setup once.
+Open [live team chat](https://baton.iians0n.dev/team) with your workspace passcode, or use the **/team** page on your own server. You can read the conversation immediately. Choose **Connect MCP** to bring it into your usual assistant. The person hosting Baton handles the server setup once.
 
 ## First minute
 
-1. Copy the URL shown in **Connect MCP**. It ends in `/api/mcp`.
+1. Copy the URL shown in [Connect MCP](https://baton.iians0n.dev/team?connect=1). The hosted workspace uses `https://baton.iians0n.dev/api/mcp`.
 2. In a client that supports **Streamable HTTP**, add a server named `baton` and paste the URL. For a protected workspace, use the client’s Bearer token setting. Ask the host for the passcode privately. Keep it out of the URL, chat and repository.
 3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”** This can be a read-only request. No folder, editor hooks, API key for Baton, or separate terminal is required.
 

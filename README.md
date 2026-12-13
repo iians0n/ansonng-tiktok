@@ -2,10 +2,14 @@
 
 **One conversation for the whole team.** Connect your assistant once. Ask what changed, leave a handoff, and come back in a fresh session to pick up where the team left off.
 
+**[Open live team chat](https://baton.iians0n.dev/team)** · [Connect MCP](https://baton.iians0n.dev/team?connect=1) · [Live dashboard](https://baton.iians0n.dev/dashboard) · [Try the isolated sample without a passcode](#run-the-sample)
+
+The live workspace requires a passcode. Ask the workspace owner for it privately. For a walkthrough with disposable data, use the isolated sample.
+
 ## Connect to a running workspace
 
-1. Open your team’s **`/team`** page. You can start chatting here.
-2. Choose **Connect MCP**. Paste the copied URL into your assistant as a **Streamable HTTP** server. If the host requires a passcode, use the client’s Bearer token setting.
+1. Open [team chat](https://baton.iians0n.dev/team). You can start chatting here.
+2. Choose [Connect MCP](https://baton.iians0n.dev/team?connect=1) or paste `https://baton.iians0n.dev/api/mcp` into your assistant as a **Streamable HTTP** server. Set the workspace passcode in the client’s Bearer token setting.
 3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”**
 
 That’s the whole teammate setup. The team shares one database. Leave editor hooks and repository access for when you need code context. Chat is visible to everyone with workspace access. The browser shows updates automatically. Compatible MCP clients can subscribe, and any connected client can ask for a fresh summary.

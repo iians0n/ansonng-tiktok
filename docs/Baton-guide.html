@@ -5,10 +5,12 @@
 @media print{aside,.next,figcaption,dialog{display:none}body>div{display:block}article{break-before:page;padding:8px 0}article:first-child{break-before:auto}main{padding:0}table{min-width:0;font-size:11px}body{font-size:12px}pre{white-space:pre-wrap;color:#152333;background:#f0f4fa}img,figure,tr,h1,h2{break-inside:avoid}h1,h2{break-after:avoid}}
 </style><body><div><aside><strong>Baton</strong><span>From question to handoff<br>Product and engineering guide</span><nav><a href="#p0"><b>01</b>Start here</a><a href="#p1"><b>02</b>Team chat and MCP</a><a href="#p2"><b>03</b>Terms and reading paths</a><a href="#p3"><b>04</b>Research and market</a><a href="#p4"><b>05</b>Requirements</a><a href="#p5"><b>06</b>Follow one question</a><a href="#p6"><b>07</b>Three-minute demo</a><a href="#p7"><b>08</b>System architecture</a><a href="#p8"><b>09</b>Design decisions</a><a href="#p9"><b>10</b>Request trace</a><a href="#p10"><b>11</b>Hands-on tests</a><a href="#p11"><b>12</b>Setup and operation</a><a href="#p12"><b>13</b>CLI and MCP tools</a><a href="#p13"><b>14</b>HTTP reference</a><a href="#p14"><b>15</b>Source map</a><a href="#p15"><b>16</b>Verification</a><a href="#p16"><b>17</b>Companion apps</a></nav><button onclick="window.print()">Print guide</button></aside><main><article id="p0"><small>BATON &nbsp; / &nbsp; 01 &nbsp; START HERE</small><h1>Baton</h1>
 <p><strong>One conversation for the whole team.</strong> Connect your assistant once. Ask what changed, leave a handoff, and come back in a fresh session to pick up where the team left off.</p>
+<p><strong><a href="https://baton.iians0n.dev/team">Open live team chat</a></strong> · <a href="https://baton.iians0n.dev/team?connect=1">Connect MCP</a> · <a href="https://baton.iians0n.dev/dashboard">Live dashboard</a> · <a href="#p0-run-the-sample">Try the isolated sample without a passcode</a></p>
+<p>The live workspace requires a passcode. Ask the workspace owner for it privately. For a walkthrough with disposable data, use the isolated sample.</p>
 <h2 id="p0-connect-to-a-running-workspace">Connect to a running workspace</h2>
 <ol>
-<li>Open your team’s <strong><code>/team</code></strong> page. You can start chatting here.</li>
-<li>Choose <strong>Connect MCP</strong>. Paste the copied URL into your assistant as a <strong>Streamable HTTP</strong> server. If the host requires a passcode, use the client’s Bearer token setting.</li>
+<li>Open <a href="https://baton.iians0n.dev/team">team chat</a>. You can start chatting here.</li>
+<li>Choose <a href="https://baton.iians0n.dev/team?connect=1">Connect MCP</a> or paste <code>https://baton.iians0n.dev/api/mcp</code> into your assistant as a <strong>Streamable HTTP</strong> server. Set the workspace passcode in the client’s Bearer token setting.</li>
 <li>Ask <strong>“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”</strong></li>
 </ol>
 <p>That’s the whole teammate setup. The team shares one database. Leave editor hooks and repository access for when you need code context. Chat is visible to everyone with workspace access. The browser shows updates automatically. Compatible MCP clients can subscribe, and any connected client can ask for a fresh summary.</p>
@@ -534,10 +536,10 @@ npm run test:browser
 </tr>
 </tbody></table></div>
 <a class="next" href="#p1">Next &nbsp; → &nbsp; Team chat and MCP</a></article><article id="p1"><small>BATON &nbsp; / &nbsp; 02 &nbsp; TEAM CHAT AND MCP</small><h1>One workspace, one connection</h1>
-<p>If someone has already started Baton, open their <strong>/team</strong> page. You can read the conversation immediately. Choose <strong>Connect MCP</strong> to bring it into your usual assistant. The person hosting Baton handles the server setup once.</p>
+<p>Open <a href="https://baton.iians0n.dev/team">live team chat</a> with your workspace passcode, or use the <strong>/team</strong> page on your own server. You can read the conversation immediately. Choose <strong>Connect MCP</strong> to bring it into your usual assistant. The person hosting Baton handles the server setup once.</p>
 <h2 id="p1-first-minute">First minute</h2>
 <ol>
-<li>Copy the URL shown in <strong>Connect MCP</strong>. It ends in <code>/api/mcp</code>.</li>
+<li>Copy the URL shown in <a href="https://baton.iians0n.dev/team?connect=1">Connect MCP</a>. The hosted workspace uses <code>https://baton.iians0n.dev/api/mcp</code>.</li>
 <li>In a client that supports <strong>Streamable HTTP</strong>, add a server named <code>baton</code> and paste the URL. For a protected workspace, use the client’s Bearer token setting. Ask the host for the passcode privately. Keep it out of the URL, chat and repository.</li>
 <li>Ask <strong>“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”</strong> This can be a read-only request. No folder, editor hooks, API key for Baton, or separate terminal is required.</li>
 </ol>
