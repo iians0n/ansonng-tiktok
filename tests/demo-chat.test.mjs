@@ -110,6 +110,12 @@ test('npm run demo delivers typed messages both ways and recovers from rejected 
   const sample = await (await fetch(new URL('/api/state', demo.dashboard))).json();
   assert.equal(sample.demoMode, true);
   assert.ok(sample.nodes.some((node) => node.id === 'sync-engine'));
+  const rehearsal = await fetch(new URL('/api/plan', demo.dashboard));
+  assert.equal(rehearsal.status, 200);
+  const rehearsalPlan = await rehearsal.json();
+  assert.equal(rehearsalPlan.demoRoles, true);
+  assert.equal(rehearsalPlan.liveAvailable, false);
+  assert.equal(rehearsalPlan.plan.revision, 0);
 
   const invalid = 'z'.repeat(2001);
   demo.send(invalid);

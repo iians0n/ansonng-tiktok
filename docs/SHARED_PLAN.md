@@ -4,11 +4,13 @@ Baton gives a team one place to edit a proposed plan. Saving a draft does not as
 
 ## Two-minute local rehearsal
 
-1. Install with Node 22 and `npm ci`, then run `BATON_PLAN_DEMO=1 npm run dev` on the demo machine. This opt-in must not be used on the hosted service. Start with a disposable workspace so rehearsal edits do not appear in your normal plan.
-2. In [team chat](http://127.0.0.1:3000/team), join two pods, such as **Rin / Weather API** and **Lee / Weather Web**.
-3. Open [Shared plan](http://127.0.0.1:3000/dashboard/plan). Enter “Show the right temperature without converting it twice” and choose **Start local draft**. The template works without a provider.
-4. Add one assignment for each pod. Example: **Weather API**, “Confirm that the forecast response is Celsius”; **Weather Web**, “Convert once on the page.” Edit the plan, **Save draft**, then **Share proposals**. The inbox shows two proposals awaiting a decision, and recent team updates indicate who has work to review.
-5. In **Pod inbox**, switch to API and **Accept**. Switch to Web, leave “Add a below-freezing check,” and **Send back**. Edit only the Web assignment, save and share again. Web gets version 2 to review. API remains accepted on version 1.
+1. Run `npm run demo` from the checkout with Node 22.13 or later. Open the **Plan rehearsal** URL the launcher prints. The separate seeded sample already has pods and starts with an empty plan.
+2. Enter an idea, such as “Show the right temperature without converting it twice,” then choose **Start local draft**. The template works without a provider.
+3. Edit the draft and add two proposed assignments to different pods. For the example, ask one pod to confirm the API unit and the other to check the display conversion. Choose **Save draft**, then **Share proposals**.
+4. Under **Pod inbox**, choose the first pod and **Accept**. Switch to the second, leave “Add a below-freezing check,” and **Send back**.
+5. Edit only the second assignment, save, and share again. The changed proposal is now version 2 and needs another decision. The first stays accepted on version 1.
+
+The demo discards this plan and its proposals when you quit. To rehearse on a fresh non-demo checkout instead, install dependencies, then run `BATON_DB_PATH="$(mktemp -d)/baton.db" BATON_PLAN_DEMO=1 npm run dev`. Register two pods at [team chat](http://127.0.0.1:3000/team) and open [Shared plan](http://127.0.0.1:3000/dashboard/plan).
 
 On a hosted workspace with a configured provider, **Ask Baton Brain to draft** sends the idea and current pod names to that provider. It suggests up to five editable assignments. Nothing is saved or shared until a person chooses to do so. If the provider is unavailable, the app reports the failure and leaves the local template available.
 
