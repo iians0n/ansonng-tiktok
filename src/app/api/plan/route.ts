@@ -14,7 +14,8 @@ function localHost(req: NextRequest) {
 function demoRoles(req: NextRequest) {
   // The ordinary hosted workspace has a shared passcode, not per-pod identity.
   // Local role rehearsal deliberately does not carry approval rights to a hosted workspace.
-  return !getConfiguredAccessToken() && localHost(req);
+  const cloud = ["1", "true"].includes(process.env.BATON_CLOUD_MODE?.toLowerCase() ?? "");
+  return process.env.BATON_PLAN_DEMO === "1" && !cloud && !getConfiguredAccessToken() && localHost(req);
 }
 
 function view(req: NextRequest) {

@@ -18,7 +18,7 @@ const team = (base, name, group, headers) =>
 const post = (base, body, status, headers) => request(base, '/api/plan', body, headers).then(r => json(r, status));
 
 test('A shared plan is drafted, edited and published; only changed proposals need another human decision', async t => {
-  const workspace = await startWorkspace({ BATON_CLOUD_MODE: '1' });
+  const workspace = await startWorkspace({ BATON_PLAN_DEMO: '1' });
   t.after(() => workspace.close());
   const base = workspace.origin;
   const [api, web] = await Promise.all([team(base, 'Rin', 'Weather API'), team(base, 'Lee', 'Weather Web')]);
@@ -81,7 +81,7 @@ test('A shared plan is drafted, edited and published; only changed proposals nee
 });
 
 test('A hosted-style shared passcode cannot claim a pod identity for proposal decisions', async t => {
-  const workspace = await startWorkspace({ BATON_ACCESS_TOKEN: 'test-only-plan-pass', BATON_CLOUD_MODE: '1' });
+  const workspace = await startWorkspace({ BATON_ACCESS_TOKEN: 'test-only-plan-pass', BATON_CLOUD_MODE: '1', BATON_PLAN_DEMO: '1' });
   t.after(() => workspace.close());
   const base = workspace.origin;
   assert.equal((await request(base, '/api/plan')).status, 401);
@@ -95,4 +95,17 @@ test('A hosted-style shared passcode cannot claim a pod identity for proposal de
   await post(base, save, 200, headers);
   await post(base, { action:'publish', expectedRevision:1 }, 200, headers);
   await post(base, { action:'decide', id:'api', podId:api.nodeId, version:1, decision:'accepted' }, 403, headers);
+});
+
+
+test('A loopback hostname alone or a cloud process cannot activate rehearsal roles', async t => {
+  const defaultWorkspace = await startWorkspace();
+  t.after(() => defaultWorkspace.close());
+  const cloud = await startWorkspace({ BATON_PLAN_DEMO: '1', BATON_CLOUD_MODE: '1' });
+  t.after(() => cloud.close());
+  for (const workspace of [defaultWorkspace, cloud]) {
+    const snapshot = await json(await request(workspace.origin, '/api/plan'));
+    assert.equal(snapshot.demoRoles, false);
+    await post(workspace.origin, { action:'decide', id:'example', podId:'someone', version:1, decision:'accepted' }, 403);
+  }
 });

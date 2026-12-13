@@ -4,7 +4,7 @@ Baton gives a team one place to edit a proposed plan. Saving a draft does not as
 
 ## Two-minute local rehearsal
 
-1. Start your normal local Baton workspace (Node 22, `npm ci`, then `npm run dev`). Use a disposable workspace if you want to throw these messages away.
+1. Install with Node 22 and `npm ci`, then run `BATON_PLAN_DEMO=1 npm run dev` on the demo machine. This opt-in must not be used on the hosted service. Start with a disposable workspace so rehearsal edits do not appear in your normal plan.
 2. In [team chat](http://127.0.0.1:3000/team), join two pods, such as **Rin / Weather API** and **Lee / Weather Web**.
 3. Open [Shared plan](http://127.0.0.1:3000/dashboard/plan). Enter “Show the right temperature without converting it twice” and choose **Start local draft**. The template works without a provider.
 4. Add one assignment for each pod. Example: **Weather API**, “Confirm that the forecast response is Celsius”; **Weather Web**, “Convert once on the page.” Edit the plan, **Save draft**, then **Share proposals**. The inbox shows two proposals awaiting a decision, and recent team updates indicate who has work to review.
@@ -29,7 +29,7 @@ The page reads one shared record from `/api/plan`. A draft save specifies the re
 
 Baton saves the plan and the activity note in the same SQLite database as the rest of the workspace. The browser refreshes the shared plan while visible. Draft edits in your current tab are preserved if someone else saves; you can copy them before explicitly loading the latest draft. This is a shared text editor with conflict detection, not simultaneous character-by-character editing. The plan stores recent revision labels, not a full document history.
 
-**Local rehearsal roles are not authentication.** The pod picker enables decisions only in an unprotected loopback workspace. A hosted shared passcode allows plan access, but approvals are rejected until the server can verify the member’s own pod identity. Do not substitute a browser-selected pod for that check. Accepting a proposal records a human decision; it does not start an agent, run commands or send an external notification.
+**Local rehearsal roles are not authentication.** The pod picker enables simulated decisions only in a passcode-free, non-cloud loopback process started with `BATON_PLAN_DEMO=1`. A loopback host header alone does not activate it. A hosted shared passcode allows plan access, but approvals are rejected until the server can verify the member’s own pod identity. Do not substitute a browser-selected pod for that check. Accepting a proposal records a human decision; it does not start an agent, run commands or send an external notification.
 
 ## Code and tests
 
