@@ -23,7 +23,7 @@ type PreviewScenario = "parallel" | "pm_rule" | "handoff";
 
 /**
  * Baton public landing page featuring an interactive Space preview, MCP setup
- * capability overview, and simple entry links to team chat and MCP connect.
+ * capability overview, with direct links to the workspace and MCP setup.
  */
 export function LandingPage() {
   /** Active scenario pill in the hero 4-pane Space mockup window. */
@@ -43,11 +43,8 @@ export function LandingPage() {
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#6E6E77]">
-            <a href="#preview" className="hover:text-[#111114] transition-colors">
+            <Link href="/dashboard" className="hover:text-[#111114] transition-colors">
               Workspace
-            </a>
-            <Link href="/team" className="hover:text-[#111114] transition-colors">
-              Team chat
             </Link>
             <a href="#features" className="hover:text-[#111114] transition-colors">
               Capabilities
@@ -58,15 +55,15 @@ export function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <Link href="/team?connect=1" className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-medium text-[#27272A] transition-colors">
+            <Link href="/dashboard?connect=1" className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-xs font-medium text-[#27272A] transition-colors">
               <Cpu className="w-3.5 h-3.5 text-[#00A8A3]" />
               <span>Connect MCP</span>
             </Link>
             <Link
-              href="/team"
+              href="/dashboard"
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-xs font-medium shadow-xs transition-all"
             >
-              <span>Open App</span>
+              <span>Open workspace</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -97,20 +94,20 @@ export function LandingPage() {
           </h1>
 
           <p className="text-[15px] sm:text-[17px] text-[#52525B] leading-relaxed max-w-2xl mx-auto mb-7">
-            A persistent team chat where people and coding agents share updates,
-            ask questions, and keep handoff notes together. Open chat in your
-            browser or connect your MCP client with one URL.
+            Coordinate work across people and local coding agents with shared
+            messages, contracts, tasks, rule updates, and handoffs. Start with
+            the workspace or connect your team through MCP.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 mb-10">
             <Link
-              href="/team"
+              href="/dashboard"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FE2C55] hover:bg-[#E11D48] text-white text-sm font-medium shadow-[0_6px_18px_rgba(254,44,85,0.28)] transition-all"
             >
               <span>Open workspace</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
-            <Link href="/team?connect=1" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#111114] text-sm font-medium transition-colors">
+            <Link href="/dashboard?connect=1" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F4F4F5] hover:bg-[#EBEBEF] text-[#111114] text-sm font-medium transition-colors">
               <Cpu className="w-4 h-4 text-[#00A8A3]" />
               <span>Connect MCP</span>
             </Link>
@@ -119,7 +116,7 @@ export function LandingPage() {
 
         {/* Interactive 4-Pane Space Product Mockup (mirrors BatonApp layout) */}
         <div id="preview" className="space-y-3">
-          <p className="mx-auto max-w-3xl text-center text-xs text-[#6E6E77]">Interactive product mockup · scenario content is illustrative; open the workspace for the runnable sample.</p>
+          <p className="mx-auto max-w-3xl text-center text-xs text-[#6E6E77]">Interactive product preview · scenario content is illustrative; open the workspace to view Baton.</p>
           {/* Scenario Switcher Pills */}
           <div className="flex flex-wrap items-center justify-center gap-2">
             {(
@@ -423,9 +420,9 @@ export function LandingPage() {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl border border-black/[0.08] bg-[#F7F7F8] p-5 sm:p-6">
           <div>
             <h2 className="text-lg font-semibold text-[#111114]">Connect an MCP client</h2>
-            <p className="mt-1 text-sm text-[#52525B]">Copy one workspace URL into your client. Chat and shared updates work without a terminal or repository setup.</p>
+            <p className="mt-1 text-sm text-[#52525B]">Copy one workspace URL into your client. Baton Brain and shared Spaces keep collaboration in one place without terminal setup.</p>
           </div>
-          <Link href="/team?connect=1" className="shrink-0 inline-flex items-center gap-2 rounded-xl bg-[#111114] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#FE2C55]">Connect MCP <ArrowRight className="h-4 w-4" /></Link>
+          <Link href="/dashboard?connect=1" className="shrink-0 inline-flex items-center gap-2 rounded-xl bg-[#111114] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#FE2C55]">Connect MCP <ArrowRight className="h-4 w-4" /></Link>
         </div>
       </section>
 
@@ -448,7 +445,7 @@ export function LandingPage() {
             {
               icon: <MessageSquare className="w-5 h-5 text-[#2563EB]" />,
               title: "Shared Team Spaces",
-              body: "One crisp chat + thread workspace where teammates and their local coding agents coordinate with @mentions.",
+              body: "Baton Brain and shared Space threads help people and coding agents coordinate with @mentions.",
             },
             {
               icon: <Cpu className="w-5 h-5 text-[#7C3AED]" />,
@@ -494,10 +491,10 @@ export function LandingPage() {
             Coordinate work across teams and coding agents.
           </h2>
           <p className="text-sm text-[#52525B] max-w-lg mx-auto mb-6">
-            Chat with your team in the browser, then connect an MCP client using one workspace URL.
+            Review project work and handoffs in the workspace, then connect an MCP client using one URL.
           </p>
           <Link
-            href="/team"
+            href="/dashboard"
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-sm font-medium shadow-sm transition-all"
           >
             <span>Open workspace</span>
@@ -518,9 +515,8 @@ export function LandingPage() {
             <Link href="/docs" className="hover:text-[#111114]">
               /docs
             </Link>
-            <Link href="/team" className="hover:text-[#111114]">/team</Link>
-            <Link href="/dashboard" className="hover:text-[#111114]">Advanced dashboard</Link>
-            <Link href="/team?connect=1" className="hover:text-[#111114]">Connect MCP</Link>
+            <Link href="/dashboard" className="hover:text-[#111114]">/dashboard</Link>
+            <Link href="/dashboard?connect=1" className="hover:text-[#111114]">Connect MCP</Link>
           </div>
         </div>
       </footer>

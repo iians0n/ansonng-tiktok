@@ -1,20 +1,20 @@
 # Baton
 
-**One conversation for the whole team.** Connect your assistant once. Ask what changed, leave a handoff, and come back in a fresh session to pick up where the team left off.
+**Baton keeps decisions and handoffs in one place.** A developer can leave a note from a coding assistant. The next person can open **Baton Brain** in the dashboard and ask “What changed?”
 
-**[Open live team chat](https://baton.iians0n.dev/team)** · [Connect MCP](https://baton.iians0n.dev/team?connect=1) · [Live dashboard](https://baton.iians0n.dev/dashboard) · [Try the isolated sample without a passcode](#run-the-sample)
+**[Open the live dashboard](https://baton.iians0n.dev/dashboard)** · [Connect MCP](https://baton.iians0n.dev/dashboard?connect=1) · [Try the isolated sample without a passcode](#run-the-sample)
 
 The live workspace requires a passcode. Ask the workspace owner for it privately. For a walkthrough with disposable data, use the isolated sample.
 
 ## Connect to a running workspace
 
-1. Open [team chat](https://baton.iians0n.dev/team). You can start chatting here.
-2. Choose [Connect MCP](https://baton.iians0n.dev/team?connect=1) or paste `https://baton.iians0n.dev/api/mcp` into your assistant as a **Streamable HTTP** server. Set the workspace passcode in the client’s Bearer token setting.
+1. Open the [dashboard](https://baton.iians0n.dev/dashboard). Choose **Connect MCP** in the left sidebar, or open the [connection dialog directly](https://baton.iians0n.dev/dashboard?connect=1).
+2. Add `https://baton.iians0n.dev/api/mcp` to your assistant as a **Streamable HTTP** server. Set the workspace passcode in the client’s Bearer token setting.
 3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”**
 
-That’s the whole teammate setup. The team shares one database. Leave editor hooks and repository access for when you need code context. Chat is visible to everyone with workspace access. The browser shows updates automatically. Compatible MCP clients can subscribe, and any connected client can ask for a fresh summary.
+That’s the teammate setup. The dashboard and connected assistants use the same workspace database. Messages shared through MCP are visible in the dashboard’s pinned **Baton Brain** space. Use `baton_join_team` when you want to register a teammate name and receive a stable node ID.
 
-**Running it yourself?** With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [team chat](http://127.0.0.1:3000/team) or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
+**Running it yourself?** With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [the dashboard](http://127.0.0.1:3000/dashboard) and choose **Connect MCP**, or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
 
 [Try a two-person handoff](docs/TEAM.md) · [Host setup](docs/SETUP.md) · [Explore the architecture](#5-architecture-from-the-outside-in)
 
@@ -150,13 +150,13 @@ I need one durable place for the answer, several ways to submit it and two ways 
 
 ### Level 1 · Product flow
 
-The first job is to get up to speed. The [team page](src/app/team/page.tsx) and [direct MCP connection](src/app/api/mcp/route.ts) let a teammate do that without installing anything in a repository. A note shared from either interface becomes visible to the other. The [dashboard](src/components/BatonApp.tsx) adds structured questions, evidence, assignments and a downloadable handoff when ownership changes.
+The first job is to get up to speed. The familiar [dashboard](src/components/BatonApp.tsx) is the browser workspace. Its **Connect MCP** dialog opens at `/dashboard?connect=1`. A connected assistant reads and writes the shared workspace through the [MCP endpoint](src/app/api/mcp/route.ts). Shared messages appear in the pinned **Baton Brain** space. The compatibility routes `/team` and `/team?connect=1` redirect to the dashboard. The [team API](src/app/api/team/route.ts) remains available to the MCP tools. The dashboard also provides structured questions, evidence, assignments and a downloadable handoff.
 
 I separated **joining a conversation** from **granting access to code** because they require different information and permissions. An incoming owner can ask why the API returns Celsius without choosing a folder or letting a server inspect files. Connecting a checkout becomes useful when the owner needs to check the schema itself.
 
 ```mermaid
 flowchart LR
-  Person[Teammate] --> UI[Team chat or dashboard]
+  Person[Teammate] --> UI[Dashboard]
   UI --> Routes[Application routes]
   CLI[Terminal client] --> Routes
   MCP[MCP assistant] -->|One URL| Routes
@@ -286,9 +286,9 @@ I optimized for a reproducible demonstration that one reviewer can run locally, 
 
 ## 6. What changed after testing
 
-**The most important setup change came from watching the first step.** The original path asked someone who wanted to read a handoff to choose a repository, install an adapter and understand a pod. I moved that work behind the advanced dashboard. A direct MCP connection can discover the workspace before the person registers. Registration is needed for an addressable assignment.
+**The most important setup change came from watching the first step.** The first versions exposed a separate browser chat and made users decide between chat and the dashboard. The final entry point is the familiar dashboard, with a one-click **Connect MCP** dialog and one shared workspace. A connected assistant can discover context before registration. Use `baton_join_team` only when the teammate needs a stable identity for addressable assignments.
 
-In the [two-client test](tests/team-mcp.test.mjs), one team records the Celsius decision. A subscriber receives a change notification. A new client reconnects after a server restart and retrieves the same handoff. The [browser test](tests/team.e2e.mjs) deliberately loses a successful response to check that retrying creates one note. It also checks that a new workspace opens on chat instead of the old repository setup prompt.
+In the [two-client MCP test](tests/team-mcp.test.mjs), one client records the Celsius decision, another receives a change notification, then reconnects after a server restart and retrieves the same handoff. Browser-level checks cover the dashboard flow and resilient writes. The `/team` URLs are compatibility redirects, while the shared `/api/team` route remains available to MCP operations.
 
 I used four exercises to test different failure modes. The two app exercises start with a working scaffold and a deliberately missing function. They show the difference between discussing a change, implementing it and verifying the result. The handoff and recovery exercises focus on what survives a change of owner or a connection failure.
 

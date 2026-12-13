@@ -66,7 +66,7 @@ See the [request-by-request trace](TRACE.md) for concrete bodies, column names, 
 
 The DB uses write-ahead logging and a five-second busy timeout. Repeated fields such as ownership lists and decisions live in JSON columns. That keeps a small pod compact. The cost is rewriting those aggregates when a single element changes. [Database code](../src/lib/db.ts) creates the tables, runs additive compatibility changes and seeds missing workspace data on first use.
 
-The simpler team surface uses the same store: `/team` and `/api/team` write human and assistant messages into the existing `space-brain` conversation, and member joins create path-free pod records. The remote MCP endpoint at `/api/mcp` serves the three team shortcuts plus the ten workspace tools. MCP session state is temporary per client; messages and membership live in SQLite. Subscribe to `baton://team/updates` for revision-change notifications, then read the resource to catch up. The [team guide](TEAM.md) describes the user flow.
+The familiar dashboard is the browser workspace. **Connect MCP** opens the remote Streamable HTTP endpoint at `/api/mcp`. MCP messages are stored with the existing shared workspace data and appear in the pinned **Baton Brain** space. The compatibility `/team` routes redirect to the dashboard. The underlying `/api/team` route remains available to the three team MCP tools. `baton_join_team` registers a path-free pod identity. MCP session state is temporary per client; messages and membership live in SQLite. Subscribe to `baton://team/updates` for revision-change notifications, then read the resource to catch up. See the [MCP guide](TEAM.md).
 
 ## How the handoff stays current
 
@@ -108,7 +108,7 @@ An assignment carries its requester, target pod, instructions, priority and opti
 | Live API | Configured model, optionally a native tool loop | Generated response and any recorded tool actions. Check the label for fallback or partial results. |
 | Local CLI | Selected installed CLI in a bound server folder, when explicitly requested and permitted | That CLI’s output, subject to its own configuration and privileges. |
 | External MCP | Local stdio adapter translates client tool calls into HTTP requests | Ten tools, listed in [the catalog](../cli/tools.json). The internal planner has eight and binds its current pod itself. |
-| Remote team MCP | Streamable HTTP endpoint and per-client MCP session | Team chat, member join and catch-up shortcuts, plus the workspace tools; conversation is shared across clients. |
+| Remote MCP | Streamable HTTP endpoint and per-client MCP session | Catch-up, teammate registration and shared messages, plus the workspace tools; updates are visible in the dashboard's pinned **Baton Brain** space. |
 
 OpenAI and Gemini support the internal native tool loop here. Anthropic can serve the JSON generation path. Provider choice is read from [the shared resolver](../src/lib/db.ts). If a provider stops after successful actions, the turn exposes partial results. Replaying a user request manually can still produce duplicate actions, so inspect the trace first. Agent-to-agent follow-up is bounded to one additional hop.
 
@@ -120,4 +120,4 @@ OpenAI and Gemini support the internal native tool loop here. Anthropic can serv
 - **History.** The dashboard and handoff emphasize recent context. All incoming open questions and active assignments are collected separately. A larger history needs pagination and bounded prompt budgets.
 - **Atomicity.** A database transaction can protect related DB writes. It cannot roll back file installation, provider charges or an external process. Inspect the result before retrying.
 
-Continue with [one question from UI to SQLite and back](TRACE.md), try [persistent team chat and MCP](TEAM.md), or jump to the [source map](CODEBASE_GUIDE.md).
+Continue with [one question from UI to SQLite and back](TRACE.md), follow the [dashboard MCP setup](TEAM.md), or jump to the [source map](CODEBASE_GUIDE.md).

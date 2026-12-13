@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Shield,
   Users,
+  Menu,
   X,
 } from "lucide-react";
 import type {
@@ -27,6 +28,7 @@ import { DynamicGraphView } from "./graph/DynamicGraphView";
 import { MermaidView } from "./MermaidView";
 import { PmAdminRulesModal } from "./PmAdminRulesModal";
 import { CliQuickstartModal } from "./CliQuickstartModal";
+import { ConnectMcpDialog } from "./chat/ConnectMcpDialog";
 
 /**
  * Switchable human teammate personas used when posting messages/replies or
@@ -76,6 +78,13 @@ export function BatonApp() {
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   /** Whether the right-hand `MembersPane` is expanded. */
   const [membersOpen, setMembersOpen] = useState<boolean>(true);
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 1180px)");
+    const resize = () => setMembersOpen(!narrow.matches);
+    resize();
+    narrow.addEventListener("change", resize);
+    return () => narrow.removeEventListener("change", resize);
+  }, []);
   /** Active pod ID inspected in `ContextHandoffTab` and highlighted in `DynamicGraphView`. */
   const [selectedPodId, setSelectedPodId] = useState<string>("sync-engine");
   /** Active human persona identity attached to outgoing messages/replies. */
@@ -102,6 +111,8 @@ export function BatonApp() {
   const [pmRulesModalOpen, setPmRulesModalOpen] = useState(false);
   /** Controls visibility of `CliQuickstartModal` (Connect Local Agent / MCP setup). */
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
+  const [channelsOpen, setChannelsOpen] = useState(false);
+  const [connectMcpDialogOpen, setConnectMcpDialogOpen] = useState(false);
   /** Controls visibility of the top-right "Reset Workspace" dropdown popover. */
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
   /** In-flight lock disabling the reset button while `POST /api/reset` runs. */
@@ -154,6 +165,8 @@ export function BatonApp() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      setChannelsOpen(false);
+      if (window.matchMedia("(max-width: 1180px)").matches) setMembersOpen(false);
       if (pmRulesModalOpen) setPmRulesModalOpen(false);
       else if (mcpModalOpen) setMcpModalOpen(false);
       else if (resetMenuOpen) setResetMenuOpen(false);
@@ -204,6 +217,16 @@ export function BatonApp() {
         setExecutionMode("replay");
         if (typeof window !== "undefined") {
           const params = new URLSearchParams(window.location.search);
+          if (params.get("space") === "space-brain" && data.spaces.some((space) => space.id === "space-brain")) {
+            setActiveSpaceId("space-brain");
+          }
+          if (params.get("connect") === "1") {
+            setConnectMcpDialogOpen(true);
+            // A refresh should keep the selected pod or space without reopening setup.
+            const url = new URL(window.location.href);
+            url.searchParams.delete("connect");
+            window.history.replaceState(window.history.state, "", url);
+          }
           const deepNode = params.get("node");
           if (deepNode && data.nodes.some((n) => n.id === deepNode)) {
             setSelectedPodId(deepNode);
@@ -836,43 +859,59 @@ export function BatonApp() {
     <div className="h-screen w-screen flex flex-col bg-white text-[#111114] overflow-hidden">
       {/* Subtle chromatic brand accent bar */}
       <div className="baton-chromatic-bar w-full shrink-0" />
+      <div className="flex shrink-0 items-center justify-between border-b border-[#E8E8EC] bg-[#F7F7F8] px-3 py-2 md:hidden">
+        <button type="button" aria-expanded={channelsOpen} aria-controls="channels"
+          onClick={() => setChannelsOpen((visible) => !visible)}
+          className="inline-flex items-center gap-2 text-sm font-semibold">
+          {channelsOpen ? <X size={17} /> : <Menu size={17} />} Channels
+        </button>
+        <button type="button" aria-haspopup="dialog"
+          onClick={() => { setChannelsOpen(false); setConnectMcpDialogOpen(true); }}
+          className="rounded-lg border border-black/[0.08] bg-white px-3 py-2 text-xs font-medium">
+          Connect MCP
+        </button>
+      </div>
       {disconnected && <div role="status" className="shrink-0 bg-amber-100 px-4 py-2 text-center text-xs text-amber-950">
         Connection lost. Showing the last saved view. <button type="button" className="underline" onClick={() => void fetchState(false)}>Retry now</button>
       </div>}
       <div className="baton-layout flex-1 min-h-0 flex overflow-hidden">
       {/* Pane 1 & 2: Left Icon Rail (52px) + Spaces List Sidebar (208px) */}
-      <SpacesSidebar
-        spaces={state.spaces}
-        activeSpaceId={activeSpace?.id || ""}
-        onSelectSpace={(id) => {
-          setActiveSpaceId(id);
-          setCenterTab("messages");
-        }}
-        onCreateSpace={handleCreateSpace}
-        activeRailMode={railMode}
-        onChangeRailMode={setRailMode}
-        globalContext={state.globalContext}
-        nodes={state.nodes}
-        currentPersona={currentPersona}
-        personas={PERSONAS}
-        onChangePersona={setCurrentPersona}
-        onOpenMcpModal={() => setMcpModalOpen(true)}
-        onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
-        demoMode={state.demoMode}
-      />
+      <div id="channels" className={channelsOpen ? "shrink-0 max-md:w-full" : "hidden shrink-0 md:block"}>
+        <SpacesSidebar
+          spaces={state.spaces}
+          activeSpaceId={activeSpace?.id || ""}
+          onSelectSpace={(id) => {
+            setChannelsOpen(false);
+            setActiveSpaceId(id);
+            setCenterTab("messages");
+          }}
+          onCreateSpace={async (name) => { await handleCreateSpace(name); setChannelsOpen(false); }}
+          activeRailMode={railMode}
+          onChangeRailMode={(mode) => { setChannelsOpen(false); setRailMode(mode); }}
+          globalContext={state.globalContext}
+          nodes={state.nodes}
+          currentPersona={currentPersona}
+          personas={PERSONAS}
+          onChangePersona={setCurrentPersona}
+          onOpenMcpModal={() => setMcpModalOpen(true)}
+          onOpenConnectMcp={() => setConnectMcpDialogOpen(true)}
+          onOpenPmRulesModal={() => setPmRulesModalOpen(true)}
+          demoMode={state.demoMode}
+        />
+      </div>
 
       {/* Pane 3: Flexible Center Stage (Spaces Chat/Context, React Flow Graph, or Mermaid View) */}
-      <div className="flex-1 flex flex-col min-w-0 bg-white">
+      <div className={`flex-1 flex flex-col min-w-0 bg-white ${channelsOpen ? "max-md:hidden" : ""}`}>
         {railMode === "spaces" && activeSpace ? (
           <>
             {/* Space Top Header: Title/Visibility, PM Rules badge, Reset menu, Members toggle, and Underlined Tabs */}
             <header className="px-5 pt-3 border-b border-[#E8E8EC] bg-white shrink-0">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-baseline gap-2.5 min-w-0">
                   <h1 className="text-[16px] font-semibold text-[#111114] tracking-[-0.01em] truncate">
                     {activeSpace.name}
                   </h1>
-                  <span className="text-xs text-[#9898A3] shrink-0">
+                  <span className="hidden md:block text-xs text-[#9898A3] shrink-0">
                     {activeSpace.visibility}
                   </span>
                 </div>
@@ -1144,6 +1183,7 @@ export function BatonApp() {
         runtimeStatus={state.runtimeStatus}
         onReposConnected={handleReposConnected}
       />
+      <ConnectMcpDialog open={connectMcpDialogOpen} onClose={() => setConnectMcpDialogOpen(false)} />
 
       {/* Ephemeral Bottom-Right Status Toast */}
       {toast && (

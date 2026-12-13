@@ -4,7 +4,7 @@
 
 The CLI and MCP adapter are clients of the server-owned workspace; see [Design decisions](DESIGN_DECISIONS.md) for the tradeoffs and local file visibility boundary.
 
-For a persistent team conversation without repository setup, use the [team page and remote MCP endpoint](TEAM.md). This guide below covers the repository-aware CLI and its ten workspace tools.
+For a persistent team workspace without repository setup, use the dashboard’s [MCP connection](TEAM.md). This guide below covers the repository-aware CLI and its ten workspace tools.
 
 To try the CLI without using a personal repository, start a [disposable two-terminal lab](FIELD_TESTS.md#set-up-a-disposable-workspace). Its `mcp-call` shortcut runs the [example stdio client](../examples/call-tool.mjs).
 
@@ -92,9 +92,9 @@ When `init` runs with agent integrations enabled, it generates MCP entries and l
 
 ### Remote team MCP connection
 
-For chat and shared updates, open `/team` and choose **Connect MCP**. Add the copied URL to a Streamable HTTP client. If required, set the Bearer token separately. There is no local CLI process or repository setup for this path.
+To connect an assistant to shared updates, open `/dashboard` and choose **Connect MCP** in the sidebar, or use `/dashboard?connect=1`. Add the copied URL to a Streamable HTTP client. If required, set the Bearer token separately. There is no local CLI process or repository setup for this path. Shared messages appear in the dashboard’s pinned **Baton Brain** space.
 
-The HTTP connection adds `baton_catch_up`, `baton_join_team` and `baton_chat` to the ten tools below. A client can subscribe to `baton://team/updates` and read it again when the workspace changes. For the arguments, examples and reconnect behavior, see [Team chat and one-step MCP setup](TEAM.md).
+The HTTP connection adds `baton_catch_up`, `baton_join_team` and `baton_chat` to the ten tools below. Use `baton_join_team` to register an addressable teammate identity. A client can subscribe to `baton://team/updates` and read it again when the workspace changes. For the arguments, examples and reconnect behavior, see [Dashboard and MCP setup](TEAM.md). The browser `/team` routes are compatibility redirects; `/api/team` remains a server API for shared data.
 
 ## MCP tools
 

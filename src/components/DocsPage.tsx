@@ -31,8 +31,8 @@ export function DocsPage() {
           <span className="ml-1 border-l border-zinc-200 pl-3 font-normal text-zinc-600">Guide</span>
         </Link>
         <div className="flex items-center gap-2">
-          <Link href="/team" className="rounded-lg px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100">Team chat</Link>
-          <Link href="/team?connect=1" className="rounded-lg bg-zinc-950 px-3 py-2 text-sm font-medium text-white">Connect MCP</Link>
+
+          <Link href="/dashboard" className="rounded-lg bg-zinc-950 px-3 py-2 text-sm font-medium text-white">Open workspace</Link>
         </div>
       </div>
     </header>
@@ -42,7 +42,7 @@ export function DocsPage() {
       </nav>
       <article className="min-w-0 text-[15px] leading-7 [overflow-wrap:anywhere]">
         <h1 className="mb-3 text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl">From question to handoff</h1>
-        <p className="mb-7 text-sm leading-6 text-zinc-600">Start by opening <Link href="/team" className="font-medium text-zinc-950 underline">team chat</Link>. No terminal, coding agent, or repository is needed. To connect an MCP client, choose <Link href="/team?connect=1" className="font-medium text-zinc-950 underline">Connect MCP</Link> and copy the workspace URL. Folder and repository setup is optional.</p>
+        <p className="mb-7 text-sm leading-6 text-zinc-600">Start in the <Link href="/dashboard" className="font-medium text-zinc-950 underline">workspace</Link> to browse the Baton interface. Use Baton Brain and shared Spaces to coordinate work, or choose <Link href="/dashboard?connect=1" className="font-medium text-zinc-950 underline">Connect MCP</Link> to connect your coding client.</p>
         <Chapter index={0}>
           <p>What does the next developer need to know before editing a file? Baton collects the service boundary, decisions, unresolved questions and assigned work in one place. Start with a short human brief, then give the same context to a coding agent as Markdown.</p>
           <div className="grid gap-3 sm:grid-cols-3">{[

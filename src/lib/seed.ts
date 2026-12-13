@@ -111,7 +111,7 @@ export function createSeedGlobalContext(
       id: "global-default",
       projectName: "Baton Workspace (Clean Slate)",
       globalGoal:
-        "Share decisions and handoffs across teams through team chat and MCP.",
+        "Share decisions and handoffs across teams through Baton Brain and MCP.",
       contextVersion: 1,
       constraints: [
         {
@@ -694,7 +694,7 @@ export function createSeedChatMessages(
         authorType: "brain",
         authorName: "Baton Brain",
         agentKind: "brain",
-        body: "Workspace ready. Open Team chat to share an update or choose Connect MCP to bring your assistant into this workspace.",
+        body: "Workspace ready. Ask Baton Brain for updates or choose Connect MCP in the sidebar to add your assistant.",
         mentions: [],
         mcpTool: "mcp_ready",
         replies: [],

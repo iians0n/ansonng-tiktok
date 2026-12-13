@@ -8,7 +8,7 @@ Start at the top if you have never seen Baton. Follow the same question through 
 | --- | --- | --- |
 | Research | Why investigate this problem? What can existing tools do? | [Research](RESEARCH.md) and [requirements](REQUIREMENTS.md) |
 | 1 · Product | Why would I use this? What do I click? | [Reviewer walkthrough](REVIEWER_WALKTHROUGH.md) |
-| Quick path · Team | How do teammates share persistent chat and connect MCP without a repo? | [Team chat and one-step MCP setup](TEAM.md) |
+| Quick path · Connect MCP | How do teammates connect an assistant to the shared workspace? | [Dashboard and MCP setup](TEAM.md) |
 | 2 · System | Which components own state and which produce views? | [Architecture](ARCHITECTURE.md) |
 | 2 · Design rationale | Why this shape, what alternatives, and what would change at scale? | [Design decisions and interview guide](DESIGN_DECISIONS.md) |
 | 3 · One operation | What changes between an open question and a downloaded answer? | [Request trace](TRACE.md) |
@@ -18,7 +18,7 @@ Start at the top if you have never seen Baton. Follow the same question through 
 
 **Running it yourself?** Use [Setup and operation](SETUP.md) to choose a temporary example, persistent workspace, optional provider or local checkout. The public `/docs` page inside the app is a quick reference. These files cover implementation details.
 
-**In a hurry?** Open `/team` for persistent team chat, then copy its `/api/mcp` endpoint into a compatible remote MCP client. The [team quick guide](TEAM.md) explains this shortest path without repository onboarding.
+**In a hurry?** Open `/dashboard?connect=1`, copy the MCP endpoint into a compatible Streamable HTTP client, and ask it to catch you up. Shared messages appear in the pinned **Baton Brain** space. See the [quick guide](TEAM.md).
 
 ## Glossary
 

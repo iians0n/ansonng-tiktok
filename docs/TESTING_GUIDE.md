@@ -36,7 +36,7 @@ After `npm run build`, these commands reuse the current production build. Rebuil
 | `node --test tests/cli-reliability.test.mjs` | [CLI preview, config handling, retry, credentials and identity](../tests/cli-reliability.test.mjs) |
 | `node --test tests/auth.test.mjs tests/replay-fallback.test.mjs` | [Passcode and cloud mode](../tests/auth.test.mjs), [offline handoff across restart](../tests/replay-fallback.test.mjs) |
 | `node --test tests/team-mcp.test.mjs` | Remote MCP initialization, team tools/resource, update subscriptions, auth and session lifecycle using an isolated local server; no paid provider required. |
-| `npm run test:browser` | [Chromium walkthrough](../tests/browser.e2e.mjs), [team chat journey](../tests/team.e2e.mjs), file contents, draft retention, narrow windows, recovery after an acknowledged write loses its response, report acceptance and both offline apps |
+| `npm run test:browser` | [Chromium walkthrough](../tests/browser.e2e.mjs), dashboard and shared-workspace flows, file contents, draft retention, narrow windows, recovery after an acknowledged write loses its response, report acceptance and both offline apps |
 | `npm run test:example-units` | Weather and Amulet API, web, request builder and conversion tests on temporary ports |
 | `npm run test:examples` | The example units and [both browser journeys](../tests/examples.e2e.mjs) |
 | `npm run test:docs` | Markdown link targets, documented HTTP operations and external tool arguments |
@@ -53,7 +53,7 @@ After `npm run build`, these commands reuse the current production build. Rebuil
 | Publish from a dependency | The next handoff contains the new contract without forcing a refresh. |
 | Change data during compilation | A package from the previous revision cannot become the current cached result. |
 | Poll twice while idle | The second conditional request returns `304`. A chat-only change updates the state without changing the handoff. |
-| Join and retry | The team API creates a path-free member record once. Rejoining the same name/team preserves existing fields and revision. Reusing a chat `requestId` with changed content returns `409`. |
+| Join and retry | The `baton_join_team` MCP tool creates a path-free member record once. Rejoining the same name/team preserves existing fields and revision. Reusing a chat `requestId` with changed content returns `409`. |
 | Share a note | A remember/note/handoff message is acknowledged, appears once in conversation history, and is visible in recent updates to another client. |
 | Connect with remote MCP | Initialization creates a client session; catch-up reads workspace state; a subscribed `baton://team/updates` resource signals a revision change and can be reread. |
 | Send a long history | The newest mention still arrives and earlier replies stay attached to the right thread. |

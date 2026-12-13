@@ -1,6 +1,6 @@
 # HTTP API reference
 
-[Team chat and one-step MCP setup](./TEAM.md) · [Architecture](./ARCHITECTURE.md) · [CLI and MCP](./CLI.md) · [Project README](../README.md)
+[Dashboard and MCP setup](./TEAM.md) · [Architecture](./ARCHITECTURE.md) · [CLI and MCP](./CLI.md) · [Project README](../README.md)
 
 For the reasoning behind separate question, task and conversation contracts, see [Design decisions](DESIGN_DECISIONS.md).
 
@@ -38,7 +38,7 @@ When `BATON_ACCESS_TOKEN` is configured, use the browser session or an `Authoriz
 | `POST /api/mcp` | Streamable HTTP MCP transport. Initialize a client session, then send MCP JSON-RPC requests using its `Mcp-Session-Id`. Exposes the shared-workspace team tools and the existing workspace tools. | MCP JSON-RPC response; initialization returns a session ID. | `400` invalid request or unsupported transport; `404` expired session; `503` session limit. |
 | `GET /api/mcp` | Open or resume the session's server-sent event stream. A subscribed `baton://team/updates` resource receives update notifications when the shared workspace revision changes. | SSE stream. | `400` missing initialization; `404` expired session. |
 | `DELETE /api/mcp` | Close an MCP session. | `200`/transport acknowledgement. | `404` expired session. |
-| `GET /api/team` | Read recent team conversation, members and workspace updates. Supports `If-None-Match`; snapshot includes `revision`, `projectName`, `mode` and `liveAvailable`. | `200` snapshot; `304` unchanged. | `500` read failure. |
+| `GET /api/team` | Read shared team messages, members and workspace updates for MCP and other clients. There is no separate browser chat; `/team` redirects to the dashboard. Supports `If-None-Match`; snapshot includes `revision`, `projectName`, `mode` and `liveAvailable`. | `200` snapshot; `304` unchanged. | `500` read failure. |
 | `POST /api/team` | Join: `{ "action":"join", "name":"Anson", "team":"Weather API" }`. Chat: `{ "action":"chat", "name":"Anson", "message":"What changed?", "requestId":"retry-key", "mode":"replay" }`. Chat mode defaults to local replay; provider use requires explicit `live`. | Join returns `{nodeId,snapshot}`; chat returns `{reply,snapshot,userMessageId,replyMessageId}`. | `400` invalid or oversized fields; `409` join in demo mode, identity conflict or reused requestId with different content; `500` operation failure. |
 | `POST /api/onboard` | Register a CLI snapshot. Requires `repoName`. Optional `repoPath`, `activeAgent`, `owner`, `branch`, `mode`, `docs`, `manifests`, `intentComments`, `recentCommits`, `directoryTree`. Limit 256 KiB. | `200 {node, localContextMarkdown, executionMode, replayed, traceLabel}` | `400` invalid snapshot; `403` policy rejection; `413` payload too large; `500`. |
 | `GET /api/repos/files?nodeId=<pod>&path=<relative>` | Omit `path` to list files. A metadata-only response has `connectedOnDisk:false`. Supply a relative path to read a connected file. | `200` file result. | `400` invalid path; `404` missing pod/file; `500`. |
@@ -73,4 +73,4 @@ When `BATON_ACCESS_TOKEN` is configured, use the browser session or an `Authoriz
 
 See [all route implementations](../src/app/api), [the source map](CODEBASE_GUIDE.md) and [CLI/MCP](CLI.md).
 
-For the easiest persistent conversation and MCP connection, start with [Team chat and one-step MCP setup](./TEAM.md).
+For the easiest shared-workspace and MCP connection, start with [Dashboard and MCP setup](./TEAM.md).

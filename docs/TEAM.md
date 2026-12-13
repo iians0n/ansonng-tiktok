@@ -1,56 +1,52 @@
-# One workspace, one connection
+# Connect a team through the dashboard
 
-Open [live team chat](https://baton.iians0n.dev/team) with your workspace passcode, or use the **/team** page on your own server. You can read the conversation immediately. Choose **Connect MCP** to bring it into your usual assistant. The person hosting Baton handles the server setup once.
+Baton has one shared workspace. Open the [dashboard](https://baton.iians0n.dev/dashboard) and choose **Connect MCP** in the left sidebar. The setup dialog copies the endpoint and a first prompt. Your assistant then uses the same workspace as the dashboard.
 
 ## First minute
 
-1. Copy the URL shown in [Connect MCP](https://baton.iians0n.dev/team?connect=1). The hosted workspace uses `https://baton.iians0n.dev/api/mcp`.
-2. In a client that supports **Streamable HTTP**, add a server named `baton` and paste the URL. For a protected workspace, use the client’s Bearer token setting. Ask the host for the passcode privately. Keep it out of the URL, chat and repository.
-3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”** This can be a read-only request. No folder, editor hooks, API key for Baton, or separate terminal is required.
+1. Open [Connect MCP in the dashboard](https://baton.iians0n.dev/dashboard?connect=1), or open the dashboard and choose **Connect MCP** in the sidebar. The hosted endpoint is `https://baton.iians0n.dev/api/mcp`.
+2. In an assistant that supports **Streamable HTTP**, add a server named `baton` and paste the endpoint. For the protected hosted workspace, set the workspace passcode in the client's Bearer token field. Ask the host for the passcode privately. Keep it out of URLs, chats and repository files.
+3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”** The assistant reads shared workspace state and can post notes or perform the other available MCP operations. No repository setup or local server is needed for this shared connection.
 
-You can also stay in the browser. The chat is visible to everyone with workspace access. Add your name before posting. **Join this team** is optional and gives you an address for questions, assignments and handoffs. Team names identify groups in one shared room. They do not create private channels or accounts.
+## Find shared updates in Baton
 
-## Try it with two people
+Open the dashboard’s [pinned Baton Brain space](https://baton.iians0n.dev/dashboard?space=space-brain). Messages and handoffs shared through MCP appear in the existing workspace records there. Ask **“What are our recent notes?”** in Baton Brain to read the latest messages. This exact question works without a model key.
 
-| Who | Ask your assistant | What to check |
-| --- | --- | --- |
-| API owner | “Join Baton as Rin on Weather API. Share this handoff in Baton. /forecast returns Celsius. Convert once in the web app.” | Rin appears and the chat shows one saved note. |
-| Web owner | “Read the latest Baton updates. Which side converts the temperature?” | The answer points to the web app. No need to paste the original discussion. |
-| New teammate | Open a fresh conversation and ask “Catch me up from Baton.” | The note comes from the shared database even when this assistant has no prior chat history. |
+To register a teammate identity, ask the connected assistant to use `baton_join_team`, for example **“Join Baton as Rin on Weather API.”** Rejoining with the same name and team keeps the existing identity. Registration is optional for reading updates and posting general notes. It does not create a private channel or a separate account.
 
-Only messages explicitly shared with Baton enter this conversation. A private assistant thread stays in the client unless someone chooses to share its content. For a formal sign-off, use the [question and handoff workflow](TRACE.md). A chat note alone does not close a question or mark a task complete.
+For a decision that needs evidence or formal sign-off, use the dashboard’s **Context & Handoff** workflow. A shared chat note does not close a peer question or mark a task complete.
 
-## What persists and what runs
+## What is stored and what runs
 
-Baton keeps the team conversation, membership and activity in SQLite. An MCP client can use its own model to interpret these records. The browser works with built-in local summaries by default. Try **What changed?**, **Who is blocked?** or **Handoff: keep the API in Celsius.** If a server provider is configured, selecting live replies shares recent team context with that provider.
+Membership, chat messages and activity are stored in SQLite. The MCP client uses its own assistant to interpret the records and decide when to call tools. Baton can also synthesize a local summary from saved activity. A configured live provider is optional.
 
-The browser checks for changes every two seconds while visible. A compatible MCP client can subscribe to `baton://team/updates`. Baton checks the shared revision each second while a subscriber is listening, then sends a change notice. The client reads the resource again for the latest content. An open connection does not guarantee that the assistant will speak without a prompt. If a client misses updates or lacks subscriptions, ask it to catch up again.
+A compatible MCP client can subscribe to `baton://team/updates`. Baton sends a revision-change notification while that subscription is active. The client can then read the resource for the latest state. An open connection does not guarantee the assistant will speak without a prompt. If a client misses notifications or does not support subscriptions, ask it to catch up again.
 
-## How the connection works
+## MCP operations
 
 | Action | MCP operation | Result |
 | --- | --- | --- |
-| Read before speaking | `baton_catch_up({})` | Workspace name, revision, members, up to 12 recent messages and 12 updates. |
-| Register a teammate | `baton_join_team({name, team})` | A stable `nodeId` and current context. Rejoining with the same name and team preserves current work. |
-| Post to the shared conversation | `baton_chat({name, message, requestId?})` | A stored message and local reply. Reuse the same request ID when retrying a lost response. |
-| Listen to changes | Subscribe to `baton://team/updates` | A resource update notice for an active subscriber. Read it to catch up. |
+| Read shared context | `baton_catch_up({})` | Workspace name, revision, members, up to 12 recent messages and 12 updates. |
+| Register a teammate | `baton_join_team({name, team})` | A stable `nodeId` and current context. Rejoining the same name and team preserves current work. |
+| Post a shared note | `baton_chat({name, message, requestId?})` | A stored message and local reply. Reuse the same request ID when retrying a lost response. |
+| Listen for changes | Subscribe to `baton://team/updates` | A notification for an active subscriber. Read the resource again to catch up. |
 
-The [HTTP transport](../src/app/api/mcp/route.ts) owns the connection. The [MCP handlers](../src/lib/team-mcp.ts) and [browser API](../src/app/api/team/route.ts) call the [same team logic](../src/lib/team.ts). Both read the same chat space and version counters. The endpoint also offers the [ten existing coordination tools](CLI.md) for owner questions, assignments and handoffs.
+The [HTTP transport](../src/app/api/mcp/route.ts) owns the connection. The [MCP handlers](../src/lib/team-mcp.ts) call the same [team logic](../src/lib/team.ts) as the compatibility [team API](../src/app/api/team/route.ts). That API remains available to MCP tools and other clients. The endpoint also offers the existing coordination tools for owner questions, assignments and handoffs. See the [CLI and MCP reference](CLI.md).
 
-Persistent history and connection lifetime are independent. On restart, a client reinitializes, subscribes again if supported, and reads the current snapshot. Sessions live in one Node process and idle sessions without a listening stream expire after 30 minutes. Recent windows keep responses bounded. This is a catch-up view, not a guarantee of delivery for every intervening event.
+MCP session state belongs to the running Node process, while messages and membership persist in SQLite. After a restart, the client initializes again, resubscribes if supported and reads the latest snapshot. Idle sessions without a listening stream expire after 30 minutes. Recent windows keep responses bounded. This is a catch-up view, not guaranteed delivery of every event.
 
-## If you are the host
+## Run a local server
 
-For local development with Node 22, run `npm ci` and `npm run dev` once from the checkout. Open [team chat](http://127.0.0.1:3000/team) on the port the server printed. The corresponding local endpoint is `http://127.0.0.1:3000/api/mcp`. Leave the server running. The isolated demo uses temporary data.
+With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [the local dashboard](http://127.0.0.1:3000/dashboard), then choose **Connect MCP**. The local endpoint is `http://127.0.0.1:3000/api/mcp`. Leave the server running while the client uses it. Use a separate `BATON_DB_PATH` for disposable tests.
 
-For multiple computers, use one reachable HTTPS origin with a persistent volume for SQLite. Set `BATON_ACCESS_TOKEN`, enable `BATON_CLOUD_MODE=1` and keep a single replica. Allow the long-lived GET event stream and forward the Authorization, Host, MCP-Session-Id and MCP-Protocol-Version headers. Browser unlock and MCP authorization are separate. Each teammate uses the same server URL and workspace passcode. This shared passcode is appropriate only for a trusted group. See [deployment and trust boundaries](SETUP.md).
+For multiple computers, use one reachable HTTPS origin with persistent SQLite storage. Set `BATON_ACCESS_TOKEN`, enable `BATON_CLOUD_MODE=1` and keep a single replica. Allow the long-lived GET event stream and forward Authorization, Host, MCP-Session-Id and MCP-Protocol-Version headers. Browser unlock and MCP authorization are separate. Each teammate uses the same server URL and workspace passcode. See [deployment and trust boundaries](SETUP.md).
 
 | Symptom | First check |
 | --- | --- |
-| A teammate sees an empty workspace | Ensure both people use the same host. A loopback address on a second computer points to that computer. |
-| The browser works but the client gets 401 | Add the workspace Bearer token in the client. A browser login does not sign in the client. |
+| A teammate sees an empty workspace | Ensure both people use the same host. A loopback address on another computer points back to that computer. |
+| The browser works but the client gets 401 | Set the workspace Bearer token in the MCP client. A browser login does not authenticate the client. |
 | The endpoint reports an expired session | Reconnect and ask for a fresh catch-up. |
-| The assistant never interrupts | Check for MCP resource subscription support. The browser also shows the recent activity feed. |
-| A hosted page gives 404 | Check that the host has deployed the revision with `/team` and `/api/mcp`. |
+| The assistant never mentions new activity | Check whether its MCP client supports resource subscriptions, then ask it to catch up. |
+| A compatibility URL gives 404 | Open `/dashboard` directly and check that `/api/mcp` is deployed. |
 
-[Transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Resource subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources) · [Two-client restart test](../tests/team-mcp.test.mjs) · [Browser checks](../tests/team.e2e.mjs) · [Project overview](../README.md)
+[Transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Resource subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources) · [MCP tests](../tests/team-mcp.test.mjs) · [Project overview](../README.md)

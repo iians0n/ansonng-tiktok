@@ -12,6 +12,7 @@ import {
   runInTransaction,
   saveChatMessage,
 } from "@/lib/db";
+import { savedBrainSummary } from "@/lib/team";
 import { generateGroundedBrainReply } from "@/lib/llm";
 import type { ChatMessage, DomainNode, ExecutionMode } from "@/lib/types";
 
@@ -196,7 +197,8 @@ export async function POST(req: NextRequest) {
         detectedMentions.some((m) => m.toLowerCase() === "baton brain"))
     ) {
       const openMsgs = listOpenQuestions();
-      const generated = await generateGroundedBrainReply(
+      const summary = msg.spaceId === "space-brain" ? savedBrainSummary(text) : null;
+      const generated = summary ?? await generateGroundedBrainReply(
         text,
         globalContext,
         nodes,

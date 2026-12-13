@@ -43,6 +43,8 @@ interface SpacesSidebarProps {
   onChangePersona: (persona: { name: string; role: string }) => void;
   /** Opens `CliQuickstartModal` to connect local folders/agents. */
   onOpenMcpModal: () => void;
+  /** Opens the shared MCP endpoint setup dialog without leaving the workspace. */
+  onOpenConnectMcp: () => void;
   demoMode?: boolean;
   /** Opens `PmAdminRulesModal` to edit/broadcast PM Global Rules. */
   onOpenPmRulesModal: () => void;
@@ -65,6 +67,7 @@ export function SpacesSidebar({
   personas,
   onChangePersona,
   onOpenMcpModal,
+  onOpenConnectMcp,
   onOpenPmRulesModal,
   demoMode = false,
 }: SpacesSidebarProps) {
@@ -249,7 +252,7 @@ export function SpacesSidebar({
       </aside>
 
       {/* Pane 2: Baton Channel Column (208px fixed width) */}
-      <aside className="w-[208px] bg-[#F7F7F8] border-r border-[#E8E8EC] flex flex-col">
+      <aside className="w-[208px] max-md:flex-1 bg-[#F7F7F8] border-r border-[#E8E8EC] flex flex-col">
         {/* Baton Brand Header (Logo + Wordmark) + New Channel Toggle */}
         <div className="h-[52px] px-3.5 flex items-center justify-between border-b border-transparent">
           <Link
@@ -287,9 +290,16 @@ export function SpacesSidebar({
           </form>
         )}
 
-        <div className="px-2 pb-2 flex gap-1.5">
-          <Link href="/team" className="flex-1 rounded-lg bg-white px-2 py-1.5 text-center text-[11px] font-medium text-[#27272A] hover:bg-[#EBEBEF]">Team chat</Link>
-          <Link href="/team?connect=1" className="flex-1 rounded-lg bg-white px-2 py-1.5 text-center text-[11px] font-medium text-[#27272A] hover:bg-[#EBEBEF]">Connect MCP</Link>
+        <div className="hidden px-2.5 pb-2 md:block">
+          <button
+            type="button"
+            onClick={onOpenConnectMcp}
+            aria-haspopup="dialog"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2 py-2 text-xs font-medium text-[#111114] hover:bg-[#EBEBEF] cursor-pointer"
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            Connect MCP
+          </button>
         </div>
 
         {/* Scrollable Space Channel Lists (Pinned + Recent) */}

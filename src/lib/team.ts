@@ -69,7 +69,7 @@ function ensureBrainSpace() {
   if (!listSpaces().some((s) => s.id === BRAIN_SPACE))
     saveSpace({
       id: BRAIN_SPACE,
-      name: "Team Brain",
+      name: "Baton Brain",
       description: "Persistent team conversation and shared updates",
       kind: "brain",
       pinned: true,
@@ -82,7 +82,7 @@ export function getTeamSnapshot(): TeamSnapshot {
   const nodes = listDomainNodes();
   const context = getGlobalContext();
   // Older databases contain a setup prompt for repository installation.
-  // Keep it in the dashboard history and leave the team view for real messages.
+  // Keep it in dashboard history and omit it from MCP summaries.
   const messages = listChatMessages(BRAIN_SPACE, 100)
     .filter((m) => m.id !== "cmsg-empty-1")
     .map((m) => ({
@@ -127,7 +127,7 @@ export function getTeamSnapshot(): TeamSnapshot {
   for (const m of messages.filter((m) => m.role !== "brain").slice(-30))
     push({
       id: `chat-${m.id}`,
-      title: `${m.author} posted in team chat`,
+      title: `${m.author} posted in Baton Brain`,
       detail: m.body,
       actor: m.author,
       createdAt: m.createdAt,
@@ -187,7 +187,7 @@ export function joinTeam(input: { name: string; team: string }): {
       summary: `Shared team workspace for ${team}.`,
       status: "active",
       humanOwner: name,
-      activeAgent: "Baton Team Assistant",
+      activeAgent: "MCP client",
       currentTask: "Collaborating in the shared team workspace",
       exposedContracts: [],
       ownedFiles: [],
@@ -226,7 +226,7 @@ function deterministicReply(prompt: string, snap: TeamSnapshot): string {
   if (/who|member|joined|working on/.test(q) && !/block|stuck|change/.test(q))
     return snap.members.length
       ? `Team members (${snap.members.length}):\n${snap.members.map((m) => `• ${m.name} — ${m.owner}: ${m.task}`).join("\n")}`
-      : "No team members have joined yet. Use the join action to create a shared team space.";
+      : "No team members have joined yet. Ask your MCP assistant to use baton_join_team.";
   if (/block|stuck|risk|issue/.test(q) && !/change|update/.test(q)) {
     const blockers = snap.members.filter((m) => /block|wait|input|stuck/i.test(m.task));
     const updates = snap.updates
@@ -253,6 +253,18 @@ function deterministicReply(prompt: string, snap: TeamSnapshot): string {
       ? `Recent shared updates:\n${updates.map((u) => `• ${u.title} — ${u.detail}`).join("\n")}`
       : "No shared activity has been recorded yet.";
   return `I’m the persistent team assistant. I can summarize recent changes, blockers, team members, or remembered notes.\n\nCurrent workspace: ${snap.projectName}. ${snap.members.length} member(s), ${snap.updates.length} recent updates.`;
+}
+
+// Direct catch-up requests in the pinned space should read the same saved notes
+// as MCP. Leave other prompts and @mentions to the existing agent dispatch.
+export function savedBrainSummary(prompt: string) {
+  if (!/^(?:what changed|(?:what are (?:our |the )?|show (?:me )?)?recent (?:notes|updates|handoffs))[?.!]*$/i.test(prompt.trim())) {
+    return null;
+  }
+  return {
+    reply: deterministicReply(prompt, getTeamSnapshot()),
+    traceLabel: "LOCAL REPLAY • shared workspace",
+  };
 }
 
 export async function chatWithTeam(input: {
@@ -340,7 +352,7 @@ export async function chatWithTeam(input: {
     id: replyMessageId,
     spaceId: BRAIN_SPACE,
     authorType: "brain",
-    authorName: "Baton Team Assistant",
+    authorName: "Baton Brain",
     agentKind: "brain",
     body: reply,
     mentions: [],
