@@ -22,7 +22,7 @@ A token claim and an event field can describe the same information using differe
 
 ## Follow the question
 
-1. **Start from a fresh example.** Use [the two-command setup](../README.md#run-the-sample). The printed URL selects Sync Engine in Context & Handoff. The five pods and their conversation history are seeded examples.
+1. **Start from a fresh example.** Run `npm run demo -- --dashboard`, or use the dashboard URL already printed by [the local chat demo](../README.md#try-it-locally). It selects Sync Engine in Context & Handoff. This workspace has its own five example pods and sample conversation history.
 2. **Read the human brief.** Find the current goal, locked decisions, blockers, things to avoid and immediate next step. A recorded dead end is last-write-wins merging without vector clocks. That matters when two collaborators edit at once.
 3. **Inspect the evidence.** Under **Needs your answer**, expand **View sample schema evidence**. The [sample producer contract](../data/doc.synced.v2.schema.json) places both fields under the outer object’s `properties` and lists them in `required`. The type of `tenantRegion` is `string`. The type of `revisionNum` is `integer`.
 4. **Answer the selected question.** Type “For the sample event, `tenantRegion` is a required top-level string and `revisionNum` is a required integer.” Click **Reply to question**. If you cannot verify a detail in your own project, use **Request evidence** to start a conversation. Leave the question open until you know.

@@ -10,19 +10,20 @@ Start the app, open `/team`, enter a name and team, and chat. The team page keep
 
 ## Choose a workspace
 
-| Goal | Command after installation | Data lifetime |
+| Goal | Command | Data lifetime |
 | --- | --- | --- |
-| Try the five-pod example | `npm run demo` | Fresh temporary DB per run. Ctrl+C shuts down the private server and discards its workspace. |
+| Try team chat and the five-pod example | `npm run demo` | Separate temporary databases for the room and dashboard. Type `/quit` to stop and discard both. |
+| Try only the five-pod dashboard | `npm run demo -- --dashboard` | One temporary sample database. Stop with Ctrl+C. |
 | Connect two disposable folders | `npm run lab -- weather` or `npm run lab -- amulet` | Empty temporary DB and copies of the [example services](../examples/README.md). Follow the [field tests](FIELD_TESTS.md) before stopping the lab. |
 | Develop the app | `npm run dev` | Persistent local database. A new one starts with no registered pods. |
 | Run a production build locally | `npm run build` then `npm start` | Same persistent DB as development unless overridden. |
 | Verify the checkout | `npm test` | Builds once. Each integration suite gets a private database and port. |
 
-Use separate checkouts for simultaneous builds. Next.js shares `.next` between development, builds and local servers.
+The regular development server, production build and test suites share the checkout’s `.next` build directory. Use separate checkouts for simultaneous regular builds.
 
 ## Install from a checkout
 
-Use **Node.js 22**, npm and Git. The scripts and examples target macOS or Linux with Bash or Zsh. The repository includes `.nvmrc` for nvm users. Check that `node` and `npm` refer to the same runtime.
+Use **Node.js 22.13 or later** and npm. Git is needed to clone the checkout. The scripts and examples target macOS or Linux with Bash or Zsh. The repository includes `.nvmrc` for nvm users. The isolated demo handles dependency installation. For the other paths, install dependencies first.
 
 ```sh
 node --version
@@ -38,9 +39,9 @@ The first install may download packages and a native SQLite binding. If no prebu
 npm run demo
 ```
 
-Open the exact URL printed by the launcher. It ends in `/dashboard?node=sync-engine`. The production server binds a free loopback port and runs in a temporary directory with its own DB, example directory and environment. No provider or repository onboarding is enabled on this server. The build itself still runs in the checkout.
+Type a message at the Implementer prompt, then type `/switch` to read it as Reviewer. Open the printed `/team` URL to see the same room in a browser. The printed dashboard URL ending in `/dashboard?node=sync-engine` opens the five-service example. Both servers use the same app build. Each has a separate loopback port and temporary SQLite database. Terminal notes stay in the team room, and the dashboard keeps its own sample history. The demo uses local synthesis and requires no model provider or repository onboarding.
 
-Follow the [reviewer walkthrough](REVIEWER_WALKTHROUGH.md). Stop with Ctrl+C. Starting again gives you a new URL and fresh data. `npm run demo:setup` is a compatibility alias. It no longer resets a running server or rewrites a shared directory.
+Follow the [reviewer walkthrough](REVIEWER_WALKTHROUGH.md). Stop with `/quit` or Ctrl+C. Starting again gives you a fresh workspace. `npm run demo:setup` is a compatibility alias.
 
 ### Path B · Keep your changes
 
@@ -97,7 +98,7 @@ The dashboard starts with local synthesis. Selecting a live provider can transmi
 | Symptom | Check next |
 | --- | --- |
 | SQLite binding or module version error | Select Node 22, reinstall with `npm ci` and rebuild. |
-| Missing production build | Use `npm run demo` or `npm test`, or build before running individual suites. |
+| Missing production build | Run `npm run build` before starting a production server or an individual regression suite. The isolated demo handles its own build. |
 | Port in use | Use the demo’s printed port or supply `--port 3001` to Next and set `BATON_URL` accordingly. |
 | Empty dashboard | The persistent workspace starts empty. Check which origin and DB you opened. |
 | `401` or unlock page | Sign in through the browser, or set the passcode in the environment of the actual CLI/MCP process. |

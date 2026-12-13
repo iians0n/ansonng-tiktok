@@ -1,12 +1,32 @@
 # Baton
 
-**One conversation for the whole team.** Connect your assistant once. Ask what changed, leave a handoff, and come back in a fresh session to pick up where the team left off.
+Baton keeps a shared record of what a team decided and what the next person should do. A teammate can leave a handoff from a terminal and a reviewer can read it in a browser or coding assistant.
 
-**[Open live team chat](https://baton.iians0n.dev/team)** · [Connect MCP](https://baton.iians0n.dev/team?connect=1) · [Live dashboard](https://baton.iians0n.dev/dashboard) · [Try the isolated sample without a passcode](#run-the-sample)
+## Try it locally
 
-The live workspace requires a passcode. Ask the workspace owner for it privately. For a walkthrough with disposable data, use the isolated sample.
+You need this checkout, **Node.js 22.13 or later**, and npm. Run the following command from the project root.
+
+```sh
+npm run demo
+```
+
+On a fresh checkout the launcher runs `npm ci` for you, then builds the app. A cold npm cache needs internet access. The terminal opens as **Implementer** in a fresh team room. You can chat without an API key, passcode or editor setup.
+
+On an Apple silicon Mac with Node 22.14.0 and npm 10.9.2, one clean run with an empty npm cache reached the input prompt in 78 seconds. A repeat run reuses installed packages and builds a fresh disposable copy of the app.
+
+1. Type `Handoff: The Weather API returns Celsius. Please check the conversion in the web app.` and press Enter. You can substitute your own text.
+2. Type `/switch` to read the room as **Reviewer**. Look for the Implementer’s note. Type `What are our recent notes?` to retrieve it in a local summary. You operate both roles.
+3. Open the printed **team chat** URL on the same computer. The browser shows the same conversation. Type `/quit` in the terminal to stop the demo and discard its data. Run the command again for a fresh room.
+
+The second URL opens a [dashboard with five example services](#run-the-sample). Both URLs serve the same app on separate, automatically chosen ports at `127.0.0.1`. The dashboard has its own database and sample conversation history. Your typed handoff stays in the team room.
+
+**Where the message goes.** The terminal posts the author and text to the local server at `/api/team`. The server saves the note and its rule-based reply together in a SQLite file for this run. Switching roles reads the room back from the server. The browser’s `/team` page checks that same room for updates. A coding assistant can connect to the server through MCP. Live model calls require separate configuration in a persistent workspace. [Team guide](docs/TEAM.md) · [60–90-second talk track](DEMO_SCRIPT.md#terminal-chat-walkthrough)
 
 ## Connect to a running workspace
+
+The hosted workspace requires a passcode from its owner. [Open live team chat](https://baton.iians0n.dev/team) · [Connect MCP](https://baton.iians0n.dev/team?connect=1) · [Live dashboard](https://baton.iians0n.dev/dashboard)
+
+**Using a hosted model.** When a persistent server such as Railway has a supported provider configured, its team chat shows a **Live replies** checkbox. Turning it on sends your question and recent team context to that provider through the server. The credential stays on the server. The reply shows whether the model answered or Baton used its local fallback. The disposable terminal demo always uses the local reply.
 
 1. Open [team chat](https://baton.iians0n.dev/team). You can start chatting here.
 2. Choose [Connect MCP](https://baton.iians0n.dev/team?connect=1) or paste `https://baton.iians0n.dev/api/mcp` into your assistant as a **Streamable HTTP** server. Set the workspace passcode in the client’s Bearer token setting.
@@ -14,7 +34,7 @@ The live workspace requires a passcode. Ask the workspace owner for it privately
 
 That’s the whole teammate setup. The team shares one database. Leave editor hooks and repository access for when you need code context. Chat is visible to everyone with workspace access. The browser shows updates automatically. Compatible MCP clients can subscribe, and any connected client can ask for a fresh summary.
 
-**Running it yourself?** With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [team chat](http://127.0.0.1:3000/team) or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
+**For a persistent local workspace**, run `npm ci` and `npm run dev` from the checkout. Open [team chat](http://127.0.0.1:3000/team) or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
 
 [Try a two-person handoff](docs/TEAM.md) · [Host setup](docs/SETUP.md) · [Explore the architecture](#5-architecture-from-the-outside-in)
 
@@ -108,14 +128,9 @@ I used executable checks for the claims I wanted to demonstrate. For example, a 
 
 ## Run the sample
 
-From a checkout with Node.js 22 and npm:
+Start the [local demo](#try-it-locally) and open its printed **dashboard** URL ending in `/dashboard?node=sync-engine`. It opens **Realtime Sync Engine → Context & Handoff** in the five-service sample.
 
-```sh
-npm ci
-npm run demo
-```
-
-Open the URL printed by the command. It leads to **Realtime Sync Engine → Context & Handoff**. The demo builds the application, launches a loopback server and creates a fresh temporary SQLite workspace with five example pods. No API key or agent installation is needed. Press **Ctrl+C** to stop it and discard that run’s workspace. The build and package install may require network access.
+For the dashboard alone, run `npm run demo -- --dashboard`. Open its printed URL and press **Ctrl+C** in the terminal when finished.
 
 1. Expand **View sample schema evidence** under **Needs your answer**. The linked fixture is [data/doc.synced.v2.schema.json](data/doc.synced.v2.schema.json).
 2. Answer the question with the evidence shown. For example, say that `tenantRegion` is a top-level string and `revisionNum` is an integer.
@@ -359,7 +374,7 @@ A credible next step depends on the target deployment. For a real team, establis
 
 ## Verify a checkout
 
-Use Node.js 22 or newer:
+Run these checks with Node.js 22.13 or later and dependencies installed.
 
 ```sh
 npm run typecheck
@@ -369,7 +384,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-`npm test` builds the production app and runs regression suites against isolated servers and databases. The browser suite exercises two teammates, the Baton sample and both companion apps. With Chromium installed, `npm run test:examples` runs just the companion tests. Do not run a demo and rebuild in the same checkout at once because Next.js shares its build directory. See [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for test scope and manual checks.
+`npm test` builds the production app and runs regression suites against isolated servers and databases. The browser suite exercises two teammates, the Baton sample and both companion apps. With Chromium installed, `npm run test:examples` runs just the companion tests. Stop the normal development or production server before rebuilding its `.next` directory. See [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for test scope and manual checks.
 
 ## Documentation map
 

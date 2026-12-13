@@ -8,8 +8,10 @@ import { runDemoChat } from './demo-chat.mjs';
 const root = resolve(import.meta.dirname, '..');
 const shutdown = new AbortController();
 const stop = () => shutdown.abort();
-process.once('SIGINT', stop);
-process.once('SIGTERM', stop);
+// A terminal and npm can both forward the same interrupt. Keep listening
+// until both disposable servers have closed and their directories are gone.
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);
 
 async function runNode(args, cwd, env, signal) {
   const proc = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
