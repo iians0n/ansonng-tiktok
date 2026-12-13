@@ -23,6 +23,27 @@ import type {
 
 const LIVE_FETCH_TIMEOUT_MS = 30_000;
 
+/**
+ * Builds model-safe OpenAI Chat Completions options.
+ * OpenAI reasoning models (`gpt-5*`, `gpt-6*`, `o1*`..`o9*`) and requests with
+ * an explicit `reasoningEffort` omit `temperature`, because those models reject
+ * sampling parameters or use `reasoning_effort` instead.
+ */
+export function buildOpenAiChatOptions(
+  model: string,
+  reasoningEffort?: string | null
+): Record<string, unknown> {
+  const normalizedEffort = reasoningEffort?.trim().toLowerCase() || "";
+  const isReasoningModel = /^(gpt-[56]|o[1-9])/i.test(model.trim());
+  if (normalizedEffort) {
+    return { reasoning_effort: normalizedEffort };
+  }
+  if (isReasoningModel) {
+    return {};
+  }
+  return { temperature: 0.2 };
+}
+
 async function simulateReplayLatency(ms: number): Promise<void> {
   if (process.env.BATON_FAST_REPLAY === "1") return;
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -141,7 +162,7 @@ async function callLiveLlmJson<T>(
       body: JSON.stringify({
         model: status.model,
         response_format: { type: "json_object" },
-        temperature: 0.2,
+        ...buildOpenAiChatOptions(status.model, status.reasoningEffort),
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
@@ -159,7 +180,7 @@ async function callLiveLlmJson<T>(
     if (!content) throw new Error("OpenAI returned empty content.");
     return {
       data: JSON.parse(extractJsonObject(content)) as T,
-      providerLabel: `LIVE API • openai/${status.model}`,
+      providerLabel: `LIVE API • openai/${status.model}${status.reasoningEffort ? ` (${status.reasoningEffort})` : ""}`,
     };
   }
 

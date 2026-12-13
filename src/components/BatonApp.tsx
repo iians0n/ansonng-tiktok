@@ -214,7 +214,7 @@ export function BatonApp() {
 
       if (!initializedRef.current) {
         initializedRef.current = true;
-        setExecutionMode("replay");
+        setExecutionMode(data.llmStatus.configured ? "live" : "replay");
         if (typeof window !== "undefined") {
           const params = new URLSearchParams(window.location.search);
           if (params.get("space") === "space-brain" && data.spaces.some((space) => space.id === "space-brain")) {

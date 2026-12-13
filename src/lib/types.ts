@@ -492,6 +492,8 @@ export interface LlmStatus {
   provider: "openai" | "gemini" | "anthropic" | null;
   /** Resolved model identifier (from env override or provider default). */
   model: string | null;
+  /** Optional reasoning effort configured for OpenAI reasoning models (e.g. `"low"`). */
+  reasoningEffort?: string | null;
 }
 
 /**

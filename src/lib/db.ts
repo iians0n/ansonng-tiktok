@@ -987,10 +987,13 @@ export function detectLlmStatus(): LlmStatus {
     (explicit === "openai" || (!explicit && process.env.OPENAI_API_KEY)) &&
     process.env.OPENAI_API_KEY
   ) {
+    const reasoningEffort =
+      process.env.OPENAI_REASONING_EFFORT?.trim().toLowerCase() || null;
     return {
       configured: true,
       provider: "openai",
-      model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+      model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+      reasoningEffort,
     };
   }
   if (

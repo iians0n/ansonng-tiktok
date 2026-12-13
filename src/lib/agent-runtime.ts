@@ -16,7 +16,11 @@ import {
   savePeerMessage,
   upsertDomainNode,
 } from "./db";
-import { compileHandoffPackage, generateGroundedAgentReply } from "./llm";
+import {
+  buildOpenAiChatOptions,
+  compileHandoffPackage,
+  generateGroundedAgentReply,
+} from "./llm";
 import { getHandoffInputs } from "./handoff-inputs";
 import { searchLiveRepoCode } from "./repo-reader";
 import type {
@@ -782,8 +786,13 @@ async function tryLiveToolCallingLoop(
             "Content-Type": "application/json",
             Authorization: `Bearer ${openaiKey}`,
           },
-          body: JSON.stringify({ model, messages, tools, temperature: 0.2 }),
-          signal: AbortSignal.timeout(20_000),
+          body: JSON.stringify({
+            model,
+            messages,
+            tools,
+            ...buildOpenAiChatOptions(model, providerStatus.reasoningEffort),
+          }),
+          signal: AbortSignal.timeout(30_000),
         });
         if (!res.ok) return null;
         const json = (await res.json()) as {
@@ -804,7 +813,7 @@ async function tryLiveToolCallingLoop(
           if (msg.content?.trim()) {
             return {
               reply: msg.content.trim(),
-              traceLabel: `Live MCP Tool Loop (OpenAI ${model})`,
+              traceLabel: `Live MCP Tool Loop (OpenAI ${model}${providerStatus.reasoningEffort ? ` · ${providerStatus.reasoningEffort}` : ""})`,
             };
           }
           return null;

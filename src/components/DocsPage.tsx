@@ -86,6 +86,12 @@ export function DocsPage() {
           <Code>{'repo="/absolute/path/to/example"\nnpm run baton -- init "$repo" --dry-run\nnpm run baton -- init "$repo" --plan'}</Code>
           <p>After reviewing both outputs, register the pod. This sends the snapshot to your server and writes local context and settings. Add <code>--no-agent-files</code> to skip agent-specific files. Keep any required <code>BATON_TOKEN</code> in the client environment.</p>
           <Code>{'npm run baton -- init "$repo" --url http://127.0.0.1:3000'}</Code>
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-2">
+            <h3 className="font-semibold text-zinc-950">Interactive mode &amp; agent hooks</h3>
+            <p className="text-sm text-zinc-700">Open the <strong>Interactive CLI &amp; Hooks</strong> tab inside <strong>Add AI Agent</strong> in <code>/dashboard</code>, or run <code>baton connect .</code> from your target repo after <code>npm link</code>. On first run it installs native hooks (<code>.claude/settings.json</code>, <code>.codex/hooks.json</code>, <code>.gemini/settings.json</code>) and opens the interactive prompt. Keep <code>BATON_TOKEN</code> exported in your shell environment (for example <code>~/.zshrc</code>) so hooks authenticate automatically.</p>
+            <Code>{'export BATON_TOKEN="<your-passcode>"\nbaton connect . --url https://your-baton-host --agent claude'}</Code>
+            <p className="text-sm text-zinc-700">Interactive commands: <code>/agents</code>, <code>/claude</code>, <code>/codex</code>, <code>/gemini</code>, <code>/auth status</code>, <code>/pending</code>, <code>yes</code> / <code>skip</code>, <code>/say &lt;msg&gt;</code>, <code>/brain &lt;question&gt;</code>, and <code>/quit</code>.</p>
+          </div>
         </Chapter>
         <Chapter index={4}>
           <p>The local Model Context Protocol adapter exposes {tools.length} tools. Expand one to inspect its arguments. The server’s internal agent planner uses a smaller set. Start a client with <code>npm run --silent mcp</code> or print the configuration with <code>npm run baton -- mcp-config</code>.</p>

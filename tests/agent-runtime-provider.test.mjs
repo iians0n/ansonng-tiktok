@@ -150,3 +150,69 @@ test("Team replies use saved history only with explicit live mode and keep the n
     }
   }
 });
+
+test("OpenAI reasoning models honor OPENAI_REASONING_EFFORT and omit temperature", async () => {
+  const { buildOpenAiChatOptions, compileHandoffPackage } = require(path.join(tempDir, "lib/llm.js"));
+  const originalFetch = globalThis.fetch;
+  const keys = ["BATON_LLM_PROVIDER", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_REASONING_EFFORT", "BATON_DEMO_MODE"];
+  const saved = keys.map(key => [key, process.env[key]]);
+  try {
+    delete process.env.BATON_DEMO_MODE;
+    process.env.BATON_LLM_PROVIDER = "openai";
+    process.env.OPENAI_API_KEY = "isolated-test-key";
+    process.env.OPENAI_MODEL = "gpt-6.2-sol";
+    process.env.OPENAI_REASONING_EFFORT = "low";
+
+    const status = db.detectLlmStatus();
+    assert.deepEqual(status, {
+      configured: true,
+      provider: "openai",
+      model: "gpt-6.2-sol",
+      reasoningEffort: "low",
+    });
+    assert.deepEqual(buildOpenAiChatOptions("gpt-6.2-sol", "low"), { reasoning_effort: "low" });
+    assert.deepEqual(buildOpenAiChatOptions("gpt-6.2-sol", null), {});
+    assert.deepEqual(buildOpenAiChatOptions("gpt-4o-mini", null), { temperature: 0.2 });
+
+    db.resetWorkspace("real_repos");
+    const bodies = [];
+    globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      if (bodies.length === 1) {
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify({ currentGoal: "Ship token rotation safely." }) } }],
+        });
+      }
+      return Response.json({
+        choices: [{ message: { content: "Verified sync status across peers." } }],
+      });
+    };
+
+    const node = db.getDomainNode("auth-service");
+    const handoff = await compileHandoffPackage(node, db.getGlobalContext(), [], [], "live", []);
+    assert.equal(handoff.traceLabel, "Goal summarized by LIVE API • openai/gpt-6.2-sol (low) · workspace facts from SQLite");
+    assert.equal(bodies[0].model, "gpt-6.2-sol");
+    assert.equal(bodies[0].reasoning_effort, "low");
+    assert.equal("temperature" in bodies[0], false);
+
+    const turn = await runtime.runAutonomousAgentTurn({
+      targetNode: node,
+      globalContext: db.getGlobalContext(),
+      promptText: "Summarize current status.",
+      history: [],
+      mode: "live",
+      useLocalCli: false,
+      spaceId: "space-core",
+    });
+    assert.equal(turn.traceLabel, "Live MCP Tool Loop (OpenAI gpt-6.2-sol · low)");
+    assert.equal(bodies[1].model, "gpt-6.2-sol");
+    assert.equal(bodies[1].reasoning_effort, "low");
+    assert.equal("temperature" in bodies[1], false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

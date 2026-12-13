@@ -660,7 +660,7 @@ export function ContextHandoffTab({
                 className="flex items-center bg-[#F4F4F5] p-0.5 rounded-lg text-[11px] font-medium"
                 title={
                   llmStatus.configured
-                    ? `Live LLM configured: ${llmStatus.provider}/${llmStatus.model}`
+                    ? `Live LLM configured: ${llmStatus.provider}/${llmStatus.model}${llmStatus.reasoningEffort ? ` (${llmStatus.reasoningEffort} reasoning)` : ""}`
                     : "No API key set in .env.local — Local Synthesis runs offline with zero setup"
                 }
               >

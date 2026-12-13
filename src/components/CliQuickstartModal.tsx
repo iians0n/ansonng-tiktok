@@ -52,6 +52,7 @@ interface CliQuickstartModalProps {
 }
 
 type AgentClientKind = "claude" | "codex" | "gemini" | "cursor";
+type InteractiveCliKind = "claude" | "codex" | "gemini";
 
 function escapeShellDoubleQuotes(value: string): string {
   return value.replace(/([\\"`$])/g, "\\$1");
@@ -71,6 +72,8 @@ export function CliQuickstartModal({
   const [tab, setTab] = useState<"agent" | "connect" | "terminal">("agent");
   /** Selected AI client for the 1-Copy AI Agent tab. */
   const [agentClient, setAgentClient] = useState<AgentClientKind>("claude");
+  /** Selected local CLI for the Interactive CLI & Hooks tab. */
+  const [cliAgent, setCliAgent] = useState<InteractiveCliKind>("claude");
   /** Optional teammate name & team/pod used to personalize the starter prompt. */
   const [memberName, setMemberName] = useState("");
   const [memberTeam, setMemberTeam] = useState("");
@@ -146,6 +149,17 @@ export function CliQuickstartModal({
     agentClient === "cursor"
       ? `# 1. Add Baton MCP (${mcpUrl}) to your Cursor / MCP config:\n${cursorConfigJson}\n\n# 2. Paste into your AI assistant:\n${starterPrompt}`
       : `# 1. Connect Baton MCP:\n${clientCommands[agentClient]}\n\n# 2. Paste into your AI assistant:\n${starterPrompt}`;
+
+  const interactiveFlags = [
+    `--url ${serverOrigin || "<origin>"}`,
+    cleanMemberName ? `--owner "${escapeShellDoubleQuotes(cleanMemberName)}"` : "",
+    `--agent ${cliAgent}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const interactiveCommand = needsToken
+    ? `export BATON_TOKEN="${safeToken}" && baton connect . ${interactiveFlags}`
+    : `baton connect . ${interactiveFlags}`;
 
   // Clear any pending copy-confirmation timeout when the modal unmounts.
   useEffect(() => {
@@ -328,7 +342,7 @@ export function CliQuickstartModal({
                     : "text-[#6E6E77] hover:text-[#111114]"
                 }`}
               >
-                CLI &amp; Tools (Optional)
+                Interactive CLI &amp; Hooks
               </button>
             </div>
 
@@ -541,6 +555,19 @@ export function CliQuickstartModal({
                   <span>{copiedKey === "agent-full" ? "Copied Full Invite" : "Copy Full Invite"}</span>
                 </button>
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#FAFAFB] px-3.5 py-2 text-[11px] text-[#52525B]">
+                <span>
+                  Want automatic repo hooks &amp; interactive terminal switching (<code className="font-mono">/claude</code>, <code className="font-mono">/codex</code>, <code className="font-mono">/gemini</code>)?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTab("terminal")}
+                  className="font-semibold text-[#2563EB] hover:underline cursor-pointer shrink-0"
+                >
+                  Open Interactive CLI &amp; Hooks →
+                </button>
+              </div>
             </div>
           ) : tab === "connect" ? (
             <>
@@ -737,33 +764,165 @@ export function CliQuickstartModal({
               )}
             </>
           ) : (
-            <>
-              <p className="text-sm text-zinc-700">
-                Run these from the Baton checkout after npm ci. Replace /abs/path with a disposable repository.
-                The first two commands only read files. Review both outputs before installation.
-              </p>
-              {[
-                ["Inspect the snapshot", initCommand],
-                ["Preview managed paths", planCommand],
-                ["Register the pod and install files", initCommand.replace("--dry-run", "--mode replay")],
-                ["Optional · process one inbox cycle", `npm run baton -- connect /abs/path --url ${serverOrigin} --once`],
-                ["Print the MCP client configuration", `node cli/baton.mjs mcp-config --url ${serverOrigin}`],
-              ].map(([label, command], index) => (
-                <div key={label} className="space-y-2">
-                  <h3 className="text-xs font-semibold text-zinc-900">{index + 1}. {label}</h3>
-                  <div className="flex items-center gap-3 rounded-lg bg-zinc-900 p-3 text-white">
-                    <code className="flex-1 break-all text-xs">{command}</code>
-                    <button type="button" aria-label={`Copy ${label}`} onClick={() => copyText(label,command)}>
-                      {copiedKey === label ? <Check size={16}/> : <Copy size={16}/>}
-                    </button>
+            <div className="space-y-4">
+              {/* Interactive Mode + Auto-Hooks Card */}
+              <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+                      <Terminal className="w-4 h-4" />
+                      <span>Interactive Mode + Auto-Hooks</span>
+                    </div>
+                    <p className="text-[11.5px] text-[#1E3A8A]/85 leading-relaxed">
+                      Running <code className="font-mono font-semibold">baton connect .</code> in your repo runs first-time <code className="font-mono">init</code>, installs lifecycle hooks &amp; MCP configs (omit <code className="font-mono">--no-agent-files</code>), and opens the interactive terminal prompt.
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1 bg-white/80 border border-[#BFDBFE] p-0.5 rounded-xl text-[11.5px] font-medium">
+                    {(
+                      [
+                        { id: "claude", label: "Claude" },
+                        { id: "codex", label: "Codex" },
+                        { id: "gemini", label: "Gemini" },
+                      ] as const
+                    ).map((cli) => (
+                      <button
+                        key={cli.id}
+                        type="button"
+                        onClick={() => setCliAgent(cli.id)}
+                        className={`px-2.5 py-1 rounded-[9px] transition-colors cursor-pointer ${
+                          cliAgent === cli.id
+                            ? "bg-[#1D4ED8] text-white shadow-2xs"
+                            : "text-[#1E3A8A] hover:bg-white"
+                        }`}
+                      >
+                        {cli.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ))}
-              <p className="text-xs leading-5 text-zinc-600">
-                Setup can add MCP settings, native hooks and instructions. Add --no-agent-files to write only .baton files.
-                One inbox cycle can acknowledge rules, reply in threads and prepare drafts or reports for review.
-                Supply BATON_TOKEN privately in the client environment when the server requires a passcode.
-              </p>
+
+                {needsToken && (
+                  <div>
+                    <label htmlFor="cli-passcode" className="block text-[11px] font-medium text-[#1E3A8A] mb-1">
+                      Passcode (optional, only for copy — never saved)
+                    </label>
+                    <input
+                      id="cli-passcode"
+                      type="password"
+                      autoComplete="off"
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value)}
+                      placeholder="Leave blank to use <WORKSPACE_PASSCODE> placeholder"
+                      className="w-full rounded-xl bg-white border border-[#BFDBFE] px-3 py-1.5 text-xs font-mono text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 rounded-xl bg-[#18181B] p-3.5 text-white">
+                  <code className="flex-1 break-all font-mono text-xs text-[#F4F4F5]">
+                    {interactiveCommand}
+                  </code>
+                  <button
+                    type="button"
+                    aria-label="Copy interactive command"
+                    onClick={() => copyText("interactive-cmd", interactiveCommand)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-medium text-white cursor-pointer shrink-0"
+                  >
+                    {copiedKey === "interactive-cmd" ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedKey === "interactive-cmd" ? "Copied" : "Copy command"}</span>
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-[#1E3A8A]/80">
+                  Run inside your target repo after a one-time <code className="font-mono font-semibold">npm link</code> in the Baton repo (or replace <code className="font-mono">baton</code> with <code className="font-mono">node /path/to/baton/cli/baton.mjs</code>).
+                </p>
+              </div>
+
+              {/* Auto-Installed Hooks & Env Card */}
+              <div className="rounded-2xl bg-[#F7F7F8] border border-black/[0.07] p-4 space-y-2.5">
+                <h3 className="text-xs font-semibold text-[#111114]">
+                  What gets installed automatically
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] text-[#3F3F46]">
+                  <div className="rounded-xl bg-white border border-black/[0.06] p-3 space-y-1">
+                    <div className="font-semibold text-[#111114]">Lifecycle Hooks (<code className="font-mono">baton hook</code>)</div>
+                    <p className="font-mono text-[10.5px] text-[#52525B]">
+                      .claude/settings.json · .codex/hooks.json · .gemini/settings.json
+                    </p>
+                    <p>Auto-injects live PM rules, tasks, and @mentions on session start &amp; every prompt.</p>
+                  </div>
+                  <div className="rounded-xl bg-white border border-black/[0.06] p-3 space-y-1">
+                    <div className="font-semibold text-[#111114]">MCP &amp; Repo Context</div>
+                    <p className="font-mono text-[10.5px] text-[#52525B]">
+                      .mcp.json · .cursor/mcp.json · .baton/*
+                    </p>
+                    <p>Plus <code className="font-mono">CLAUDE.md</code>, <code className="font-mono">AGENTS.md</code>, <code className="font-mono">GEMINI.md</code>, and <code className="font-mono">.cursor/rules/baton.mdc</code>.</p>
+                  </div>
+                </div>
+                {needsToken && (
+                  <p className="rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
+                    Keep <code className="font-mono font-semibold">BATON_TOKEN</code> exported in your shell (e.g. <code className="font-mono">~/.zshrc</code>) — Baton never saves your passcode into repo files, and hooks read <code className="font-mono">BATON_TOKEN</code> from your shell environment.
+                  </p>
+                )}
+              </div>
+
+              {/* Interactive Mode Slash Commands Grid */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-[#111114]">
+                  Interactive prompt commands
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  {[
+                    ["/agents", "Show active & installed local CLIs"],
+                    ["/claude · /codex · /gemini", "Switch active CLI for this terminal"],
+                    ["/auth status · /auth <cli>", "Check or run provider sign-in"],
+                    ["/pending · yes · skip", "Inspect, run, or dismiss incoming Baton work"],
+                    ["/say <msg> · /brain <question>", "Post to General or ask Baton Brain"],
+                    ["/quit", "Exit interactive mode"],
+                  ].map(([cmd, desc]) => (
+                    <div
+                      key={cmd}
+                      className="rounded-xl bg-[#F7F7F8] border border-black/[0.06] px-3 py-2"
+                    >
+                      <div className="font-mono text-[11px] font-semibold text-[#111114]">
+                        {cmd}
+                      </div>
+                      <div className="text-[#52525B]">{desc}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Existing Preview & Advanced CLI Commands */}
+              <div className="space-y-2.5 pt-1 border-t border-[#E8E8EC]">
+                <h3 className="text-xs font-semibold text-[#111114]">
+                  Preview &amp; advanced CLI commands
+                </h3>
+                <p className="text-xs text-zinc-700">
+                  Run these from the Baton checkout after <code className="font-mono">npm ci</code>. Replace <code className="font-mono">/abs/path</code> with a disposable repository to preview before writing files.
+                </p>
+                {[
+                  ["Inspect the snapshot", initCommand],
+                  ["Preview managed paths", planCommand],
+                  ["Register the pod and install files", initCommand.replace("--dry-run", "--mode replay")],
+                  ["Optional · process one inbox cycle", `npm run baton -- connect /abs/path --url ${serverOrigin} --once`],
+                  ["Print the MCP client configuration", `node cli/baton.mjs mcp-config --url ${serverOrigin}`],
+                ].map(([label, command], index) => (
+                  <div key={label} className="space-y-2">
+                    <h4 className="text-xs font-semibold text-zinc-900">{index + 1}. {label}</h4>
+                    <div className="flex items-center gap-3 rounded-lg bg-zinc-900 p-3 text-white">
+                      <code className="flex-1 break-all text-xs">{command}</code>
+                      <button type="button" aria-label={`Copy ${label}`} onClick={() => copyText(label, command)}>
+                        {copiedKey === label ? <Check size={16}/> : <Copy size={16}/>}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <p className="text-xs leading-5 text-zinc-600">
+                  Add <code className="font-mono">--no-agent-files</code> to write only <code className="font-mono">.baton</code> files without native hooks.
+                  Supply <code className="font-mono">BATON_TOKEN</code> privately in the client environment when the server requires a passcode.
+                </p>
+              </div>
 
               {/* Tab 2 Step 3: Catalog-backed MCP Tools Reference Grid */}
               <div className="space-y-2">
@@ -787,8 +946,7 @@ export function CliQuickstartModal({
                   ))}
                 </div>
               </div>
-
-            </>
+            </div>
           )}
         </div>
       </div>
