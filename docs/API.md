@@ -45,6 +45,15 @@ When `BATON_ACCESS_TOKEN` is configured, use the browser session or an `Authoriz
 | `POST /api/repos/connect` | Send `repoPath` with `preview:true` to inspect paths. Omit preview for an install. Use `rescanOnly:true` for a metadata refresh. Separately, `createDemo:true` creates two example folders. | `200` node and installed-file result, or preview. | `400` invalid request; `403` disallowed path/mode; `500`. |
 | `POST /api/node/ruled-out` | Record a rejected approach for a pod. Requires `nodeId`, `approach` and `reasonRejected`. | `200 { updatedNode, item }` | `400` invalid fields; `404` unknown pod; `500`. |
 
+## Shared plan
+
+See the [two-minute rehearsal](SHARED_PLAN.md). A proposal is a human approval record, separate from an agent task. No plan API starts an agent.
+
+| Method and path | Scope and payload | Success | Common errors |
+| --- | --- | --- | --- |
+| `GET /api/plan` | Read the editable plan, proposal versions and current pods in this workspace. | `200 { plan, pods, demoRoles, liveAvailable }` | `401` authentication, `403` unprotected remote host. |
+| `POST /api/plan` | `action:"draft"` with `idea` returns a local draft; optional `mode:"live"` explicitly asks the configured model. `save` uses `expectedRevision`, `idea`, `document` and `assignments`. `publish` uses `expectedRevision`. Demo `decide` takes the assigned `podId`, proposal `id` and `version`, and decision of `accepted` or `sent_back` (requires `feedback`). A shared passcode is not a hosted reviewer identity. | `200` draft plus mode (and model suggestions if present), or updated plan view. | `400` invalid input; `403` clearance mismatch; `404` proposal missing; `409` stale/conflicting edit or approval, or no live provider; `502` model draft failed. |
+
 ## Rules, auth and administration
 
 | Method and path | Scope and payload | Success | Common errors |
