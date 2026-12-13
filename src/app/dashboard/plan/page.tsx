@@ -112,7 +112,7 @@ export default function SharedPlanPage() {
         </div>
         <p className={styles.caption}>The local template uses no model. If enabled, Baton Brain sends your idea and pod names to the configured model and suggests a plan. It neither saves it nor starts work.</p>
         <label>Plan document
-          <textarea disabled={busy} rows={12} value={draft.document} onChange={e => edit({ document: e.target.value })} maxLength={12000} />
+          <textarea aria-label="Plan document" disabled={busy} rows={12} value={draft.document} onChange={e => edit({ document: e.target.value })} maxLength={12000} />
         </label>
       </section>
       <section className={styles.panel} aria-labelledby="assign-heading">
@@ -125,7 +125,7 @@ export default function SharedPlanPage() {
             {view?.pods.map(p => <option key={p.id} value={p.id}>{p.name} · {p.owner}</option>)}
           </select></label>
           <label>Title <input value={a.title} maxLength={100} onChange={e => editAssignment(a.id, { title: e.target.value })} /></label>
-          <label>Instructions <textarea rows={3} value={a.instructions} maxLength={2000} onChange={e => editAssignment(a.id, { instructions: e.target.value })} /></label>
+          <label>Instructions <textarea aria-label="Instructions" rows={3} value={a.instructions} maxLength={2000} onChange={e => editAssignment(a.id, { instructions: e.target.value })} /></label>
           <button disabled={busy} onClick={() => edit({ assignments: draft.assignments.filter(row => row.id !== a.id) })}>Remove assignment</button>
         </fieldset>)}
         <div className={styles.actions}>
