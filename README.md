@@ -8,11 +8,11 @@ The live workspace requires a passcode. Ask the workspace owner for it privately
 
 ## Connect to a running workspace
 
-1. Open the [dashboard](https://baton.iians0n.dev/dashboard). Choose **Connect MCP** in the left sidebar, or open the [connection dialog directly](https://baton.iians0n.dev/dashboard?connect=1).
+1. Open the [dashboard](https://baton.iians0n.dev/dashboard). Choose **Connect MCP** in the left sidebar (or open the [connection dialog directly](https://baton.iians0n.dev/dashboard?connect=1)), or click **Add AI Agent** to copy a 1-line command for Claude Code, Codex, Gemini, or Cursor.
 2. Add `https://baton.iians0n.dev/api/mcp` to your assistant as a **Streamable HTTP** server. Set the workspace passcode in the client’s Bearer token setting.
 3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”**
 
-That’s the teammate setup. The dashboard and connected assistants use the same workspace database. Messages shared through MCP are visible in the dashboard’s pinned **Baton Brain** space. Use `baton_join_team` when you want to register a teammate name and receive a stable node ID.
+That’s the teammate setup. You do **not** need `baton init` when your AI agent already edits files locally and pushes to Git — your agent uses Baton over `/api/mcp` for shared chat, contracts, and handoffs while Git holds the code. Leave `baton init` for when you explicitly want automatic per-turn repo hooks or local disk browsing. The dashboard and connected assistants use the same workspace database. Messages shared through MCP are visible in the dashboard’s pinned **Baton Brain** space. Use `baton_join_team` when you want to register a teammate name and receive a stable node ID.
 
 **Running it yourself?** With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [the dashboard](http://127.0.0.1:3000/dashboard) and choose **Connect MCP**, or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
 

@@ -36,6 +36,8 @@ interface CliQuickstartModalProps {
   open: boolean;
   /** Closes the modal. */
   onClose: () => void;
+  /** Whether workspace passcode authentication is enabled on the server. */
+  authEnabled?: boolean;
   /** Server-probed local CLI binaries (`claude`, `codex`, `gemini`) availability. */
   runtimeStatus?: LocalRuntimeStatus;
   /**
@@ -49,17 +51,31 @@ interface CliQuickstartModalProps {
   ) => Promise<void>;
 }
 
+type AgentClientKind = "claude" | "codex" | "gemini" | "cursor";
+
+function escapeShellDoubleQuotes(value: string): string {
+  return value.replace(/([\\"`$])/g, "\\$1");
+}
+
 /** Keep tool documentation synchronized with the CLI catalog. */
 const MCP_TOOLS = toolCatalog as { name: string; description: string }[];
 
 export function CliQuickstartModal({
   open,
   onClose,
+  authEnabled = false,
   runtimeStatus,
   onReposConnected,
 }: CliQuickstartModalProps) {
-  /** Active modal tab: 1-click folder connection vs. manual terminal reference. */
-  const [tab, setTab] = useState<"connect" | "terminal">("connect");
+  /** Active modal tab: 1-Copy AI Agent vs. Local Folder vs. CLI & Tools reference. */
+  const [tab, setTab] = useState<"agent" | "connect" | "terminal">("agent");
+  /** Selected AI client for the 1-Copy AI Agent tab. */
+  const [agentClient, setAgentClient] = useState<AgentClientKind>("claude");
+  /** Optional teammate name & team/pod used to personalize the starter prompt. */
+  const [memberName, setMemberName] = useState("");
+  const [memberTeam, setMemberTeam] = useState("");
+  /** Optional local-only passcode filled into copied snippets (never persisted or transmitted). */
+  const [passcode, setPasscode] = useState("");
   /** User-entered absolute path to an existing local repository folder. */
   const [repoPath, setRepoPath] = useState("");
   /** Optional human owner override (server falls back to git config user.name). */
@@ -86,6 +102,50 @@ export function CliQuickstartModal({
   useEffect(() => { if (typeof window !== "undefined") setServerOrigin(window.location.origin); }, []);
   const initCommand = `npm run baton -- init /abs/path --url ${serverOrigin || "<origin>"} --dry-run`;
   const planCommand = `npm run baton -- init /abs/path --url ${serverOrigin || "<origin>"} --plan`;
+
+  const mcpUrl = serverOrigin ? `${serverOrigin}/api/mcp` : "/api/mcp";
+  const isLoopbackOrigin = Boolean(serverOrigin) && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(serverOrigin);
+  const needsToken = Boolean(authEnabled) || (Boolean(serverOrigin) && !isLoopbackOrigin);
+  const rawToken = passcode.trim() || "<WORKSPACE_PASSCODE>";
+  const safeToken = escapeShellDoubleQuotes(rawToken);
+
+  const clientCommands: Record<Exclude<AgentClientKind, "cursor">, string> = {
+    claude: needsToken
+      ? `claude mcp add --transport http baton ${mcpUrl} --header "Authorization: Bearer ${safeToken}"`
+      : `claude mcp add --transport http baton ${mcpUrl}`,
+    codex: needsToken
+      ? `export BATON_TOKEN="${safeToken}" && codex mcp add baton --url ${mcpUrl} --bearer-token-env-var BATON_TOKEN`
+      : `codex mcp add baton --url ${mcpUrl}`,
+    gemini: needsToken
+      ? `gemini mcp add --transport http baton ${mcpUrl} -H "Authorization: Bearer ${safeToken}"`
+      : `gemini mcp add --transport http baton ${mcpUrl}`,
+  };
+
+  const cursorConfigJson = JSON.stringify(
+    {
+      mcpServers: {
+        baton: needsToken
+          ? { url: mcpUrl, headers: { Authorization: `Bearer ${rawToken}` } }
+          : { url: mcpUrl },
+      },
+    },
+    null,
+    2
+  );
+
+  const cleanMemberName = memberName.trim();
+  const cleanMemberTeam = memberTeam.trim();
+  const starterPrompt =
+    cleanMemberName && cleanMemberTeam
+      ? `Join Baton as ${cleanMemberName} on ${cleanMemberTeam}, then catch me up on what changed, who is blocked, and what I should do next.`
+      : cleanMemberName
+        ? `Join Baton as ${cleanMemberName}, then catch me up on what changed, who is blocked, and what I should do next.`
+        : "Use Baton to catch me up. What changed, who is blocked, and what should I do next?";
+
+  const fullInviteText =
+    agentClient === "cursor"
+      ? `# 1. Add Baton MCP (${mcpUrl}) to your Cursor / MCP config:\n${cursorConfigJson}\n\n# 2. Paste into your AI assistant:\n${starterPrompt}`
+      : `# 1. Connect Baton MCP:\n${clientCommands[agentClient]}\n\n# 2. Paste into your AI assistant:\n${starterPrompt}`;
 
   // Clear any pending copy-confirmation timeout when the modal unmounts.
   useEffect(() => {
@@ -217,12 +277,10 @@ export function CliQuickstartModal({
               </span>
               <div>
                 <h2 className="text-[14.5px] font-semibold text-[#111114]">
-                  Connect Real Local Repositories &amp; Agents
+                  Add AI Agent or Connect Repository
                 </h2>
                 <p className="text-[11.5px] text-[#6E6E77]">
-                  Scan real code on disk, auto-write{" "}
-                  <code className="font-mono text-[#111114]">.mcp.json</code>{" "}
-                  &amp; Baton Skill files, and enable live disk-grounded replies.
+                  Copy one command to connect an AI assistant via Streamable HTTP MCP, or wire a local repository folder.
                 </p>
               </div>
             </div>
@@ -241,6 +299,17 @@ export function CliQuickstartModal({
             <div className="inline-flex items-center gap-1 bg-[#EFEFF2] p-0.5 rounded-xl text-xs font-medium">
               <button
                 type="button"
+                onClick={() => setTab("agent")}
+                className={`px-3 py-1.5 rounded-[10px] transition-colors cursor-pointer ${
+                  tab === "agent"
+                    ? "bg-white text-[#111114] shadow-2xs"
+                    : "text-[#6E6E77] hover:text-[#111114]"
+                }`}
+              >
+                AI Agent (1-Copy)
+              </button>
+              <button
+                type="button"
                 onClick={() => setTab("connect")}
                 className={`px-3 py-1.5 rounded-[10px] transition-colors cursor-pointer ${
                   tab === "connect"
@@ -248,7 +317,7 @@ export function CliQuickstartModal({
                     : "text-[#6E6E77] hover:text-[#111114]"
                 }`}
               >
-                Connect Folder (1-Click)
+                Local Folder (Optional)
               </button>
               <button
                 type="button"
@@ -259,7 +328,7 @@ export function CliQuickstartModal({
                     : "text-[#6E6E77] hover:text-[#111114]"
                 }`}
               >
-                Terminal &amp; MCP Setup
+                CLI &amp; Tools (Optional)
               </button>
             </div>
 
@@ -284,7 +353,196 @@ export function CliQuickstartModal({
 
         {/* Scrollable Tab Body */}
         <div className="p-5 space-y-5 overflow-y-auto">
-          {tab === "connect" ? (
+          {tab === "agent" ? (
+            <div className="space-y-4">
+              <p className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2 text-[11.5px] text-[#065F46]">
+                No <code className="font-mono font-semibold">baton init</code> required — your AI agent edits code locally, pushes to Git, and shares updates, questions, and handoffs in Baton over MCP.
+              </p>
+              {/* Optional Member Personalization + Local-Only Passcode Fill */}
+              <div className="rounded-2xl bg-[#F7F7F8] border border-black/[0.07] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[#111114]">
+                      1. Personalize teammate invite (optional)
+                    </h3>
+                    <p className="text-[11px] text-[#6E6E77]">
+                      Pre-fills the starter prompt so their agent registers and catches up in one step. No repo setup needed.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="invite-member-name" className="block text-[11px] font-medium text-[#52525B] mb-1">
+                      Member name
+                    </label>
+                    <input
+                      id="invite-member-name"
+                      type="text"
+                      value={memberName}
+                      onChange={(e) => setMemberName(e.target.value)}
+                      placeholder="Alex"
+                      maxLength={80}
+                      className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="invite-member-team" className="block text-[11px] font-medium text-[#52525B] mb-1">
+                      Team / Pod
+                    </label>
+                    <input
+                      id="invite-member-team"
+                      type="text"
+                      value={memberTeam}
+                      onChange={(e) => setMemberTeam(e.target.value)}
+                      placeholder="Payments"
+                      maxLength={80}
+                      className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                </div>
+
+                {needsToken && (
+                  <div>
+                    <label htmlFor="invite-passcode" className="block text-[11px] font-medium text-[#52525B] mb-1">
+                      Passcode (optional, only for copy — never saved)
+                    </label>
+                    <input
+                      id="invite-passcode"
+                      type="password"
+                      autoComplete="off"
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value)}
+                      placeholder="Leave blank to use <WORKSPACE_PASSCODE> placeholder"
+                      className="w-full rounded-xl bg-white border border-black/[0.1] px-3 py-2 text-xs font-mono text-[#111114] focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Client Selector + 1-Line Copyable Command */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[#111114]">
+                    2. Choose AI client &amp; copy command
+                  </h3>
+                  <div className="inline-flex flex-wrap items-center gap-1 bg-[#EFEFF2] p-0.5 rounded-xl text-[11.5px] font-medium">
+                    {(
+                      [
+                        { id: "claude", label: "Claude Code" },
+                        { id: "codex", label: "Codex CLI" },
+                        { id: "gemini", label: "Gemini CLI" },
+                        { id: "cursor", label: "Cursor / MCP" },
+                      ] as const
+                    ).map((client) => (
+                      <button
+                        key={client.id}
+                        type="button"
+                        onClick={() => setAgentClient(client.id)}
+                        className={`px-2.5 py-1 rounded-[9px] transition-colors cursor-pointer ${
+                          agentClient === client.id
+                            ? "bg-white text-[#111114] shadow-2xs"
+                            : "text-[#6E6E77] hover:text-[#111114]"
+                        }`}
+                      >
+                        {client.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {agentClient === "cursor" ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-3 rounded-xl bg-[#18181B] px-3.5 py-2.5 text-white">
+                      <span className="text-[11px] font-medium text-[#A1A1AA] shrink-0">MCP URL</span>
+                      <code className="flex-1 break-all font-mono text-xs text-[#25F4EE]">
+                        {mcpUrl}
+                      </code>
+                      <button
+                        type="button"
+                        aria-label="Copy MCP URL"
+                        onClick={() => copyText("agent-url", mcpUrl)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer shrink-0"
+                      >
+                        {copiedKey === "agent-url" ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{copiedKey === "agent-url" ? "Copied" : "Copy URL"}</span>
+                      </button>
+                    </div>
+                    <div className="rounded-xl bg-[#18181B] p-3.5 text-white space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono text-[#A1A1AA]">
+                          mcp.json (Streamable HTTP)
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Copy command"
+                          onClick={() => copyText("agent-cmd", cursorConfigJson)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                        >
+                          {copiedKey === "agent-cmd" ? <Check size={13} /> : <Copy size={13} />}
+                          <span>{copiedKey === "agent-cmd" ? "Copied" : "Copy command"}</span>
+                        </button>
+                      </div>
+                      <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-[#F4F4F5]">
+                        {cursorConfigJson}
+                      </pre>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3 rounded-xl bg-[#18181B] p-3.5 text-white">
+                    <code className="flex-1 break-all font-mono text-xs text-[#F4F4F5]">
+                      {clientCommands[agentClient]}
+                    </code>
+                    <button
+                      type="button"
+                      aria-label="Copy command"
+                      onClick={() => copyText("agent-cmd", clientCommands[agentClient])}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-medium text-white cursor-pointer shrink-0"
+                    >
+                      {copiedKey === "agent-cmd" ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedKey === "agent-cmd" ? "Copied" : "Copy command"}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Starter Prompt */}
+              <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[#1D4ED8]">
+                    3. Starter prompt for their assistant
+                  </h3>
+                  <button
+                    type="button"
+                    aria-label="Copy prompt"
+                    onClick={() => copyText("agent-prompt", starterPrompt)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-[#DBEAFE] border border-[#BFDBFE] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8] cursor-pointer"
+                  >
+                    {copiedKey === "agent-prompt" ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedKey === "agent-prompt" ? "Copied" : "Copy prompt"}</span>
+                  </button>
+                </div>
+                <p className="rounded-xl bg-white border border-[#BFDBFE]/80 px-3 py-2 text-xs font-mono text-[#111114] break-words">
+                  {starterPrompt}
+                </p>
+              </div>
+
+              {/* Primary CTA: Copy Full Invite */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="text-[11px] text-[#6E6E77]">
+                  Exposes all 13 MCP tools + live <code className="font-mono">baton://team/updates</code> stream.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText("agent-full", fullInviteText)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#111114] hover:bg-[#FE2C55] text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  {copiedKey === "agent-full" ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copiedKey === "agent-full" ? "Copied Full Invite" : "Copy Full Invite"}</span>
+                </button>
+              </div>
+            </div>
+          ) : tab === "connect" ? (
             <>
               {/* Tab 1A: 1-Click Real Parallel Demo Repos */}
               <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-4 space-y-3">

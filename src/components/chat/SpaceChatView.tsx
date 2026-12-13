@@ -327,7 +327,7 @@ export function SpaceChatView({
               )}
               {onOpenMcpModal && (
                 <button type="button" onClick={onOpenMcpModal} className="rounded-xl border border-black/[0.1] bg-white px-4 py-2.5 text-sm font-medium text-[#27272A] hover:bg-[#F4F4F5]">
-                  Connect a repository
+                  Add AI Agent (MCP)
                 </button>
               )}
               <Link href="/docs" className="rounded-xl px-3 py-2.5 text-sm font-medium text-[#2563EB] hover:underline">Read the docs</Link>

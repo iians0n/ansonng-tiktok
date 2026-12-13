@@ -42,7 +42,7 @@ export function DocsPage() {
       </nav>
       <article className="min-w-0 text-[15px] leading-7 [overflow-wrap:anywhere]">
         <h1 className="mb-3 text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl">From question to handoff</h1>
-        <p className="mb-7 text-sm leading-6 text-zinc-600">Start in the <Link href="/dashboard" className="font-medium text-zinc-950 underline">workspace</Link> to browse the Baton interface. Use Baton Brain and shared Spaces to coordinate work, or choose <Link href="/dashboard?connect=1" className="font-medium text-zinc-950 underline">Connect MCP</Link> to connect your coding client.</p>
+        <p className="mb-7 text-sm leading-6 text-zinc-600">Start in the <Link href="/dashboard" className="font-medium text-zinc-950 underline">workspace</Link> to browse the Baton interface, click <strong>Add AI Agent</strong> to copy a 1-line MCP command, or choose <Link href="/dashboard?connect=1" className="font-medium text-zinc-950 underline">Connect MCP</Link>. You do not need <code>baton init</code> — your AI agent edits your repo locally, pushes to Git, and updates Baton over <code>/api/mcp</code>.</p>
         <Chapter index={0}>
           <p>What does the next developer need to know before editing a file? Baton collects the service boundary, decisions, unresolved questions and assigned work in one place. Start with a short human brief, then give the same context to a coding agent as Markdown.</p>
           <div className="grid gap-3 sm:grid-cols-3">{[
@@ -79,6 +79,7 @@ export function DocsPage() {
           <p><strong>Check the source label.</strong> Local synthesis reads current records. A file match shows what was found on disk. A live model response is generated text. Check the actual change or test result before accepting work.</p>
         </Chapter>
         <Chapter index={3}>
+          <p><strong>Skip this if your AI agent already edits locally and pushes to Git.</strong> Connecting via <code>/api/mcp</code> (the <strong>AI Agent (1-Copy)</strong> tab in the dashboard) is all you need to chat, register your pod, and share handoffs. Only run <code>baton init</code> if you explicitly want automatic repo hooks (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.claude/</code>), one-time code metadata harvesting, or local-only disk browsing.</p>
           <p>Stop the demo and start a persistent server in the checkout. This creates or reuses <code>data/baton.db</code>. Use a disposable project for a first connection.</p>
           <Code>{"npm run dev"}</Code>
           <p>In a second terminal in the same checkout, replace the example path. These first commands show the snapshot and planned edits without registering the pod.</p>

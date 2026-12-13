@@ -520,6 +520,7 @@ export interface LocalRuntimeStatus {
 export interface WorkspaceStateResponse {
   handoffRevision: number;
   demoMode: boolean;
+  authEnabled?: boolean;
   globalContext: GlobalContext;
   nodes: DomainNode[];
   edges: GraphEdge[];

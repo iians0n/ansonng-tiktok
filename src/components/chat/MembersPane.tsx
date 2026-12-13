@@ -317,7 +317,7 @@ export function MembersPane({
           <Cpu className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
           <span>Add Agent</span>
           <code className="font-mono text-[10px] text-[#6E6E77] bg-white px-1.5 py-0.5 rounded border border-black/[0.07]">
-            baton init
+            MCP
           </code>
         </button>
       </div>

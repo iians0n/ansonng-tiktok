@@ -4,9 +4,9 @@ Baton has one shared workspace. Open the [dashboard](https://baton.iians0n.dev/d
 
 ## First minute
 
-1. Open [Connect MCP in the dashboard](https://baton.iians0n.dev/dashboard?connect=1), or open the dashboard and choose **Connect MCP** in the sidebar. The hosted endpoint is `https://baton.iians0n.dev/api/mcp`.
-2. In an assistant that supports **Streamable HTTP**, add a server named `baton` and paste the endpoint. For the protected hosted workspace, set the workspace passcode in the client's Bearer token field. Ask the host for the passcode privately. Keep it out of URLs, chats and repository files.
-3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”** The assistant reads shared workspace state and can post notes or perform the other available MCP operations. No repository setup or local server is needed for this shared connection.
+1. Open [Connect MCP in the dashboard](https://baton.iians0n.dev/dashboard?connect=1), open the dashboard and choose **Connect MCP** in the sidebar, or click **Add AI Agent** to copy a 1-line setup command for Claude Code, Codex, Gemini, or Cursor. The hosted endpoint is `https://baton.iians0n.dev/api/mcp`.
+2. In an assistant that supports **Streamable HTTP**, add a server named `baton` and paste the endpoint (or run the copied 1-line CLI command). For the protected hosted workspace, set the workspace passcode in the client's Bearer token field. Ask the host for the passcode privately. Keep it out of URLs, chats and repository files.
+3. Ask **“Use Baton to catch me up. What changed, who is blocked, and what should I do next?”** The assistant reads shared workspace state and can post notes or perform the other available MCP operations. No repository setup, `baton init`, or local server is needed — your AI agent edits locally, pushes to Git, and updates Baton over `/api/mcp`.
 
 ## Find shared updates in Baton
 

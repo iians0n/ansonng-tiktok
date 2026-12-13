@@ -962,7 +962,7 @@ export function BatonApp() {
                             Clean Onboarding Slate (Default)
                           </div>
                           <div className="text-[11px] text-[#6E6E77]">
-                            Start fresh for quick setup &amp; baton init
+                            Start fresh for AI agent MCP invites or optional repo setup
                           </div>
                         </button>
                         <button
@@ -1180,6 +1180,7 @@ export function BatonApp() {
       <CliQuickstartModal
         open={mcpModalOpen}
         onClose={() => setMcpModalOpen(false)}
+        authEnabled={Boolean(state.authEnabled)}
         runtimeStatus={state.runtimeStatus}
         onReposConnected={handleReposConnected}
       />

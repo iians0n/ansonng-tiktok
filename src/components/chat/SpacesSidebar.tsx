@@ -188,7 +188,7 @@ export function SpacesSidebar({
           {!demoMode && <button
             type="button"
             onClick={onOpenMcpModal}
-            title="Effortless MCP Onboarding (baton init)"
+            title="Add AI Agent via MCP"
             aria-label="Connect Local Agent via MCP"
             className="w-9 h-9 rounded-xl flex items-center justify-center text-[#6E6E77] hover:bg-black/[0.04] hover:text-[#2563EB] transition-colors cursor-pointer"
           >
@@ -383,7 +383,7 @@ export function SpacesSidebar({
                 {syncedCount}/{nodes.length} acknowledged · v{globalContext.contextVersion}
               </span>
             </div>
-            {demoMode ? <div className="text-[10px] text-[#6E6E77]">Sample workspace · local only</div> : <button type="button" onClick={onOpenMcpModal} aria-label="Connect a local coding agent" className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-[#111114] hover:bg-[#FE2C55] text-white text-[11.5px] font-medium transition-colors cursor-pointer"><Cpu className="w-3.5 h-3.5" /><span>Connect Local Agent</span></button>}
+            {demoMode ? <div className="text-[10px] text-[#6E6E77]">Sample workspace · local only</div> : <button type="button" onClick={onOpenMcpModal} aria-label="Connect a local coding agent" className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-[#111114] hover:bg-[#FE2C55] text-white text-[11.5px] font-medium transition-colors cursor-pointer"><Cpu className="w-3.5 h-3.5" /><span>Add AI Agent</span></button>}
           </div>
         </div>
       </aside>

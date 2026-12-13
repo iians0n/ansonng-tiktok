@@ -4,7 +4,7 @@
 
 The CLI and MCP adapter are clients of the server-owned workspace; see [Design decisions](DESIGN_DECISIONS.md) for the tradeoffs and local file visibility boundary.
 
-For a persistent team workspace without repository setup, use the dashboard’s [MCP connection](TEAM.md). This guide below covers the repository-aware CLI and its ten workspace tools.
+For a persistent team workspace without repository setup, use the dashboard’s [MCP connection](TEAM.md) (or the **Add AI Agent (1-Copy)** tab in `/dashboard`). **You do not need `baton init` when your coding agent already edits locally and pushes to Git** — connecting over `/api/mcp` gives the agent all shared chat, handoff, contract, and task tools directly. This guide below covers the **optional** repository-aware CLI (`baton init` / `baton connect`) and its ten workspace tools, useful only if you want auto-sync repo hooks, one-time metadata harvesting, or local-only file browsing.
 
 To try the CLI without using a personal repository, start a [disposable two-terminal lab](FIELD_TESTS.md#set-up-a-disposable-workspace). Its `mcp-call` shortcut runs the [example stdio client](../examples/call-tool.mjs).
 

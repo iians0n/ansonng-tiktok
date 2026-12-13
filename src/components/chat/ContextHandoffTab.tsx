@@ -615,15 +615,14 @@ export function ContextHandoffTab({
           ) : (
             <div className="rounded-xl bg-[#FAFAFB] border border-dashed border-black/[0.1] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E6E77]">
               <span>
-                This pod is running from workspace metadata. Connect a real
-                local folder on disk to browse files &amp; run live code scans.
+                This pod coordinates via MCP &amp; Git without requiring local repo setup. Optionally connect a local folder for live disk inspection.
               </span>
               <button
                 type="button"
                 onClick={onOpenConnectModal}
                 className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#F4F4F5] border border-black/[0.09] text-[11px] font-medium text-[#111114] cursor-pointer"
               >
-                Connect Local Folder
+                Add AI Agent / Folder
               </button>
             </div>
           )}
@@ -877,7 +876,7 @@ export function ContextHandoffTab({
       ) : (
         /* Empty Workspace Fallback when Zero Pods Are Connected */
         <div className="rounded-2xl bg-white border border-black/[0.08] p-8 text-center text-xs text-[#6E6E77]">
-          No local agent pods connected yet. Click <strong>Connect Local Agent</strong> to wire a repo with <code className="font-mono">baton init .</code>.
+          No teammates or AI agents connected yet. Click <strong>Add AI Agent</strong> to copy a 1-line MCP command — no repo init required.
         </div>
       )}
     </div>

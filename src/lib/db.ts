@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { getConfiguredAccessToken } from "./auth";
 import { buildGraphEdges, generateMermaidDiagram } from "./mermaid";
 import { detectLocalRuntimeStatus } from "./repo-reader";
 import {
@@ -1389,6 +1390,7 @@ export function getWorkspaceState(): WorkspaceStateResponse {
     chatMessages,
     mermaidDiagram,
     demoMode: isDemo(),
+    authEnabled: Boolean(getConfiguredAccessToken()),
     handoffRevision: getVersions().handoff,
     recentEvents,
     llmStatus,
