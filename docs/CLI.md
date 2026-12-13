@@ -48,7 +48,7 @@ This registers the pod and writes `.baton/CURRENT_CONTEXT.md`, `.baton/SKILL.md`
 | `baton init [repo] --dry-run` | Print harvested snapshot only; no network or writes. |
 | `baton init [repo] --plan` (`--preview`) | Print planned relative paths only; no network or writes. |
 | `baton connect [repo] --once` | Run one sync and inbox-processing cycle. It can acknowledge rules, install updated context and reply to mentions, draft answers to peer questions and record progress reports. For a read-only preview, use `init --plan`. |
-| `baton connect [repo]` | Run bridge cycles repeatedly until Ctrl+C. |
+| `baton connect [repo]` | In a terminal, start the interactive local-agent bridge. Incoming work waits for approval. In a non-interactive shell, use `--interactive` to show the prompt. |
 | `baton status [repo]` | Read pod status, rule version and inbox. |
 | `baton handoff [nodeId]` | Compile a handoff. `--human` selects the human brief; `--agent` selects Markdown agent payload; `--copy` copies; `--write` writes a file. `--mode replay|live` controls compilation mode. |
 | `baton dead-end "approach" --reason "evidence"` | Record a rejected approach for the selected pod. |
@@ -65,8 +65,18 @@ Options supported by the CLI include:
 - `--mode auto|replay|live`, `--live`, `--replay`: select request mode. Onboarding defaults to `auto`; a CLI bridge response explicitly uses `replay` unless `--live`/`--mode live` is supplied.
 - `--live-cli`: request the server's local CLI runner for bridge replies. See the local-runner requirement below.
 - `--once`: one bridge cycle; `--interval <ms>` changes repeat polling interval (minimum 500 ms).
+- `--agent <name>` with `connect`: choose the initial local CLI for this terminal only, such as `--agent codex`. It does not change the connected pod’s shared agent label. Type `/codex`, `/gemini` or `/claude` to switch during the session.
+- `--interactive`: show the interactive prompt when stdin is piped. `--auto` and `--once` keep their unattended behavior.
 - `--no-agent-files`: skip editor configuration during `init` or `connect`. Baton still writes `.baton` files. Skipping does not remove integrations that already exist.
 - `--event <name>`: choose lifecycle event for a hook invocation.
+
+## Interactive agent switching
+
+Run `baton connect . --agent codex` from each connected repository to use two Codex sessions at once. Each bridge starts its local CLI in the current repository and reads the same Baton workspace. Each terminal tracks its own selected provider.
+
+At the prompt, use `/agents` to list installed CLIs, `/codex` or `/gemini` to switch, and `/auth status` to check authentication. `/auth codex` starts Codex sign-in. `/auth gemini` opens Gemini’s authentication screen. When you finish, type `/quit` inside Gemini to return to Baton. `/auth` uses the selected provider. The provider receives the terminal while its sign-in screen is open, then Baton resumes in the same session. Do not enter a provider key into a Baton prompt.
+
+Regular text runs as a prompt against the selected local CLI. Baton does not automatically post the turn to General. The agent can still use configured tools such as MCP. Use `/say <message>` to post a team note or `/brain <question>` to ask Baton Brain. Incoming tasks and questions appear in the queue and remain idle until approved. Type `yes` to run one item with the selected CLI or `skip` to dismiss it for this session. Finish with `/quit`. The selected CLI needs to be installed and signed in on that computer.
 
 ## Files created or updated
 
@@ -115,7 +125,11 @@ The HTTP connection adds `baton_catch_up`, `baton_join_team` and `baton_chat` to
 
 ## Local CLI bridge behavior
 
-The bridge posts inbox items to the Baton server. `--live-cli` does **not** launch a CLI in the terminal running `baton connect`; the server runtime launches Claude, Codex or Gemini with its working directory set to the pod's bound `repoPath`. Therefore the server process must be on a machine/container where that exact absolute path exists, the selected executable is installed and signed in, and the active agent label selects that executable. The feature is disabled in demo and cloud modes. For a remote server that cannot see the client's files, `--live-cli` cannot read the local checkout; use a server-visible repo or leave it off.
+In an interactive terminal, the chosen CLI runs on your computer. Baton queues incoming work until you approve it. An approved mention posts a thread reply, a peer question generates a local draft, and a delegated task submits a report for review. If sign-in fails, the item stays in your queue. Type `/auth` or `/codex`, then `yes` to retry.
+
+### Unattended and single-cycle mode
+
+With `--auto`, `--once` or non-interactive input without `--interactive`, the bridge posts inbox items to the Baton server. `--live-cli` does **not** launch a CLI in the terminal running `baton connect`; the server runtime launches Claude, Codex or Gemini with its working directory set to the pod's bound `repoPath`. Therefore the server process must be on a machine/container where that exact absolute path exists, the selected executable is installed and signed in, and the active agent label selects that executable. The feature is disabled in demo and cloud modes. For a remote server that cannot see the client's files, `--live-cli` cannot read the local checkout; use a server-visible repo or leave it off.
 
 Without `--live-cli`, the bridge uses the server's replay/default synthesis path unless `--live` or `--mode live` is explicitly supplied. Live API mode requires a configured provider. `--once` still makes a real sync request and may perform the side effects listed above; use `status` for an inspection command and `init --dry-run` / `--plan` for onboarding previews.
 

@@ -15,6 +15,12 @@
 </ol>
 <p>That’s the teammate setup. The dashboard and connected assistants use the same workspace database. Messages shared through MCP are visible in the dashboard’s pinned <strong>Baton Brain</strong> space. Use <code>baton_join_team</code> when you want to register a teammate name and receive a stable node ID.</p>
 <p><strong>Running it yourself?</strong> With Node 22, run <code>npm ci</code> and <code>npm run dev</code> from the checkout. Open <a href="http://127.0.0.1:3000/dashboard">the dashboard</a> and choose <strong>Connect MCP</strong>, or connect to <code>http://127.0.0.1:3000/api/mcp</code>. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.</p>
+<h3 id="p0-use-two-codex-terminals">Use two Codex terminals</h3>
+<p>Open a terminal in each connected project and run the same command in both.</p>
+<pre><code class="language-sh">baton connect . --agent codex
+</code></pre>
+<p>Both use your existing Codex login. Each works in its own folder and receives its own Baton requests. You can switch one terminal with <code>/gemini</code> or <code>/codex</code> without changing the other. Type <code>/auth status</code> to check Codex or <code>/auth</code> to open sign-in for the selected agent.</p>
+<p>Use <code>/pending</code> to review incoming work and <code>/say &lt;message&gt;</code> to share a note. See the <a href="#p1-two-codex-terminals">team connection guide</a> and <a href="#p12-interactive-agent-switching">CLI reference</a>.</p>
 <p><a href="#p1">Try a two-person handoff</a> · <a href="#p11">Host setup</a> · <a href="#p0-5-architecture-from-the-outside-in">Explore the architecture</a></p>
 <h2 id="p0-why-i-built-it">Why I built it</h2>
 <p><strong>When work changes hands, what does the next developer need to know?</strong> Baton gives a person or coding agent the current goal, who owns each service, what has been decided, what is still open and what to do next.</p>
@@ -547,6 +553,41 @@ npm run test:browser
 <p>Open the dashboard’s <a href="https://baton.iians0n.dev/dashboard?space=space-brain">pinned Baton Brain space</a>. Messages and handoffs shared through MCP appear in the existing workspace records there. Ask <strong>“What are our recent notes?”</strong> in Baton Brain to read the latest messages. This exact question works without a model key.</p>
 <p>To register a teammate identity, ask the connected assistant to use <code>baton_join_team</code>, for example <strong>“Join Baton as Rin on Weather API.”</strong> Rejoining with the same name and team keeps the existing identity. Registration is optional for reading updates and posting general notes. It does not create a private channel or a separate account.</p>
 <p>For a decision that needs evidence or formal sign-off, use the dashboard’s <strong>Context &amp; Handoff</strong> workflow. A shared chat note does not close a peer question or mark a task complete.</p>
+<h2 id="p1-two-codex-terminals">Two Codex terminals</h2>
+<ol>
+<li>Open one terminal in your API repository and another in your web repository. Both should already be connected to the same Baton workspace.</li>
+<li>Run <code>baton connect . --agent codex</code> in each. If the <code>baton</code> command is unavailable, use <code>node /path/to/baton/cli/baton.mjs connect . --agent codex</code> from each project. You only need to sign in to Codex once on the same user account.</li>
+<li>Check the prompt in each window. The project names should differ and both should say <code>codex</code>. Each prompt goes to the selected CLI in that folder. Each turn starts a new CLI process, so share important context through the repo or a Baton handoff.</li>
+</ol>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>In the Baton prompt</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>/agents</code>, <code>/codex</code>, <code>/gemini</code></td>
+<td>List installed CLIs or switch this terminal only. Your saved project registration stays the same.</td>
+</tr>
+<tr>
+<td><code>/auth status</code></td>
+<td>Check Codex sign-in without sending a model prompt. Other providers show sign-in guidance.</td>
+</tr>
+<tr>
+<td><code>/auth codex</code>, <code>/auth gemini</code></td>
+<td>Open the provider&#39;s own sign-in flow. In Gemini, finish with <code>/quit</code> to return to Baton. Keep keys out of the Baton prompt.</td>
+</tr>
+<tr>
+<td><code>/pending</code>, <code>yes</code>, <code>skip</code></td>
+<td>Review the queue, approve the first item, or dismiss it from this terminal. A failed login leaves the item available to retry.</td>
+</tr>
+<tr>
+<td><code>/say &lt;message&gt;</code>, <code>/brain &lt;question&gt;</code></td>
+<td>Post to General or ask Baton Brain there.</td>
+</tr>
+</tbody></table></div>
+<p>See the <a href="#p12-interactive-agent-switching">CLI and MCP guide</a>.</p>
 <h2 id="p1-what-is-stored-and-what-runs">What is stored and what runs</h2>
 <p>Membership, chat messages and activity are stored in SQLite. The MCP client uses its own assistant to interpret the records and decide when to call tools. Baton can also synthesize a local summary from saved activity. A configured live provider is optional.</p>
 <p>A compatible MCP client can subscribe to <code>baton://team/updates</code>. Baton sends a revision-change notification while that subscription is active. The client can then read the resource for the latest state. An open connection does not guarantee the assistant will speak without a prompt. If a client misses notifications or does not support subscriptions, ask it to catch up again.</p>
@@ -1877,7 +1918,7 @@ node ./cli/baton.mjs init &quot;$repo&quot; --url http://127.0.0.1:3000 --plan
 </tr>
 <tr>
 <td><code>baton connect [repo]</code></td>
-<td>Run bridge cycles repeatedly until Ctrl+C.</td>
+<td>In a terminal, start the interactive local-agent bridge. Incoming work waits for approval. In a non-interactive shell, use <code>--interactive</code> to show the prompt.</td>
 </tr>
 <tr>
 <td><code>baton status [repo]</code></td>
@@ -1913,9 +1954,15 @@ node ./cli/baton.mjs init &quot;$repo&quot; --url http://127.0.0.1:3000 --plan
 <li><code>--mode auto|replay|live</code>, <code>--live</code>, <code>--replay</code>: select request mode. Onboarding defaults to <code>auto</code>; a CLI bridge response explicitly uses <code>replay</code> unless <code>--live</code>/<code>--mode live</code> is supplied.</li>
 <li><code>--live-cli</code>: request the server&#39;s local CLI runner for bridge replies. See the local-runner requirement below.</li>
 <li><code>--once</code>: one bridge cycle; <code>--interval &lt;ms&gt;</code> changes repeat polling interval (minimum 500 ms).</li>
+<li><code>--agent &lt;name&gt;</code> with <code>connect</code>: choose the initial local CLI for this terminal only, such as <code>--agent codex</code>. It does not change the connected pod’s shared agent label. Type <code>/codex</code>, <code>/gemini</code> or <code>/claude</code> to switch during the session.</li>
+<li><code>--interactive</code>: show the interactive prompt when stdin is piped. <code>--auto</code> and <code>--once</code> keep their unattended behavior.</li>
 <li><code>--no-agent-files</code>: skip editor configuration during <code>init</code> or <code>connect</code>. Baton still writes <code>.baton</code> files. Skipping does not remove integrations that already exist.</li>
 <li><code>--event &lt;name&gt;</code>: choose lifecycle event for a hook invocation.</li>
 </ul>
+<h2 id="p12-interactive-agent-switching">Interactive agent switching</h2>
+<p>Run <code>baton connect . --agent codex</code> from each connected repository to use two Codex sessions at once. Each bridge starts its local CLI in the current repository and reads the same Baton workspace. Each terminal tracks its own selected provider.</p>
+<p>At the prompt, use <code>/agents</code> to list installed CLIs, <code>/codex</code> or <code>/gemini</code> to switch, and <code>/auth status</code> to check authentication. <code>/auth codex</code> starts Codex sign-in. <code>/auth gemini</code> opens Gemini’s authentication screen. When you finish, type <code>/quit</code> inside Gemini to return to Baton. <code>/auth</code> uses the selected provider. The provider receives the terminal while its sign-in screen is open, then Baton resumes in the same session. Do not enter a provider key into a Baton prompt.</p>
+<p>Regular text runs as a prompt against the selected local CLI. Baton does not automatically post the turn to General. The agent can still use configured tools such as MCP. Use <code>/say &lt;message&gt;</code> to post a team note or <code>/brain &lt;question&gt;</code> to ask Baton Brain. Incoming tasks and questions appear in the queue and remain idle until approved. Type <code>yes</code> to run one item with the selected CLI or <code>skip</code> to dismiss it for this session. Finish with <code>/quit</code>. The selected CLI needs to be installed and signed in on that computer.</p>
 <h2 id="p12-files-created-or-updated">Files created or updated</h2>
 <p>With the default <code>init</code> integration enabled, the CLI writes or updates:</p>
 <ul>
@@ -1999,7 +2046,9 @@ node ./cli/baton.mjs init &quot;$repo&quot; --url http://127.0.0.1:3000 --plan
 </tr>
 </tbody></table></div>
 <h2 id="p12-local-cli-bridge-behavior">Local CLI bridge behavior</h2>
-<p>The bridge posts inbox items to the Baton server. <code>--live-cli</code> does <strong>not</strong> launch a CLI in the terminal running <code>baton connect</code>; the server runtime launches Claude, Codex or Gemini with its working directory set to the pod&#39;s bound <code>repoPath</code>. Therefore the server process must be on a machine/container where that exact absolute path exists, the selected executable is installed and signed in, and the active agent label selects that executable. The feature is disabled in demo and cloud modes. For a remote server that cannot see the client&#39;s files, <code>--live-cli</code> cannot read the local checkout; use a server-visible repo or leave it off.</p>
+<p>In an interactive terminal, the chosen CLI runs on your computer. Baton queues incoming work until you approve it. An approved mention posts a thread reply, a peer question generates a local draft, and a delegated task submits a report for review. If sign-in fails, the item stays in your queue. Type <code>/auth</code> or <code>/codex</code>, then <code>yes</code> to retry.</p>
+<h3 id="p12-unattended-and-single-cycle-mode">Unattended and single-cycle mode</h3>
+<p>With <code>--auto</code>, <code>--once</code> or non-interactive input without <code>--interactive</code>, the bridge posts inbox items to the Baton server. <code>--live-cli</code> does <strong>not</strong> launch a CLI in the terminal running <code>baton connect</code>; the server runtime launches Claude, Codex or Gemini with its working directory set to the pod&#39;s bound <code>repoPath</code>. Therefore the server process must be on a machine/container where that exact absolute path exists, the selected executable is installed and signed in, and the active agent label selects that executable. The feature is disabled in demo and cloud modes. For a remote server that cannot see the client&#39;s files, <code>--live-cli</code> cannot read the local checkout; use a server-visible repo or leave it off.</p>
 <p>Without <code>--live-cli</code>, the bridge uses the server&#39;s replay/default synthesis path unless <code>--live</code> or <code>--mode live</code> is explicitly supplied. Live API mode requires a configured provider. <code>--once</code> still makes a real sync request and may perform the side effects listed above; use <code>status</code> for an inspection command and <code>init --dry-run</code> / <code>--plan</code> for onboarding previews.</p>
 <h3 id="p12-reviewing-a-proposed-answer">Reviewing a proposed answer</h3>
 <p>The bridge stores a suggestion on the selected open question. In <strong>Context &amp; Handoff</strong>, read the source, inspect the evidence, then choose <strong>Use suggestion</strong> to copy it into an empty reply box. Edit it before selecting <strong>Reply to question</strong>. A direct <code>baton_reply_peer</code> is also an explicit answer. A bridge cycle skips questions that already have suggestions. Review task reports separately.</p>
@@ -2401,6 +2450,10 @@ npm run test:browser
 <tr>
 <td><code>node --test tests/agent-runtime-provider.test.mjs</code></td>
 <td><a href="#src-tests%2Fagent-runtime-provider.test.mjs">Provider selection and a failure after a committed delegation</a>, with a stubbed provider</td>
+</tr>
+<tr>
+<td><code>node --test tests/agent-switch.test.mjs</code></td>
+<td><a href="#src-tests%2Fagent-switch.test.mjs">Two concurrent Codex terminals, switching, failed authentication and queued retries</a> using isolated provider stubs</td>
 </tr>
 <tr>
 <td><code>node --test tests/cli-reliability.test.mjs</code></td>
@@ -2913,8 +2966,11 @@ import { execSync, spawnSync } from &quot;node:child_process&quot;;
 import fs from &quot;node:fs&quot;;
 import os from &quot;node:os&quot;;
 import path from &quot;node:path&quot;;
+import readline from &quot;node:readline&quot;;
+import { randomUUID } from &quot;node:crypto&quot;;
 import { fileURLToPath } from &quot;node:url&quot;;
 import { startMcpServer } from &quot;./baton-mcp.mjs&quot;;
+import { createAgentSession } from &quot;./agent-session.mjs&quot;;
 
 /** Resolve absolute paths relative to this CLI file so `.mcp.json` always points to `cli/baton-mcp.mjs`. */
 const __filename = fileURLToPath(import.meta.url);
@@ -3118,8 +3174,8 @@ ${ANSI.bold}One-Time Zero-Friction Setup:${ANSI.reset}
   ${ANSI.dim}                                 (Alias: \`baton join\`. After init, hooks auto-inject live Brain updates on every turn &amp; agents call MCP tools!)${ANSI.reset}
 
 ${ANSI.bold}Live Local Agent Bridge &amp; Native Hooks:${ANSI.reset}
-  ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Stay connected to Baton Brain: auto-sync local skill files when PM rules change,
-  ${ANSI.dim}                                 and reply to mentions or draft answers to open questions (add --live-cli to run claude/codex/gemini).${ANSI.reset}
+  ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Open the local agent prompt and sync this project's inbox.
+  ${ANSI.dim}                                 Use /codex or /gemini to switch, /agents to list CLIs, /auth to sign in.${ANSI.reset}
   ${ANSI.cyan}baton hook${ANSI.reset} [--event &lt;name&gt;]     Fast non-blocking hook runner for Codex / Gemini CLI / Claude Code (outputs hookSpecificOutput JSON)
 
 ${ANSI.bold}Optional Utilities:${ANSI.reset}
@@ -3134,10 +3190,12 @@ ${ANSI.bold}Common Options:${ANSI.reset}
   --token &lt;passcode&gt;   Workspace passcode when Brain enables BATON_ACCESS_TOKEN (or env BATON_TOKEN)
   --node &lt;id&gt;          Override detected pod node ID
   --event &lt;name&gt;       (hook) Lifecycle event name (SessionStart | UserPromptSubmit | BeforeAgent)
-  --agent &lt;name&gt;       Active coding agent label (default: &quot;Claude Code (MCP)&quot;)
+  --agent &lt;name&gt;       Start this connection with e.g. codex or gemini (init saves a label)
   --owner &lt;name&gt;       Override git user.name
   --mode &lt;mode&gt;        auto | replay | live
   --live-cli           (connect) Invoke real installed local CLI (claude / codex / gemini) to answer @mentions
+  --interactive        (connect) Open the local chat prompt (default when attached to a terminal)
+  --auto               (connect) Run the bridge without opening the chat prompt
   --once               (connect) Run a single sync + inbox reply cycle and exit
   --interval &lt;ms&gt;      (connect) Polling interval in milliseconds (default: 2000)
   --no-agent-files     Skip writing CLAUDE.md / AGENTS.md / GEMINI.md / hook &amp; MCP configs
@@ -3175,6 +3233,7 @@ function parseCli(argv) {
     authToken: process.env.BATON_TOKEN || &quot;&quot;,
     mode: &quot;auto&quot;,
     activeAgent: &quot;Claude Code (MCP)&quot;,
+    agentOverride: null,
     ownerOverride: null,
     nodeId: null,
     event: &quot;&quot;,
@@ -3184,6 +3243,8 @@ function parseCli(argv) {
     plan: false,
     noAgentFiles: false,
     liveCli: false,
+    interactive: false,
+    auto: false,
     once: false,
     intervalMs: 2000,
     human: false,
@@ -3209,6 +3270,10 @@ function parseCli(argv) {
       opts.mode = &quot;replay&quot;;
     } else if (arg === &quot;--live-cli&quot;) {
       opts.liveCli = true;
+    } else if (arg === &quot;--interactive&quot;) {
+      opts.interactive = true;
+    } else if (arg === &quot;--auto&quot;) {
+      opts.auto = true;
     } else if (arg === &quot;--plan&quot; || arg === &quot;--preview&quot;) {
       opts.plan = true;
     } else if (arg === &quot;--once&quot;) {
@@ -3220,6 +3285,7 @@ function parseCli(argv) {
       opts.agentFormat = true;
     } else if (arg === &quot;--agent&quot; &amp;&amp; rest[i + 1]) {
       opts.activeAgent = rest[++i];
+      opts.agentOverride = opts.activeAgent;
     } else if (arg === &quot;--human&quot;) {
       opts.human = true;
     } else if (arg === &quot;--copy&quot;) {
@@ -4183,7 +4249,8 @@ async function runInit(opts) {
  *   2. On each polling cycle (`POST /api/mcp/sync`):
  *      - Rewrites `.baton/*`, `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc`
  *        on disk whenever PM Global Rules bump to a new version.
- *      - Auto-answers unread Space mentions via `POST /api/spaces/agent-respond`
+ *      - In a terminal, queues incoming work for approval with the selected CLI.
+ *      - In unattended mode, answers unread Space mentions via `POST /api/spaces/agent-respond`
  *        (either live-disk scan + LLM or real installed CLI with `--live-cli`).
  *      - Auto-answers direct open peer-to-peer questions in the pod's inbox.
  *   3. Tracks handled message IDs in memory to avoid duplicate replies and shuts
@@ -4200,7 +4267,9 @@ async function runConnect(opts) {
   // refreshes files after rule changes or re-registers a reset pod.
   const syncAgentFiles = !opts.noAgentFiles &amp;&amp; localState?.syncAgentFiles !== false;
   const connectInitOptions = { ...opts, noAgentFiles: !syncAgentFiles };
-
+  const interactiveMode = Boolean(
+    !opts.once &amp;&amp; !opts.auto &amp;&amp; (process.stdin.isTTY || opts.interactive)
+  );
   // Step 1: Ensure repo is initialized &amp; registered on the target Baton server
   if (!localState || !localState.nodeId) {
     console.log(
@@ -4254,14 +4323,14 @@ async function runConnect(opts) {
   console.log(
     `   ${ANSI.gray}Brain URL:${ANSI.reset}    ${serverUrl}`
   );
-  console.log(
+  if (!interactiveMode) console.log(
     `   ${ANSI.gray}Runner Mode:${ANSI.reset}  ${
       opts.liveCli
         ? `${ANSI.green}Real Local CLI (claude / codex / gemini)${ANSI.reset}`
         : `${ANSI.cyan}${opts.mode === &quot;live&quot; ? &quot;Live Provider / Disk Reply&quot; : &quot;Local Replay Reply&quot;}${ANSI.reset}`
     }`
   );
-  if (!opts.once) {
+  if (!opts.once &amp;&amp; !interactiveMode) {
     console.log(
       `   ${ANSI.dim}Watching for PM rule updates, Space @mentions, and peer questions every ${opts.intervalMs}ms (Ctrl+C to stop)...${ANSI.reset}\n`
     );
@@ -4290,6 +4359,9 @@ async function runConnect(opts) {
         `${ANSI.green}↻ Synced PM Rules v${latestVersion} onto disk${ANSI.reset} ${ANSI.dim}(${installedFiles.join(&quot;, &quot;)})${ANSI.reset}`
       );
     }
+
+    // Interactive work must wait for explicit approval in the input loop.
+    if (interactiveMode) return syncRes;
 
     // 2b. Answer any unread Space @mentions directed at this pod
     const unreadMentions = Array.isArray(syncRes.unreadSpaceMentions)
@@ -4401,6 +4473,144 @@ async function runConnect(opts) {
 
   if (opts.once) {
     await runCycle();
+    return;
+  }
+
+  if (interactiveMode) {
+    const session = createAgentSession({
+      targetDir,
+      activeAgent: opts.agentOverride || localState?.activeAgent || opts.activeAgent,
+    });
+    const owner = localState?.humanOwner || opts.ownerOverride || &quot;Engineer&quot;;
+    const queue = [];
+    const seen = new Set();
+    let busy = false;
+    let polling = false;
+    const label = () =&gt; session.current || &quot;choose an agent&quot;;
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.pause();
+    const showPrompt = () =&gt; {
+      rl.setPrompt(`${ANSI.bold}${ANSI.cyan}you (${nodeId} · ${label()})${ANSI.reset} ${ANSI.dim}&gt; ${ANSI.reset}`);
+      rl.prompt(true);
+    };
+    const enqueue = (kind, item, summary) =&gt; {
+      const key = item.messageId || item.id;
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      queue.push({ kind, item, summary });
+      if (process.stdout.isTTY) {
+        readline.clearLine(process.stdout, 0);
+        readline.cursorTo(process.stdout, 0);
+      }
+      console.log(`\n${ANSI.amber}Baton ${kind}: ${summary}${ANSI.reset}\nUse /pending to review work, yes to run the first item or skip to dismiss it.`);
+      if (!busy &amp;&amp; !rl.paused) showPrompt();
+    };
+    const pollOnce = async () =&gt; {
+      if (stopped || busy || polling) return;
+      polling = true;
+      try {
+        const data = await runCycle();
+        if (stopped) return;
+        for (const mention of data.unreadSpaceMentions || []) {
+          if (!String(mention.body || &quot;&quot;).startsWith(&quot;**Delegated Task →&quot;))
+            enqueue(&quot;mention&quot;, mention, `Reply to ${mention.from}: ${mention.body}`);
+        }
+        for (const q of data.inboxMessages || []) {
+          if (q.kind === &quot;question&quot; &amp;&amp; q.toNodeId === nodeId &amp;&amp; q.status === &quot;open&quot; &amp;&amp;
+              !q.suggestedReply &amp;&amp; !String(q.subject || &quot;&quot;).startsWith(&quot;Mentioned in Space:&quot;))
+            enqueue(&quot;question&quot;, q, `Draft for ${q.fromPodLabel}: ${q.subject} — ${q.body}`);
+        }
+        for (const task of data.pendingDelegatedTasks || []) {
+          if (task.status === &quot;pending&quot;)
+            enqueue(&quot;task&quot;, task, `Work on ${task.title} from ${task.fromLabel} and submit a report for review: ${task.instructions}`);
+        }
+      } catch (error) {
+        console.error(`${ANSI.amber}Baton sync paused: ${error.message}${ANSI.reset}`);
+      } finally {
+        polling = false;
+      }
+    };
+    const post = (endpoint, body) =&gt; fetchJsonOrExit(serverUrl + endpoint, {
+      method: &quot;POST&quot;,
+      headers: { &quot;Content-Type&quot;: &quot;application/json&quot; },
+      body: JSON.stringify(body),
+    });
+    const runLocal = (prompt) =&gt; {
+      const result = session.run(prompt);
+      if (!result.ok) throw new Error(result.text);
+      console.log(`\n${ANSI.green}${label()}:${ANSI.reset} ${result.text}\n`);
+      return result.text;
+    };
+    const runQueued = async (entry) =&gt; {
+      const { kind, item } = entry;
+      const prompt = kind === &quot;mention&quot;
+        ? `A teammate mentioned this repo in Baton: ${item.body}\n\nInspect the project and answer.`
+        : kind === &quot;question&quot;
+          ? `A teammate asked ${item.subject}: ${item.body}\n\nInspect the project and draft an answer for review.`
+          : `A teammate delegated ${item.title}: ${item.instructions}\nExpected contract: ${item.expectedContract || &quot;unspecified&quot;}\nInspect the project, make the requested change and report tests.`;
+      // A failed delivery can be retried without running the local task twice.
+      if (!entry.reply) {
+        entry.reply = runLocal(prompt);
+        entry.provider = session.current;
+      }
+      if (kind === &quot;mention&quot;) {
+        await post(&quot;/api/spaces/messages&quot;, {
+          spaceId: item.spaceId || &quot;space-core&quot;, parentMessageId: item.messageId,
+          authorType: &quot;agent&quot;, authorName: entry.provider, humanOwner: owner, nodeId,
+          body: entry.reply, requestId: entry.requestId ??= randomUUID(),
+        });
+      } else if (kind === &quot;question&quot;) {
+        console.log(&quot;Local draft only. The question stays open until you send a reply in Baton.&quot;);
+      } else {
+        await post(`/api/tasks/${encodeURIComponent(item.id)}/update`, {
+          nodeId, status: &quot;in_progress&quot;, expectedUpdatedAt: item.updatedAt,
+          repliedBy: entry.provider, resultSummary: entry.reply, postToSpace: true,
+        });
+      }
+    };
+    const processLine = async (line) =&gt; {
+      const lower = line.toLowerCase();
+      if (!line || session.handleCommand(line, rl)) return;
+      if (lower === &quot;/help&quot;) {
+        console.log(`${session.help}\n  /say TEXT  Post to General\n  /brain TEXT  Ask Baton Brain in General\n  /pending   Show incoming work\n  yes        Run the next queued item\n  skip       Dismiss the next item\n  /quit      Stop baton connect`);
+      } else if (lower === &quot;/pending&quot;) {
+        console.log(queue.length ? queue.map((x, i) =&gt; `${i + 1}. ${x.summary}`).join(&quot;\n&quot;) : &quot;No pending Baton work.&quot;);
+      } else if (queue.length &amp;&amp; [&quot;skip&quot;, &quot;s&quot;].includes(lower)) {
+        console.log(`Skipped ${queue.shift().summary}.`);
+      } else if (queue.length &amp;&amp; [&quot;yes&quot;, &quot;y&quot;, &quot;approve&quot;].includes(lower)) {
+        await runQueued(queue[0]);
+        queue.shift();
+      } else if (lower.startsWith(&quot;/say &quot;) || lower.startsWith(&quot;/brain &quot;)) {
+        const body = lower.startsWith(&quot;/brain &quot;) ? `@Baton Brain ${line.slice(7).trim()}` : line.slice(5).trim();
+        await post(&quot;/api/spaces/messages&quot;, {
+          spaceId: &quot;space-core&quot;, authorType: &quot;human&quot;, authorName: owner,
+          authorRole: `${label()} · ${nodeId}`, requestId: randomUUID(), body,
+        });
+        console.log(&quot;Posted to General.&quot;);
+      } else {
+        runLocal(line);
+      }
+    };
+
+    console.log(&quot;Use /codex or /gemini to switch, /auth to sign in, /help for commands. Use /say to share with your team.&quot;);
+    await pollOnce();
+    const timer = setInterval(() =&gt; void pollOnce(), opts.intervalMs);
+    try {
+      showPrompt();
+      for await (const raw of rl) {
+        const line = raw.trim();
+        if (/^\/?(?:quit|exit)$/i.test(line)) break;
+        busy = true;
+        try { await processLine(line); }
+        catch (error) { console.error(`${ANSI.red}${error.message}${ANSI.reset}`); }
+        finally { busy = false; }
+        showPrompt();
+      }
+    } finally {
+      stopped = true;
+      clearInterval(timer);
+      rl.close();
+    }
     return;
   }
 
@@ -22973,6 +23183,281 @@ test(&quot;Team replies use saved history only with explicit live mode and keep 
       else process.env[k] = v;
     }
   }
+});
+</pre></section><section id="src-tests%2Fagent-switch.test.mjs" hidden><strong>tests/agent-switch.test.mjs</strong><pre>import assert from &quot;node:assert/strict&quot;;
+import { spawn } from &quot;node:child_process&quot;;
+import { once } from &quot;node:events&quot;;
+import { mkdtemp, mkdir, readFile, rm, writeFile, chmod, symlink, realpath } from &quot;node:fs/promises&quot;;
+import { tmpdir } from &quot;node:os&quot;;
+import { join, resolve } from &quot;node:path&quot;;
+import { setTimeout as delay } from &quot;node:timers/promises&quot;;
+import { createServer } from &quot;node:http&quot;;
+import { test } from &quot;node:test&quot;;
+
+const root = resolve(import.meta.dirname, &quot;..&quot;);
+const cli = join(root, &quot;cli/baton.mjs&quot;);
+
+async function fixture(t, installed = [&quot;codex&quot;, &quot;gemini&quot;]) {
+  const dir = await mkdtemp(join(tmpdir(), &quot;baton-agent-switch-&quot;));
+  t.after(() =&gt; rm(dir, { recursive: true, force: true }));
+  const bin = join(dir, &quot;bin&quot;);
+  await mkdir(bin);
+  const calls = join(dir, &quot;calls.jsonl&quot;);
+  for (const name of installed) {
+    const stub = `#!/usr/bin/env node
+const fs=require('node:fs');
+const args=process.argv.slice(2);
+let prompt='';
+process.stdin.setEncoding('utf8');process.stdin.on('data',c=&gt;prompt+=c);
+process.stdin.on('end',()=&gt;{
+ if(${JSON.stringify(name)}==='gemini'){prompt=args.at(-1)||prompt;}
+ fs.appendFileSync(process.env.BATON_FAKE_CALLS,JSON.stringify({name:${JSON.stringify(name)},args,cwd:process.cwd(),prompt})+'\\n');
+ if(${JSON.stringify(name)}==='gemini'&amp;&amp;prompt.includes('invalid auth probe')){process.stderr.write('API_KEY_INVALID test-secret-fixture\\n');process.exit(1);}
+ if(${JSON.stringify(name)}==='codex'){const i=args.indexOf('-o');if(i&gt;=0)fs.writeFileSync(args[i+1],'codex reply');}
+ process.stdout.write(${JSON.stringify(name)}+' reply');
+});
+`;
+    const file = join(bin, name);
+    await writeFile(file, stub);
+    await chmod(file, 0o755);
+  }
+  await symlink(process.execPath, join(bin, process.platform === &quot;win32&quot; ? &quot;node.exe&quot; : &quot;node&quot;));
+  const repos = [];
+  for (const [index, agent] of [[0, &quot;Gemini CLI&quot;], [1, &quot;Codex CLI&quot;]]) {
+    const repo = join(dir, `repo-${index}`);
+    await mkdir(join(repo, &quot;.baton&quot;), { recursive: true });
+    await writeFile(
+      join(repo, &quot;.baton/state.json&quot;),
+      JSON.stringify({
+        nodeId: `pod-${index}`,
+        name: `repo-${index}`,
+        activeAgent: agent,
+        humanOwner: &quot;Test Engineer&quot;,
+        serverUrl: &quot;http://127.0.0.1&quot;,
+        authToken: &quot;&quot;,
+        contextVersion: 1,
+        syncAgentFiles: false,
+      }),
+    );
+    repos.push(await realpath(repo));
+  }
+  let postSync = 0;
+  const remoteRequests = [];
+  const mentions = [];
+  const messages = [];
+  const server = createServer((req, res) =&gt; {
+    remoteRequests.push(`${req.method} ${req.url}`);
+    const chunks = [];
+    req.on(&quot;data&quot;, (chunk) =&gt; chunks.push(chunk));
+    req.on(&quot;end&quot;, () =&gt; {
+      res.setHeader(&quot;content-type&quot;, &quot;application/json&quot;);
+      if (req.method === &quot;GET&quot; &amp;&amp; req.url.startsWith(&quot;/api/context/&quot;)) {
+        const nodeId = decodeURIComponent(req.url.split(&quot;/&quot;).at(-1));
+        res.end(JSON.stringify({ node: { id: nodeId, activeAgent: nodeId === &quot;pod-1&quot; ? &quot;Codex CLI&quot; : &quot;Gemini CLI&quot;, humanOwner: &quot;Test Engineer&quot; } }));
+      } else if (req.method === &quot;POST&quot; &amp;&amp; req.url === &quot;/api/mcp/sync&quot;) {
+        postSync++;
+        const body = JSON.parse(Buffer.concat(chunks).toString() || &quot;{}&quot;);
+        res.end(JSON.stringify({
+          node: { id: body.nodeId, name: body.nodeId, activeAgent: body.nodeId === &quot;pod-1&quot; ? &quot;Codex CLI&quot; : &quot;Gemini CLI&quot;, humanOwner: &quot;Test Engineer&quot; },
+          globalContext: { contextVersion: 1, constraints: [] },
+          syncedRuleVersion: 1,
+          ackedNewRules: false,
+          unreadSpaceMentions: mentions,
+          inboxMessages: [],
+          pendingDelegatedTasks: [],
+        }));
+      } else if (req.method === &quot;POST&quot; &amp;&amp; req.url === &quot;/api/spaces/messages&quot;) {
+        messages.push(JSON.parse(Buffer.concat(chunks).toString()));
+        res.end(JSON.stringify({ message: { id: &quot;reply-1&quot; } }));
+      } else {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: &quot;Not found&quot; }));
+      }
+    });
+  });
+  server.listen(0, &quot;127.0.0.1&quot;);
+  await once(server, &quot;listening&quot;);
+  t.after(() =&gt; new Promise((resolveClose, reject) =&gt; server.close((error) =&gt; error ? reject(error) : resolveClose())));
+  const address = server.address();
+  const origin = `http://127.0.0.1:${address.port}`;
+  for (const [index, repo] of repos.entries()) {
+    const statePath = join(repo, &quot;.baton/state.json&quot;);
+    const state = JSON.parse(await readFile(statePath, &quot;utf8&quot;));
+    state.serverUrl = origin;
+    await writeFile(statePath, JSON.stringify(state));
+  }
+  const children = new Set();
+  t.after(() =&gt; Promise.all([...children].map((child) =&gt; stopChild(child))));
+  return { dir, bin, calls, repos, origin, children, remoteRequests, mentions, messages, get postSync() { return postSync; } };
+}
+
+function startBridge(f, repo, extraArgs = []) {
+  const child = spawn(process.execPath, [cli, &quot;connect&quot;, repo, &quot;--interactive&quot;, &quot;--interval&quot;, &quot;500&quot;, ...extraArgs], {
+    cwd: repo,
+    env: { HOME: f.dir, PATH: f.bin, BATON_FAKE_CALLS: f.calls, NO_COLOR: &quot;1&quot;, BATON_URL: &quot;&quot;, BATON_TOKEN: &quot;&quot; },
+    stdio: [&quot;pipe&quot;, &quot;pipe&quot;, &quot;pipe&quot;],
+  });
+  f.children.add(child);
+  let output = &quot;&quot;;
+  child.stdout.setEncoding(&quot;utf8&quot;);
+  child.stderr.setEncoding(&quot;utf8&quot;);
+  child.stdout.on(&quot;data&quot;, (s) =&gt; { output += s; });
+  child.stderr.on(&quot;data&quot;, (s) =&gt; { output += s; });
+  child.output = () =&gt; output.replace(/\x1b\[[0-9;]*m/g, &quot;&quot;);
+  return child;
+}
+
+async function waitFor(child, pattern, timeout = 5000) {
+  const until = Date.now() + timeout;
+  while (Date.now() &lt; until) {
+    if (pattern.test(child.output())) return child.output();
+    if (child.exitCode !== null) throw new Error(`Bridge exited before ${pattern}: ${child.output()}`);
+    await delay(20);
+  }
+  throw new Error(`Timed out waiting for ${pattern}: ${child.output()}`);
+}
+
+async function send(child, line, promptPattern) {
+  const previous = child.output().length;
+  child.stdin.write(`${line}\n`);
+  const until = Date.now() + 5000;
+  while (Date.now() &lt; until) {
+    const suffix = child.output().slice(previous);
+    if (promptPattern.test(suffix)) return suffix;
+    if (child.exitCode !== null) throw new Error(`Bridge exited after ${line}: ${child.output()}`);
+    await delay(20);
+  }
+  throw new Error(`No response to ${line}: ${child.output()}`);
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const done = once(child, &quot;exit&quot;);
+  child.stdin.write(&quot;/quit\n&quot;);
+  let timer;
+  await Promise.race([done, new Promise((resolveTimer) =&gt; {
+    timer = setTimeout(() =&gt; {
+      if (child.exitCode === null &amp;&amp; child.signalCode === null) child.kill(&quot;SIGTERM&quot;);
+      resolveTimer();
+    }, 1500);
+  })]);
+  clearTimeout(timer);
+}
+
+async function records(file) {
+  try {
+    return (await readFile(file, &quot;utf8&quot;)).trim().split(&quot;\n&quot;).filter(Boolean).map((line) =&gt; JSON.parse(line));
+  } catch (error) {
+    if (error.code === &quot;ENOENT&quot;) return [];
+    throw error;
+  }
+}
+
+test(&quot;interactive Baton connect switches local agents, preserves unavailable-agent selection, and runs each prompt with the selected CLI&quot;, { timeout: 20_000 }, async (t) =&gt; {
+  const f = await fixture(t, [&quot;codex&quot;, &quot;gemini&quot;]);
+  const bridge = startBridge(f, f.repos[0]);
+  t.after(() =&gt; stopChild(bridge));
+  await waitFor(bridge, /you \(pod-0 · gemini\) &gt;/i);
+  assert.match(await send(bridge, &quot;/help&quot;, /you \(pod-0 · gemini\) &gt;/i), /\/codex|switch/i);
+  const available = await send(bridge, &quot;/agents&quot;, /you \(pod-0 · gemini\) &gt;/i);
+  assert.match(available, /codex: installed/i);
+  assert.match(available, /gemini: installed \(active\)/i);
+  await send(bridge, &quot;/codex&quot;, /you \(pod-0 · codex\) &gt;/i);
+  await send(bridge, &quot;first Codex task&quot;, /you \(pod-0 · codex\) &gt;/i);
+  await send(bridge, &quot;/gemini&quot;, /you \(pod-0 · gemini\) &gt;/i);
+  await send(bridge, &quot;second Gemini task&quot;, /you \(pod-0 · gemini\) &gt;/i);
+  const callLog = await records(f.calls);
+  assert.deepEqual(callLog.map(({ name }) =&gt; name), [&quot;codex&quot;, &quot;gemini&quot;]);
+  assert.equal(callLog[0].cwd, f.repos[0]);
+  assert.ok(callLog[0].args.includes(&quot;exec&quot;));
+  assert.match(callLog[0].prompt || callLog[0].args.at(-1), /first Codex task/);
+  assert.ok(callLog[1].args.includes(&quot;-p&quot;));
+  assert.ok(callLog[1].args.includes(&quot;second Gemini task&quot;));
+});
+
+test(&quot;interactive agent switching does not silently fall back when a CLI is unavailable&quot;, { timeout: 15_000 }, async (t) =&gt; {
+  const f = await fixture(t, [&quot;codex&quot;]);
+  const bridge = startBridge(f, f.repos[0], [&quot;--agent&quot;, &quot;codex&quot;]);
+  t.after(() =&gt; stopChild(bridge));
+  await waitFor(bridge, /you \(pod-0 · codex\) &gt;/i);
+  const before = f.postSync;
+  assert.match(await send(bridge, &quot;/gemini&quot;, /you \(pod-0 · codex\) &gt;/i), /gemini is not installed/i);
+  assert.match(bridge.output(), /codex ·.*&gt;|you \(pod-0 · codex\) &gt;/i);
+  await send(bridge, &quot;still Codex&quot;, /you \(pod-0 · codex\) &gt;/i);
+  assert.deepEqual((await records(f.calls)).map(({ name }) =&gt; name), [&quot;codex&quot;]);
+  for (let i = 0; i &lt; 60 &amp;&amp; f.postSync === before; i++) await delay(50);
+  assert.ok(f.postSync &gt; before, &quot;background Baton syncing remains active while switching is rejected&quot;);
+});
+
+test(&quot;authentication failure hides provider diagnostics and recovers through auth guidance or another local agent&quot;, { timeout: 20_000 }, async (t) =&gt; {
+  const f = await fixture(t, [&quot;codex&quot;, &quot;gemini&quot;]);
+  const bridge = startBridge(f, f.repos[0]);
+  t.after(() =&gt; stopChild(bridge));
+  await waitFor(bridge, /you \(pod-0 · gemini\) &gt;/i);
+
+  const failed = await send(bridge, &quot;invalid auth probe&quot;, /you \(pod-0 · gemini\) &gt;/i);
+  assert.match(failed, /gemini sign-in failed.*\/auth gemini.*\/codex/is);
+  assert.doesNotMatch(bridge.output(), /API_KEY_INVALID|test-secret-fixture/);
+
+  const auth = await send(bridge, &quot;/auth gemini&quot;, /you \(pod-0 · gemini\) &gt;/i);
+  assert.match(auth, /sign-in requires an interactive terminal/i);
+  await send(bridge, &quot;/codex&quot;, /you \(pod-0 · codex\) &gt;/i);
+  const recovered = await send(bridge, &quot;recovered with Codex&quot;, /you \(pod-0 · codex\) &gt;/i);
+  assert.match(recovered, /codex reply/i);
+  assert.doesNotMatch(bridge.output(), /API_KEY_INVALID|test-secret-fixture/);
+
+  const callLog = await records(f.calls);
+  assert.deepEqual(callLog.map(({ name }) =&gt; name), [&quot;gemini&quot;, &quot;codex&quot;]);
+  assert.match(callLog[1].prompt || callLog[1].args.at(-1), /recovered with Codex/);
+  assert.ok(f.remoteRequests.length &gt; 0);
+  assert.ok(f.remoteRequests.every((request) =&gt; request.startsWith(&quot;GET /api/context/&quot;) || request === &quot;POST /api/mcp/sync&quot;),
+    `unexpected remote requests: ${f.remoteRequests.join(&quot;, &quot;)}`);
+});
+
+test(&quot;two Codex bridges in different repositories keep their prompts and working directories separate&quot;, { timeout: 20_000 }, async (t) =&gt; {
+  const f = await fixture(t, [&quot;codex&quot;]);
+  const api = startBridge(f, f.repos[0], [&quot;--agent&quot;, &quot;codex&quot;]);
+  const web = startBridge(f, f.repos[1], [&quot;--agent&quot;, &quot;codex&quot;]);
+  t.after(async () =&gt; { await stopChild(api); await stopChild(web); });
+  await Promise.all([
+    waitFor(api, /you \(pod-0 · codex\) &gt;/i),
+    waitFor(web, /you \(pod-1 · codex\) &gt;/i),
+  ]);
+  await Promise.all([
+    send(api, &quot;/codex&quot;, /you \(pod-0 · codex\) &gt;/i),
+    send(web, &quot;web task&quot;, /you \(pod-1 · codex\) &gt;/i),
+  ]);
+  await send(api, &quot;api task&quot;, /you \(pod-0 · codex\) &gt;/i);
+  const callLog = await records(f.calls);
+  assert.equal(callLog.length, 2);
+  assert.deepEqual(callLog.map(({ cwd }) =&gt; cwd).sort(), [...f.repos].sort());
+  assert.deepEqual(callLog.map(({ prompt }) =&gt; prompt).sort(), [&quot;api task&quot;, &quot;web task&quot;]);
+});
+
+test(&quot;queued work stays pending across a failed sign-in and is delivered once by the new provider&quot;, { timeout: 20_000 }, async (t) =&gt; {
+  const f = await fixture(t);
+  const stateFile = join(f.repos[0], &quot;.baton/state.json&quot;);
+  const before = await readFile(stateFile, &quot;utf8&quot;);
+  f.mentions.push({ messageId: &quot;thread-1&quot;, from: &quot;Web team&quot;, body: &quot;invalid auth probe&quot;, spaceId: &quot;space-core&quot; });
+  const bridge = startBridge(f, f.repos[0]);
+  const gemini = /you \(pod-0 · gemini\) &gt;/i;
+  const codex = /you \(pod-0 · codex\) &gt;/i;
+  await waitFor(bridge, gemini);
+  assert.match(await send(bridge, &quot;/pending&quot;, gemini), /Web team/);
+  assert.deepEqual(await records(f.calls), []);
+  assert.match(await send(bridge, &quot;yes&quot;, gemini), /sign-in failed/);
+  assert.equal(f.messages.length, 0);
+  await send(bridge, &quot;/codex&quot;, codex);
+  assert.match(await send(bridge, &quot;/pending&quot;, codex), /Web team/);
+  await send(bridge, &quot;yes&quot;, codex);
+  assert.match(await send(bridge, &quot;/pending&quot;, codex), /No pending Baton/);
+  assert.deepEqual((await records(f.calls)).map(({ name }) =&gt; name), [&quot;gemini&quot;, &quot;codex&quot;]);
+  assert.equal(f.messages.length, 1);
+  assert.equal(f.messages[0].authorName, &quot;codex&quot;);
+  assert.equal(f.messages[0].nodeId, &quot;pod-0&quot;);
+  assert.equal(f.messages[0].parentMessageId, &quot;thread-1&quot;);
+  assert.equal(f.messages[0].body, &quot;codex reply&quot;);
+  assert.equal(await readFile(stateFile, &quot;utf8&quot;), before);
 });
 </pre></section><section id="src-tests%2Fauth.test.mjs" hidden><strong>tests/auth.test.mjs</strong><pre>import assert from &quot;node:assert/strict&quot;;
 import { after, before, describe, test } from &quot;node:test&quot;;

@@ -50,8 +50,11 @@ import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { startMcpServer } from "./baton-mcp.mjs";
+import { createAgentSession } from "./agent-session.mjs";
 
 /** Resolve absolute paths relative to this CLI file so `.mcp.json` always points to `cli/baton-mcp.mjs`. */
 const __filename = fileURLToPath(import.meta.url);
@@ -255,8 +258,8 @@ ${ANSI.bold}One-Time Zero-Friction Setup:${ANSI.reset}
   ${ANSI.dim}                                 (Alias: \`baton join\`. After init, hooks auto-inject live Brain updates on every turn & agents call MCP tools!)${ANSI.reset}
 
 ${ANSI.bold}Live Local Agent Bridge & Native Hooks:${ANSI.reset}
-  ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Stay connected to Baton Brain: auto-sync local skill files when PM rules change,
-  ${ANSI.dim}                                 and reply to mentions or draft answers to open questions (add --live-cli to run claude/codex/gemini).${ANSI.reset}
+  ${ANSI.cyan}baton connect${ANSI.reset} [repo-path]       Open the local agent prompt and sync this project's inbox.
+  ${ANSI.dim}                                 Use /codex or /gemini to switch, /agents to list CLIs, /auth to sign in.${ANSI.reset}
   ${ANSI.cyan}baton hook${ANSI.reset} [--event <name>]     Fast non-blocking hook runner for Codex / Gemini CLI / Claude Code (outputs hookSpecificOutput JSON)
 
 ${ANSI.bold}Optional Utilities:${ANSI.reset}
@@ -271,10 +274,12 @@ ${ANSI.bold}Common Options:${ANSI.reset}
   --token <passcode>   Workspace passcode when Brain enables BATON_ACCESS_TOKEN (or env BATON_TOKEN)
   --node <id>          Override detected pod node ID
   --event <name>       (hook) Lifecycle event name (SessionStart | UserPromptSubmit | BeforeAgent)
-  --agent <name>       Active coding agent label (default: "Claude Code (MCP)")
+  --agent <name>       Start this connection with e.g. codex or gemini (init saves a label)
   --owner <name>       Override git user.name
   --mode <mode>        auto | replay | live
   --live-cli           (connect) Invoke real installed local CLI (claude / codex / gemini) to answer @mentions
+  --interactive        (connect) Open the local chat prompt (default when attached to a terminal)
+  --auto               (connect) Run the bridge without opening the chat prompt
   --once               (connect) Run a single sync + inbox reply cycle and exit
   --interval <ms>      (connect) Polling interval in milliseconds (default: 2000)
   --no-agent-files     Skip writing CLAUDE.md / AGENTS.md / GEMINI.md / hook & MCP configs
@@ -312,6 +317,7 @@ function parseCli(argv) {
     authToken: process.env.BATON_TOKEN || "",
     mode: "auto",
     activeAgent: "Claude Code (MCP)",
+    agentOverride: null,
     ownerOverride: null,
     nodeId: null,
     event: "",
@@ -321,6 +327,8 @@ function parseCli(argv) {
     plan: false,
     noAgentFiles: false,
     liveCli: false,
+    interactive: false,
+    auto: false,
     once: false,
     intervalMs: 2000,
     human: false,
@@ -346,6 +354,10 @@ function parseCli(argv) {
       opts.mode = "replay";
     } else if (arg === "--live-cli") {
       opts.liveCli = true;
+    } else if (arg === "--interactive") {
+      opts.interactive = true;
+    } else if (arg === "--auto") {
+      opts.auto = true;
     } else if (arg === "--plan" || arg === "--preview") {
       opts.plan = true;
     } else if (arg === "--once") {
@@ -357,6 +369,7 @@ function parseCli(argv) {
       opts.agentFormat = true;
     } else if (arg === "--agent" && rest[i + 1]) {
       opts.activeAgent = rest[++i];
+      opts.agentOverride = opts.activeAgent;
     } else if (arg === "--human") {
       opts.human = true;
     } else if (arg === "--copy") {
@@ -1320,7 +1333,8 @@ async function runInit(opts) {
  *   2. On each polling cycle (`POST /api/mcp/sync`):
  *      - Rewrites `.baton/*`, `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/baton.mdc`
  *        on disk whenever PM Global Rules bump to a new version.
- *      - Auto-answers unread Space mentions via `POST /api/spaces/agent-respond`
+ *      - In a terminal, queues incoming work for approval with the selected CLI.
+ *      - In unattended mode, answers unread Space mentions via `POST /api/spaces/agent-respond`
  *        (either live-disk scan + LLM or real installed CLI with `--live-cli`).
  *      - Auto-answers direct open peer-to-peer questions in the pod's inbox.
  *   3. Tracks handled message IDs in memory to avoid duplicate replies and shuts
@@ -1337,7 +1351,9 @@ async function runConnect(opts) {
   // refreshes files after rule changes or re-registers a reset pod.
   const syncAgentFiles = !opts.noAgentFiles && localState?.syncAgentFiles !== false;
   const connectInitOptions = { ...opts, noAgentFiles: !syncAgentFiles };
-
+  const interactiveMode = Boolean(
+    !opts.once && !opts.auto && (process.stdin.isTTY || opts.interactive)
+  );
   // Step 1: Ensure repo is initialized & registered on the target Baton server
   if (!localState || !localState.nodeId) {
     console.log(
@@ -1391,14 +1407,14 @@ async function runConnect(opts) {
   console.log(
     `   ${ANSI.gray}Brain URL:${ANSI.reset}    ${serverUrl}`
   );
-  console.log(
+  if (!interactiveMode) console.log(
     `   ${ANSI.gray}Runner Mode:${ANSI.reset}  ${
       opts.liveCli
         ? `${ANSI.green}Real Local CLI (claude / codex / gemini)${ANSI.reset}`
         : `${ANSI.cyan}${opts.mode === "live" ? "Live Provider / Disk Reply" : "Local Replay Reply"}${ANSI.reset}`
     }`
   );
-  if (!opts.once) {
+  if (!opts.once && !interactiveMode) {
     console.log(
       `   ${ANSI.dim}Watching for PM rule updates, Space @mentions, and peer questions every ${opts.intervalMs}ms (Ctrl+C to stop)...${ANSI.reset}\n`
     );
@@ -1427,6 +1443,9 @@ async function runConnect(opts) {
         `${ANSI.green}↻ Synced PM Rules v${latestVersion} onto disk${ANSI.reset} ${ANSI.dim}(${installedFiles.join(", ")})${ANSI.reset}`
       );
     }
+
+    // Interactive work must wait for explicit approval in the input loop.
+    if (interactiveMode) return syncRes;
 
     // 2b. Answer any unread Space @mentions directed at this pod
     const unreadMentions = Array.isArray(syncRes.unreadSpaceMentions)
@@ -1538,6 +1557,144 @@ async function runConnect(opts) {
 
   if (opts.once) {
     await runCycle();
+    return;
+  }
+
+  if (interactiveMode) {
+    const session = createAgentSession({
+      targetDir,
+      activeAgent: opts.agentOverride || localState?.activeAgent || opts.activeAgent,
+    });
+    const owner = localState?.humanOwner || opts.ownerOverride || "Engineer";
+    const queue = [];
+    const seen = new Set();
+    let busy = false;
+    let polling = false;
+    const label = () => session.current || "choose an agent";
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.pause();
+    const showPrompt = () => {
+      rl.setPrompt(`${ANSI.bold}${ANSI.cyan}you (${nodeId} · ${label()})${ANSI.reset} ${ANSI.dim}> ${ANSI.reset}`);
+      rl.prompt(true);
+    };
+    const enqueue = (kind, item, summary) => {
+      const key = item.messageId || item.id;
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      queue.push({ kind, item, summary });
+      if (process.stdout.isTTY) {
+        readline.clearLine(process.stdout, 0);
+        readline.cursorTo(process.stdout, 0);
+      }
+      console.log(`\n${ANSI.amber}Baton ${kind}: ${summary}${ANSI.reset}\nUse /pending to review work, yes to run the first item or skip to dismiss it.`);
+      if (!busy && !rl.paused) showPrompt();
+    };
+    const pollOnce = async () => {
+      if (stopped || busy || polling) return;
+      polling = true;
+      try {
+        const data = await runCycle();
+        if (stopped) return;
+        for (const mention of data.unreadSpaceMentions || []) {
+          if (!String(mention.body || "").startsWith("**Delegated Task →"))
+            enqueue("mention", mention, `Reply to ${mention.from}: ${mention.body}`);
+        }
+        for (const q of data.inboxMessages || []) {
+          if (q.kind === "question" && q.toNodeId === nodeId && q.status === "open" &&
+              !q.suggestedReply && !String(q.subject || "").startsWith("Mentioned in Space:"))
+            enqueue("question", q, `Draft for ${q.fromPodLabel}: ${q.subject} — ${q.body}`);
+        }
+        for (const task of data.pendingDelegatedTasks || []) {
+          if (task.status === "pending")
+            enqueue("task", task, `Work on ${task.title} from ${task.fromLabel} and submit a report for review: ${task.instructions}`);
+        }
+      } catch (error) {
+        console.error(`${ANSI.amber}Baton sync paused: ${error.message}${ANSI.reset}`);
+      } finally {
+        polling = false;
+      }
+    };
+    const post = (endpoint, body) => fetchJsonOrExit(serverUrl + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const runLocal = (prompt) => {
+      const result = session.run(prompt);
+      if (!result.ok) throw new Error(result.text);
+      console.log(`\n${ANSI.green}${label()}:${ANSI.reset} ${result.text}\n`);
+      return result.text;
+    };
+    const runQueued = async (entry) => {
+      const { kind, item } = entry;
+      const prompt = kind === "mention"
+        ? `A teammate mentioned this repo in Baton: ${item.body}\n\nInspect the project and answer.`
+        : kind === "question"
+          ? `A teammate asked ${item.subject}: ${item.body}\n\nInspect the project and draft an answer for review.`
+          : `A teammate delegated ${item.title}: ${item.instructions}\nExpected contract: ${item.expectedContract || "unspecified"}\nInspect the project, make the requested change and report tests.`;
+      // A failed delivery can be retried without running the local task twice.
+      if (!entry.reply) {
+        entry.reply = runLocal(prompt);
+        entry.provider = session.current;
+      }
+      if (kind === "mention") {
+        await post("/api/spaces/messages", {
+          spaceId: item.spaceId || "space-core", parentMessageId: item.messageId,
+          authorType: "agent", authorName: entry.provider, humanOwner: owner, nodeId,
+          body: entry.reply, requestId: entry.requestId ??= randomUUID(),
+        });
+      } else if (kind === "question") {
+        console.log("Local draft only. The question stays open until you send a reply in Baton.");
+      } else {
+        await post(`/api/tasks/${encodeURIComponent(item.id)}/update`, {
+          nodeId, status: "in_progress", expectedUpdatedAt: item.updatedAt,
+          repliedBy: entry.provider, resultSummary: entry.reply, postToSpace: true,
+        });
+      }
+    };
+    const processLine = async (line) => {
+      const lower = line.toLowerCase();
+      if (!line || session.handleCommand(line, rl)) return;
+      if (lower === "/help") {
+        console.log(`${session.help}\n  /say TEXT  Post to General\n  /brain TEXT  Ask Baton Brain in General\n  /pending   Show incoming work\n  yes        Run the next queued item\n  skip       Dismiss the next item\n  /quit      Stop baton connect`);
+      } else if (lower === "/pending") {
+        console.log(queue.length ? queue.map((x, i) => `${i + 1}. ${x.summary}`).join("\n") : "No pending Baton work.");
+      } else if (queue.length && ["skip", "s"].includes(lower)) {
+        console.log(`Skipped ${queue.shift().summary}.`);
+      } else if (queue.length && ["yes", "y", "approve"].includes(lower)) {
+        await runQueued(queue[0]);
+        queue.shift();
+      } else if (lower.startsWith("/say ") || lower.startsWith("/brain ")) {
+        const body = lower.startsWith("/brain ") ? `@Baton Brain ${line.slice(7).trim()}` : line.slice(5).trim();
+        await post("/api/spaces/messages", {
+          spaceId: "space-core", authorType: "human", authorName: owner,
+          authorRole: `${label()} · ${nodeId}`, requestId: randomUUID(), body,
+        });
+        console.log("Posted to General.");
+      } else {
+        runLocal(line);
+      }
+    };
+
+    console.log("Use /codex or /gemini to switch, /auth to sign in, /help for commands. Use /say to share with your team.");
+    await pollOnce();
+    const timer = setInterval(() => void pollOnce(), opts.intervalMs);
+    try {
+      showPrompt();
+      for await (const raw of rl) {
+        const line = raw.trim();
+        if (/^\/?(?:quit|exit)$/i.test(line)) break;
+        busy = true;
+        try { await processLine(line); }
+        catch (error) { console.error(`${ANSI.red}${error.message}${ANSI.reset}`); }
+        finally { busy = false; }
+        showPrompt();
+      }
+    } finally {
+      stopped = true;
+      clearInterval(timer);
+      rl.close();
+    }
     return;
   }
 

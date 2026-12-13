@@ -33,6 +33,7 @@ After `npm run build`, these commands reuse the current production build. Rebuil
 | `node --test tests/handoff.test.mjs` | [Handoff and routing regressions](../tests/handoff.test.mjs) including caching, stale writes, mentions and isolation |
 | `node --test tests/agent-behavior.test.mjs tests/agent-collaboration.test.mjs` | [Scoped actions](../tests/agent-behavior.test.mjs), [two-pod collaboration and native hooks](../tests/agent-collaboration.test.mjs) |
 | `node --test tests/agent-runtime-provider.test.mjs` | [Provider selection and a failure after a committed delegation](../tests/agent-runtime-provider.test.mjs), with a stubbed provider |
+| `node --test tests/agent-switch.test.mjs` | [Two concurrent Codex terminals, switching, failed authentication and queued retries](../tests/agent-switch.test.mjs) using isolated provider stubs |
 | `node --test tests/cli-reliability.test.mjs` | [CLI preview, config handling, retry, credentials and identity](../tests/cli-reliability.test.mjs) |
 | `node --test tests/auth.test.mjs tests/replay-fallback.test.mjs` | [Passcode and cloud mode](../tests/auth.test.mjs), [offline handoff across restart](../tests/replay-fallback.test.mjs) |
 | `node --test tests/team-mcp.test.mjs` | Remote MCP initialization, team tools/resource, update subscriptions, auth and session lifecycle using an isolated local server; no paid provider required. |

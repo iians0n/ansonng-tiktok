@@ -16,6 +16,22 @@ To register a teammate identity, ask the connected assistant to use `baton_join_
 
 For a decision that needs evidence or formal sign-off, use the dashboard’s **Context & Handoff** workflow. A shared chat note does not close a peer question or mark a task complete.
 
+## Two Codex terminals
+
+1. Open one terminal in your API repository and another in your web repository. Both should already be connected to the same Baton workspace.
+2. Run `baton connect . --agent codex` in each. If the `baton` command is unavailable, use `node /path/to/baton/cli/baton.mjs connect . --agent codex` from each project. You only need to sign in to Codex once on the same user account.
+3. Check the prompt in each window. The project names should differ and both should say `codex`. Each prompt goes to the selected CLI in that folder. Each turn starts a new CLI process, so share important context through the repo or a Baton handoff.
+
+| In the Baton prompt | What happens |
+| --- | --- |
+| `/agents`, `/codex`, `/gemini` | List installed CLIs or switch this terminal only. Your saved project registration stays the same. |
+| `/auth status` | Check Codex sign-in without sending a model prompt. Other providers show sign-in guidance. |
+| `/auth codex`, `/auth gemini` | Open the provider's own sign-in flow. In Gemini, finish with `/quit` to return to Baton. Keep keys out of the Baton prompt. |
+| `/pending`, `yes`, `skip` | Review the queue, approve the first item, or dismiss it from this terminal. A failed login leaves the item available to retry. |
+| `/say <message>`, `/brain <question>` | Post to General or ask Baton Brain there. |
+
+See the [CLI and MCP guide](CLI.md#interactive-agent-switching).
+
 ## What is stored and what runs
 
 Membership, chat messages and activity are stored in SQLite. The MCP client uses its own assistant to interpret the records and decide when to call tools. Baton can also synthesize a local summary from saved activity. A configured live provider is optional.

@@ -16,6 +16,18 @@ That’s the teammate setup. The dashboard and connected assistants use the same
 
 **Running it yourself?** With Node 22, run `npm ci` and `npm run dev` from the checkout. Open [the dashboard](http://127.0.0.1:3000/dashboard) and choose **Connect MCP**, or connect to `http://127.0.0.1:3000/api/mcp`. Localhost reaches this computer only. To share across computers, host one protected HTTPS instance with persistent storage.
 
+### Use two Codex terminals
+
+Open a terminal in each connected project and run the same command in both.
+
+```sh
+baton connect . --agent codex
+```
+
+Both use your existing Codex login. Each works in its own folder and receives its own Baton requests. You can switch one terminal with `/gemini` or `/codex` without changing the other. Type `/auth status` to check Codex or `/auth` to open sign-in for the selected agent.
+
+Use `/pending` to review incoming work and `/say <message>` to share a note. See the [team connection guide](docs/TEAM.md#two-codex-terminals) and [CLI reference](docs/CLI.md#interactive-agent-switching).
+
 [Try a two-person handoff](docs/TEAM.md) · [Host setup](docs/SETUP.md) · [Explore the architecture](#5-architecture-from-the-outside-in)
 
 ## Why I built it
